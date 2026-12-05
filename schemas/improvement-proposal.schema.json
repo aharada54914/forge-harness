@@ -1,0 +1,828 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/improvement-proposal.schema.json",
+  "title": "Workflow Improvement Proposal (WFI) and 2-Cycle Independent Audit Contract",
+  "description": "Canonical schema for evidence-backed harness self-improvement proposals. Enforces strict category/promotion_tier binding, the 2-recurrence rule (3 for project skills), isolated 2-cycle audit (PASS summary-only handoff), convergence guard (max 3 attempts), immutable-body content-hash staleness guard, and the AI Prose Write-Ban: every tier-1-deterministic proposal needs a planted-mutation proof (`mutation_proof_sha256`) once Approved/Applied/Verified regardless of approval mechanism, and only tier-1 may be approved by `overdrive-deterministic-gate`; every other tier requires `human-pr`, and tier-3 project skills and tier-4 plugin changes additionally require a blinded `forge ablate` scorecard. Approved/Applied/Verified also require a PASS `cycle2_audit` receipt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "wfi_id",
+    "category",
+    "promotion_tier",
+    "status",
+    "audit_status",
+    "audit_attempt",
+    "recurrence_evidence",
+    "proposal",
+    "rollback_plan"
+  ],
+  "properties": {
+    "schema": {
+      "const": "forge-wfi/v1"
+    },
+    "wfi_id": {
+      "type": "string",
+      "pattern": "^WFI-[0-9]{3,}$"
+    },
+    "category": {
+      "enum": [
+        "deterministic-rule",
+        "regression-test",
+        "pitfall-catalog",
+        "project-skill",
+        "plugin-improvement"
+      ]
+    },
+    "promotion_tier": {
+      "enum": [
+        "tier-1-deterministic",
+        "tier-2-pitfall",
+        "tier-3-project-skill",
+        "tier-4-plugin-core"
+      ]
+    },
+    "status": {
+      "enum": [
+        "Draft",
+        "Approved",
+        "Applied",
+        "Verified",
+        "Rejected"
+      ]
+    },
+    "audit_status": {
+      "enum": [
+        "Not-Started",
+        "Cycle-1-In-Progress",
+        "Cycle-2-In-Progress",
+        "Human-Pending",
+        "Human-Blocked"
+      ]
+    },
+    "audit_attempt": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3,
+      "description": "Audit attempt counter (contract `Pending` = `Not-Started`). 0 only before the first audit (audit_status Not-Started; also after a signed human reset from Human-Blocked). Every other audit_status requires 1..3. Attempts 1-2 NEEDS_REVISION -> back to Draft/Not-Started; attempt 3 PASS -> Human-Pending (or Approved via the Tier 1 overdrive-deterministic-gate); attempt 3 NEEDS_REVISION or ANY BLOCKED verdict -> Human-Blocked."
+    },
+    "audit_content_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "SHA-256 of canonical proposal body (category, promotion_tier, recurrence_evidence, proposal, rollback_plan ONLY; excludes mutable audit metadata)."
+    },
+    "recurrence_evidence": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "feature",
+          "root_cause",
+          "observed_at",
+          "summary"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "feature": {
+            "type": "string",
+            "minLength": 1
+          },
+          "root_cause": {
+            "enum": [
+              "requirements",
+              "design",
+              "code",
+              "test",
+              "harness"
+            ]
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "problem",
+        "change_summary",
+        "target_paths",
+        "success_metric"
+      ],
+      "properties": {
+        "problem": {
+          "type": "string",
+          "minLength": 1
+        },
+        "change_summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target_paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "success_metric": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "cycle1_integrated_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "auditor_a_verdict",
+        "auditor_a_pass_count",
+        "auditor_a_fail_count",
+        "failed_check_ids"
+      ],
+      "properties": {
+        "auditor_a_verdict": {
+          "enum": [
+            "PASS",
+            "NEEDS_REVISION",
+            "BLOCKED"
+          ]
+        },
+        "auditor_a_pass_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "auditor_a_fail_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed_check_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "cycle2_audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "auditor_role",
+        "verdict",
+        "content_sha256",
+        "audited_at",
+        "receipt_ref"
+      ],
+      "description": "Cycle 2 independent audit receipt (impact/risk audit). content_sha256 MUST equal audit_content_sha256 of the audited immutable body (checked by `forge wfi audit`; stale hash invalidates the verdict). Required with verdict PASS once status is Approved/Applied/Verified.",
+      "properties": {
+        "auditor_role": {
+          "enum": [
+            "wfi-auditor-a",
+            "wfi-auditor-b"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "PASS",
+            "NEEDS_REVISION",
+            "BLOCKED"
+          ]
+        },
+        "content_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "audited_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "receipt_ref": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "mutation_proof_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "SHA-256 of the planted-mutation evidence proving the proposed deterministic rule/regression test fails on the seeded defect and passes on the fix."
+    },
+    "ablation_scorecard_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Reference to the blinded 3-arm `forge ablate` scorecard (Full / Domain-only / Minimal) proving the prose/skill earns its tokens."
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mechanism",
+        "approved_by",
+        "approved_at",
+        "approval_ref"
+      ],
+      "properties": {
+        "mechanism": {
+          "enum": [
+            "human-pr",
+            "overdrive-deterministic-gate"
+          ],
+          "description": "`overdrive-deterministic-gate` is valid only for tier-1-deterministic proposals carrying mutation_proof_sha256. Prose, pitfall, skill, plugin, and AGENTS.md changes always require `human-pr` (AI Prose Write-Ban)."
+        },
+        "approved_by": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approved_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "approval_ref": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "followup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluated_at",
+        "observed_metric"
+      ],
+      "properties": {
+        "evaluated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "observed_metric": {
+          "type": "string",
+          "minLength": 1
+        },
+        "next_review_due": {
+          "type": "string",
+          "format": "date",
+          "description": "Required when status remains Applied for ongoing follow-up; omitted once terminal Verified is reached."
+        }
+      }
+    },
+    "rejection_reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "rollback_plan": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "category": {
+            "enum": [
+              "deterministic-rule",
+              "regression-test"
+            ]
+          }
+        },
+        "required": [
+          "category"
+        ]
+      },
+      "then": {
+        "properties": {
+          "promotion_tier": {
+            "const": "tier-1-deterministic"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "category": {
+            "const": "pitfall-catalog"
+          }
+        },
+        "required": [
+          "category"
+        ]
+      },
+      "then": {
+        "properties": {
+          "promotion_tier": {
+            "const": "tier-2-pitfall"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "category": {
+            "const": "project-skill"
+          }
+        },
+        "required": [
+          "category"
+        ]
+      },
+      "then": {
+        "properties": {
+          "promotion_tier": {
+            "const": "tier-3-project-skill"
+          },
+          "recurrence_evidence": {
+            "minItems": 3
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "category": {
+            "const": "plugin-improvement"
+          }
+        },
+        "required": [
+          "category"
+        ]
+      },
+      "then": {
+        "properties": {
+          "promotion_tier": {
+            "const": "tier-4-plugin-core"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "promotion_tier": {
+            "const": "tier-3-project-skill"
+          }
+        },
+        "required": [
+          "promotion_tier"
+        ]
+      },
+      "then": {
+        "properties": {
+          "category": {
+            "const": "project-skill"
+          },
+          "recurrence_evidence": {
+            "minItems": 3
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "audit_attempt": {
+            "minimum": 1
+          }
+        },
+        "required": [
+          "audit_attempt"
+        ]
+      },
+      "then": {
+        "required": [
+          "audit_content_sha256"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "audit_status": {
+            "enum": [
+              "Cycle-2-In-Progress",
+              "Human-Pending"
+            ]
+          }
+        },
+        "required": [
+          "audit_status"
+        ]
+      },
+      "then": {
+        "required": [
+          "cycle1_integrated_summary",
+          "audit_content_sha256"
+        ],
+        "properties": {
+          "cycle1_integrated_summary": {
+            "properties": {
+              "auditor_a_verdict": {
+                "const": "PASS"
+              },
+              "auditor_a_fail_count": {
+                "const": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "audit_status": {
+            "const": "Human-Blocked"
+          }
+        },
+        "required": [
+          "audit_status"
+        ]
+      },
+      "then": {
+        "required": [
+          "audit_content_sha256"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "Approved",
+              "Applied",
+              "Verified"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "approval",
+          "cycle1_integrated_summary",
+          "cycle2_audit",
+          "audit_content_sha256"
+        ],
+        "properties": {
+          "audit_status": {
+            "const": "Human-Pending"
+          },
+          "cycle1_integrated_summary": {
+            "properties": {
+              "auditor_a_verdict": {
+                "const": "PASS"
+              },
+              "auditor_a_fail_count": {
+                "const": 0
+              }
+            }
+          },
+          "audit_attempt": {
+            "minimum": 1
+          },
+          "cycle2_audit": {
+            "properties": {
+              "verdict": {
+                "const": "PASS"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "Applied"
+          }
+        },
+        "required": [
+          "status",
+          "followup"
+        ]
+      },
+      "then": {
+        "properties": {
+          "followup": {
+            "required": [
+              "next_review_due"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "Verified"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "followup"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "Rejected"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "rejection_reason"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "approval": {
+            "properties": {
+              "mechanism": {
+                "const": "overdrive-deterministic-gate"
+              }
+            },
+            "required": [
+              "mechanism"
+            ]
+          }
+        },
+        "required": [
+          "approval"
+        ]
+      },
+      "then": {
+        "required": [
+          "mutation_proof_sha256"
+        ],
+        "properties": {
+          "promotion_tier": {
+            "const": "tier-1-deterministic"
+          }
+        }
+      }
+    },
+    {
+      "$comment": "Every tier-1-deterministic proposal past Draft needs a planted-mutation proof, regardless of approval.mechanism.",
+      "if": {
+        "required": [
+          "promotion_tier",
+          "status"
+        ],
+        "properties": {
+          "promotion_tier": {
+            "const": "tier-1-deterministic"
+          },
+          "status": {
+            "enum": [
+              "Approved",
+              "Applied",
+              "Verified"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "mutation_proof_sha256"
+        ]
+      }
+    },
+    {
+      "$comment": "Prose-bearing tiers (project skills, plugin core) past Draft need a blinded forge ablate scorecard.",
+      "if": {
+        "required": [
+          "promotion_tier",
+          "status"
+        ],
+        "properties": {
+          "promotion_tier": {
+            "enum": [
+              "tier-3-project-skill",
+              "tier-4-plugin-core"
+            ]
+          },
+          "status": {
+            "enum": [
+              "Approved",
+              "Applied",
+              "Verified"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "ablation_scorecard_ref"
+        ]
+      }
+    },
+    {
+      "$comment": "audit_attempt 0 <-> pre-audit (Not-Started).",
+      "if": {
+        "required": [
+          "audit_attempt"
+        ],
+        "properties": {
+          "audit_attempt": {
+            "const": 0
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "audit_status": {
+            "const": "Not-Started"
+          }
+        }
+      }
+    },
+    {
+      "$comment": "Any audit_status other than Not-Started implies at least one audit attempt (1..3).",
+      "if": {
+        "required": [
+          "audit_status"
+        ],
+        "properties": {
+          "audit_status": {
+            "enum": [
+              "Cycle-1-In-Progress",
+              "Cycle-2-In-Progress",
+              "Human-Pending",
+              "Human-Blocked"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "audit_attempt": {
+            "minimum": 1,
+            "maximum": 3
+          }
+        }
+      }
+    },
+    {
+      "$comment": "Not-Started after a revision carries attempts 0..2 (attempt 3 failure routes to Human-Blocked).",
+      "if": {
+        "required": [
+          "audit_status"
+        ],
+        "properties": {
+          "audit_status": {
+            "const": "Not-Started"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "audit_attempt": {
+            "maximum": 2
+          }
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "schema": "forge-wfi/v1",
+      "wfi_id": "WFI-001",
+      "category": "deterministic-rule",
+      "promotion_tier": "tier-1-deterministic",
+      "status": "Draft",
+      "audit_status": "Human-Pending",
+      "audit_attempt": 1,
+      "audit_content_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "recurrence_evidence": [
+        {
+          "run_id": "run-20261120-01",
+          "feature": "order-checkout",
+          "root_cause": "code",
+          "observed_at": "2026-11-20T10:00:00Z",
+          "summary": "Non-concurrent PostgreSQL index creation blocked staging load."
+        },
+        {
+          "run_id": "run-20261127-04",
+          "feature": "invoice-search",
+          "root_cause": "code",
+          "observed_at": "2026-11-27T14:30:00Z",
+          "summary": "CREATE INDEX without CONCURRENTLY recurred in new migration."
+        }
+      ],
+      "proposal": {
+        "problem": "CREATE INDEX without CONCURRENTLY on PostgreSQL occurred twice across distinct features.",
+        "change_summary": "Add deterministic SQL lint rule PG_REQUIRE_CONCURRENT_INDEX to policies/sql/.",
+        "target_paths": [
+          "policies/sql/pg-concurrent-index.json"
+        ],
+        "success_metric": "Zero non-concurrent PostgreSQL CREATE INDEX occurrences over next 10 PRs."
+      },
+      "cycle1_integrated_summary": {
+        "auditor_a_verdict": "PASS",
+        "auditor_a_pass_count": 8,
+        "auditor_a_fail_count": 0,
+        "failed_check_ids": []
+      },
+      "cycle2_audit": {
+        "auditor_role": "wfi-auditor-b",
+        "verdict": "PASS",
+        "content_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "audited_at": "2026-11-28T09:00:00Z",
+        "receipt_ref": "reports/wfi/WFI-001/cycle2-audit-1.json"
+      },
+      "rollback_plan": "Revert policies/sql/pg-concurrent-index.json via single git revert commit."
+    },
+    {
+      "schema": "forge-wfi/v1",
+      "wfi_id": "WFI-002",
+      "category": "regression-test",
+      "promotion_tier": "tier-1-deterministic",
+      "status": "Approved",
+      "audit_status": "Human-Pending",
+      "audit_attempt": 1,
+      "audit_content_sha256": "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd",
+      "mutation_proof_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "recurrence_evidence": [
+        {
+          "run_id": "run-20261201-02",
+          "feature": "partial-settlement",
+          "root_cause": "test",
+          "observed_at": "2026-12-01T09:00:00Z",
+          "summary": "Concurrent allocation over-commit escaped the unit suite and was caught only by forge interrogate."
+        },
+        {
+          "run_id": "run-20261204-overdrive-billing-02",
+          "feature": "partial-settlement",
+          "root_cause": "test",
+          "observed_at": "2026-12-05T01:20:00Z",
+          "summary": "Same over-commit class recurred; adversary-breaker run_proof reproduced it."
+        }
+      ],
+      "proposal": {
+        "problem": "No regression test guards allocated_total <= invoice_total under concurrent allocation.",
+        "change_summary": "Promote the adversary-breaker reproduction into tests/regression/double-allocation.test.ts.",
+        "target_paths": [
+          "tests/regression/double-allocation.test.ts"
+        ],
+        "success_metric": "Planted mutation removing the row lock turns the test red; zero over-allocation escapes over next 10 PRs."
+      },
+      "cycle1_integrated_summary": {
+        "auditor_a_verdict": "PASS",
+        "auditor_a_pass_count": 8,
+        "auditor_a_fail_count": 0,
+        "failed_check_ids": []
+      },
+      "cycle2_audit": {
+        "auditor_role": "wfi-auditor-b",
+        "verdict": "PASS",
+        "content_sha256": "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd",
+        "audited_at": "2026-12-05T01:50:00Z",
+        "receipt_ref": "reports/wfi/WFI-002/cycle2-audit-1.json"
+      },
+      "approval": {
+        "mechanism": "overdrive-deterministic-gate",
+        "approved_by": "forge-kernel",
+        "approved_at": "2026-12-05T02:00:00Z",
+        "approval_ref": "changes/CHG-021/evidence/mutation-calibration-20261205.json"
+      },
+      "rollback_plan": "Revert tests/regression/double-allocation.test.ts via single git revert commit."
+    }
+  ]
+}

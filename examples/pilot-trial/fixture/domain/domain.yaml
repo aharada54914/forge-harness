@@ -1,0 +1,39 @@
+schema: domain-graph/v1
+meta:
+  version: "1.0.0"
+  tier: full
+  status: Draft
+contexts:
+  - id: ordering
+    name: Ordering
+    responsibility: Price orders and record fulfillment.
+    subdomain_kind: core
+    terms:
+      - canonical: Order
+        definition: A priced request for one or more items.
+    aggregates:
+      - id: order
+        root: Order
+        invariants:
+          - Quantities are positive whole numbers.
+          - Every order starts Open and ends Completed.
+        data_classifications: ["Internal"]
+    events: ["OrderConfirmed", "OrderCompleted"]
+concepts:
+  - id: quantity
+    context_id: ordering
+    definition: Number of units of one product in an order line.
+relations: []
+state_machines:
+  - id: order
+    aggregate_id: order
+    initial: Open
+    states: ["Open", "Confirmed", "Completed"]
+    transitions:
+      - from: Open
+        to: Confirmed
+        event: OrderConfirmed
+      - from: Confirmed
+        to: Completed
+        event: OrderCompleted
+    formal_verification: required

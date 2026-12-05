@@ -1,0 +1,3 @@
+{"id":"invalid-initial-state","find":"Init == status = \"Open\"","replace":"Init == status = \"Invalid\"","expected_violated_invariant":"OrderStatusSafe"}
+{"id":"invalid-confirmed-state","find":"status' = \"Confirmed\"","replace":"status' = \"Unpaid\"","expected_violated_invariant":"OrderStatusSafe"}
+{"id":"invalid-completed-state","find":"status' = \"Completed\"","replace":"status' = \"Missing\"","expected_violated_invariant":"OrderStatusSafe"}

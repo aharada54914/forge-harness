@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node --disallow-code-generation-from-strings /Users/jrmag/forge-harness/.forge/hooks/entry.mjs --host copilot --cwd /Users/jrmag/forge-harness",
+        "powershell": "& '/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node' '--disallow-code-generation-from-strings' '/Users/jrmag/forge-harness/.forge/hooks/entry.mjs' '--host' 'copilot' '--cwd' '/Users/jrmag/forge-harness'; exit $LASTEXITCODE",
+        "cwd": ".",
+        "timeoutSec": 10,
+        "_forgeManaged": true
+      }
+    ]
+  }
+}

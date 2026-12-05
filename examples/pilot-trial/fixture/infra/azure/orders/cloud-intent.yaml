@@ -1,0 +1,7 @@
+schema: forge-cloud-intent/v1
+provider: azure
+unit_id: order-events
+environment: dev
+iac_owner: bicep
+stack_path: infra/azure/orders
+deployment_scope: resource-group

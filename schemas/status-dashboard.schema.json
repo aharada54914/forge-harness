@@ -1,0 +1,949 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/status-dashboard.schema.json",
+  "title": "DADS-Compliant Read-Only Jira-Style Status Dashboard Snapshot",
+  "description": "Read-only observation model (forge-dashboard/v1) powering all 7 DADS Jira-style views across ChatGPT Sites (Codex), Claude Artifacts / MCP Apps, Antigravity App/CLI Surfaces, and GitHub Step Summary / GHEC Private Pages, including per-item execution_mode and the cross-vendor decisions.tsv trail_audit. Never grants workflow authority or approval.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "read_only_authority",
+    "design_system",
+    "presentation",
+    "revision",
+    "freshness",
+    "error",
+    "data"
+  ],
+  "properties": {
+    "schema": {
+      "const": "forge-dashboard/v1"
+    },
+    "read_only_authority": {
+      "const": true
+    },
+    "design_system": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseline",
+        "tokens_version",
+        "wcag_level",
+        "jis_x_8341_3"
+      ],
+      "properties": {
+        "baseline": {
+          "const": "digital-agency-design-system"
+        },
+        "tokens_version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "wcag_level": {
+          "const": "AA"
+        },
+        "jis_x_8341_3": {
+          "const": true
+        }
+      }
+    },
+    "presentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parent_host",
+        "surface",
+        "connection_state"
+      ],
+      "properties": {
+        "parent_host": {
+          "enum": [
+            "codex",
+            "claude",
+            "antigravity",
+            "copilot",
+            "local"
+          ]
+        },
+        "surface": {
+          "enum": [
+            "chatgpt-sites",
+            "claude-artifacts",
+            "mcp-apps",
+            "antigravity-artifact",
+            "github-step-summary",
+            "github-private-pages",
+            "local-loopback"
+          ]
+        },
+        "connection_state": {
+          "enum": [
+            "live",
+            "stale",
+            "disconnected",
+            "error"
+          ]
+        }
+      }
+    },
+    "revision": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      ]
+    },
+    "freshness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checked_at",
+        "changed_at",
+        "last_success_at",
+        "attempted_at",
+        "stale"
+      ],
+      "properties": {
+        "checked_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "changed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "last_success_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "attempted_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "stale": {
+          "type": "boolean"
+        }
+      }
+    },
+    "error": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "data": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project",
+            "views",
+            "features",
+            "items",
+            "quality_summary",
+            "wfi_summary",
+            "observations",
+            "spec_decisions"
+          ],
+          "properties": {
+            "project": {
+              "type": "string",
+              "minLength": 1
+            },
+            "views": {
+              "type": "array",
+              "minItems": 7,
+              "maxItems": 7,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "board",
+                  "backlog",
+                  "timeline",
+                  "features",
+                  "quality",
+                  "observations",
+                  "spec-decisions"
+                ]
+              }
+            },
+            "features": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "display_name",
+                  "phase",
+                  "progress_pct",
+                  "next_command",
+                  "warnings"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "context_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "phase": {
+                    "$ref": "#/$defs/workflowState"
+                  },
+                  "progress_pct": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "next_command": {
+                    "type": "string"
+                  },
+                  "warnings": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "title",
+                  "kind",
+                  "state",
+                  "risk_tier",
+                  "approval_verified",
+                  "next_command"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "context_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "enum": [
+                      "feature",
+                      "spec-amendment",
+                      "bugfix",
+                      "hotfix",
+                      "refactor",
+                      "deprecation"
+                    ]
+                  },
+                  "state": {
+                    "$ref": "#/$defs/workflowState"
+                  },
+                  "risk_tier": {
+                    "enum": [
+                      "tier-0",
+                      "tier-1",
+                      "tier-2",
+                      "hotfix-expedited"
+                    ]
+                  },
+                  "approval_verified": {
+                    "type": "boolean"
+                  },
+                  "execution_mode": {
+                    "enum": [
+                      "overdrive",
+                      "governed"
+                    ]
+                  },
+                  "run_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$",
+                    "description": "Active run_id projected verbatim from the item's changes/CHG-NNN/state.json.run_id (null only when no WorkflowRun has started). View 6 treats the item as audited only if data.trail_audit.audited_run_ids includes this value; a re-run of the same CHG-NNN changes run_id and the item immediately renders UNAUDITED until re-audited."
+                  },
+                  "autonomy_grant_active": {
+                    "type": "boolean",
+                    "description": "True while the item's state.json holds a live kernel-issued autonomy_grant (overdrive only; false after BLOCKED until `forge unblock --reverify` re-issues a fresh grant)."
+                  },
+                  "trail_audit_status": {
+                    "enum": [
+                      "VERIFIED",
+                      "DEGRADED_SINGLE_VENDOR",
+                      "UNAUDITED",
+                      "GAP_DETECTED"
+                    ],
+                    "description": "Per-item cross-vendor decisions.tsv audit status. DEGRADED_SINGLE_VENDOR (allowSingleVendorFallback in effect) blocks autopilot-full auto-merge; UNAUDITED overdrive items render the warn band, never as clean."
+                  },
+                  "next_command": {
+                    "type": "string"
+                  },
+                  "observed_dwell_seconds": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reconciliation_due_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "release_tag": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "allOf": [
+                  {
+                    "$comment": "An autonomy grant exists only in overdrive mode.",
+                    "if": {
+                      "required": [
+                        "autonomy_grant_active"
+                      ],
+                      "properties": {
+                        "autonomy_grant_active": {
+                          "const": true
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": [
+                        "execution_mode"
+                      ],
+                      "properties": {
+                        "execution_mode": {
+                          "const": "overdrive"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$comment": "Every overdrive workflow item (all items are CHG-NNN WorkflowRun projections) must expose its current non-null run_id so View 6 can check data.trail_audit.audited_run_ids membership.",
+                    "if": {
+                      "required": [
+                        "execution_mode"
+                      ],
+                      "properties": {
+                        "execution_mode": {
+                          "const": "overdrive"
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": [
+                        "run_id"
+                      ],
+                      "properties": {
+                        "run_id": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "quality_summary": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mechanical_pass_rate",
+                "independent_verdict_pass_rate",
+                "drift_layers",
+                "evidence_digests",
+                "hotfix_reconciliation_overdue"
+              ],
+              "properties": {
+                "mechanical_pass_rate": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "independent_verdict_pass_rate": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "drift_layers": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "spec",
+                    "domain",
+                    "sql",
+                    "cloud"
+                  ],
+                  "properties": {
+                    "spec": {
+                      "enum": [
+                        "clean",
+                        "drifted",
+                        "not-run"
+                      ]
+                    },
+                    "domain": {
+                      "enum": [
+                        "clean",
+                        "drifted",
+                        "not-run"
+                      ]
+                    },
+                    "sql": {
+                      "enum": [
+                        "clean",
+                        "drifted",
+                        "not-run"
+                      ]
+                    },
+                    "cloud": {
+                      "enum": [
+                        "clean",
+                        "drifted",
+                        "not-run"
+                      ]
+                    }
+                  }
+                },
+                "evidence_digests": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "hotfix_reconciliation_overdue": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "wfi_summary": {
+              "type": "object",
+              "description": "Mutually exclusive WFI counts: draft covers status=Draft in Not-Started/Cycle-1/Cycle-2; human_pending and human_blocked cover status=Draft in those terminal audit states; approved, applied, verified, and rejected map 1:1 to their status values.",
+              "additionalProperties": false,
+              "required": [
+                "draft",
+                "human_pending",
+                "human_blocked",
+                "approved",
+                "applied",
+                "verified",
+                "rejected"
+              ],
+              "properties": {
+                "draft": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "human_pending": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "human_blocked": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "approved": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "applied": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "verified": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "rejected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "observations": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "timestamp",
+                  "item_id",
+                  "event",
+                  "detail"
+                ],
+                "properties": {
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "item_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "event": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "detail": {
+                    "type": "string",
+                    "maxLength": 512
+                  }
+                }
+              }
+            },
+            "trail_audit": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "reviewed_by_model",
+                "verified_rows",
+                "attention_flags",
+                "audit_status",
+                "audited_run_ids",
+                "audited_at"
+              ],
+              "description": "Cross-vendor audit of changes/CHG-NNN/decisions.tsv against raw transcripts and git commits, bound to the exact audited runs and input digests, surfaced in the observations view as the Overdrive Mode morning brief. Absence of trail_audit with any overdrive item = 監査未実施 (never rendered as clean).",
+              "properties": {
+                "reviewed_by_model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "verified_rows": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "attention_flags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "audit_status": {
+                  "enum": [
+                    "VERIFIED",
+                    "DEGRADED_SINGLE_VENDOR",
+                    "UNAUDITED",
+                    "GAP_DETECTED"
+                  ],
+                  "description": "VERIFIED = cross-vendor audit found no gaps; DEGRADED_SINGLE_VENDOR = same-family audit under allowSingleVendorFallback (attention_flags carries SAME_FAMILY_AUDIT; autopilot-full auto-merge blocked); UNAUDITED = audit not yet run for the listed runs; GAP_DETECTED = superseding rows appended and listed in attention_flags."
+                },
+                "audited_run_ids": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$"
+                  }
+                },
+                "decisions_tsv_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$",
+                  "description": "SHA-256 of the decisions.tsv bytes that were audited."
+                },
+                "transcript_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$",
+                  "description": "SHA-256 of the raw (secret-scrubbed) transcript bundle the TSV was reconciled against."
+                },
+                "audited_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "audit_status"
+                    ],
+                    "properties": {
+                      "audit_status": {
+                        "enum": [
+                          "VERIFIED",
+                          "DEGRADED_SINGLE_VENDOR",
+                          "GAP_DETECTED"
+                        ]
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "decisions_tsv_sha256",
+                      "transcript_sha256"
+                    ],
+                    "properties": {
+                      "audited_run_ids": {
+                        "minItems": 1
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "audit_status"
+                    ],
+                    "properties": {
+                      "audit_status": {
+                        "const": "GAP_DETECTED"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "attention_flags": {
+                        "minItems": 1
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "audit_status"
+                    ],
+                    "properties": {
+                      "audit_status": {
+                        "const": "DEGRADED_SINGLE_VENDOR"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "attention_flags": {
+                        "contains": {
+                          "type": "string",
+                          "pattern": "^SAME_FAMILY_AUDIT"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "audit_status"
+                    ],
+                    "properties": {
+                      "audit_status": {
+                        "const": "VERIFIED"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "attention_flags": {
+                        "maxItems": 0
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "spec_decisions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "decision_id",
+                  "question",
+                  "options",
+                  "status"
+                ],
+                "properties": {
+                  "decision_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "status": {
+                    "enum": [
+                      "open",
+                      "local-draft-selected"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "data": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "then": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "freshness": {
+            "properties": {
+              "stale": {
+                "const": true
+              }
+            },
+            "required": [
+              "stale"
+            ]
+          }
+        },
+        "required": [
+          "freshness"
+        ]
+      },
+      "then": {
+        "properties": {
+          "presentation": {
+            "properties": {
+              "connection_state": {
+                "enum": [
+                  "stale",
+                  "disconnected",
+                  "error"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "workflowState": {
+      "enum": [
+        "SCOPING",
+        "SPEC_EVALUATING",
+        "SPEC_APPROVED",
+        "IMPLEMENTING",
+        "SELF_CHECKING",
+        "EVALUATING",
+        "READY_TO_SHIP",
+        "DELIVERED",
+        "HOTFIX_EXPEDITED",
+        "RECONCILING",
+        "RECONCILED",
+        "BLOCKED",
+        "FAILED",
+        "UNKNOWN"
+      ]
+    }
+  },
+  "examples": [
+    {
+      "schema": "forge-dashboard/v1",
+      "read_only_authority": true,
+      "design_system": {
+        "baseline": "digital-agency-design-system",
+        "tokens_version": "2.1.0",
+        "wcag_level": "AA",
+        "jis_x_8341_3": true
+      },
+      "presentation": {
+        "parent_host": "codex",
+        "surface": "chatgpt-sites",
+        "connection_state": "live"
+      },
+      "revision": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "freshness": {
+        "checked_at": "2026-11-29T12:30:00Z",
+        "changed_at": "2026-11-29T12:25:00Z",
+        "last_success_at": "2026-11-29T12:30:00Z",
+        "attempted_at": "2026-11-29T12:30:00Z",
+        "stale": false
+      },
+      "error": null,
+      "data": {
+        "project": "billing-platform",
+        "views": [
+          "board",
+          "backlog",
+          "timeline",
+          "features",
+          "quality",
+          "observations",
+          "spec-decisions"
+        ],
+        "features": [
+          {
+            "id": "invoice-idempotency",
+            "display_name": "請求書発行の冪等性保証",
+            "context_id": "billing",
+            "phase": "EVALUATING",
+            "progress_pct": 75,
+            "next_command": "forge eval --phase gate",
+            "warnings": []
+          }
+        ],
+        "items": [
+          {
+            "id": "CHG-014",
+            "title": "分割入金消込の仕様改訂",
+            "context_id": "billing",
+            "kind": "spec-amendment",
+            "state": "EVALUATING",
+            "risk_tier": "tier-2",
+            "approval_verified": true,
+            "execution_mode": "governed",
+            "run_id": "run-20261129-billing-01",
+            "autonomy_grant_active": false,
+            "trail_audit_status": "GAP_DETECTED",
+            "next_command": "forge eval --phase gate",
+            "observed_dwell_seconds": 1800,
+            "reconciliation_due_at": null,
+            "release_tag": "v1.4.0"
+          },
+          {
+            "id": "CHG-021",
+            "title": "分割入金の自動配分",
+            "context_id": "billing",
+            "kind": "feature",
+            "state": "IMPLEMENTING",
+            "risk_tier": "tier-2",
+            "approval_verified": false,
+            "execution_mode": "overdrive",
+            "run_id": "run-20261204-overdrive-billing-02",
+            "autonomy_grant_active": true,
+            "trail_audit_status": "UNAUDITED",
+            "next_command": "forge verify --scope all",
+            "observed_dwell_seconds": 600,
+            "reconciliation_due_at": null,
+            "release_tag": null
+          }
+        ],
+        "quality_summary": {
+          "mechanical_pass_rate": 0.94,
+          "independent_verdict_pass_rate": 0.88,
+          "drift_layers": {
+            "spec": "clean",
+            "domain": "clean",
+            "sql": "clean",
+            "cloud": "clean"
+          },
+          "evidence_digests": {
+            "sql-verify": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "hotfix_reconciliation_overdue": 0
+        },
+        "wfi_summary": {
+          "draft": 1,
+          "human_pending": 0,
+          "human_blocked": 0,
+          "approved": 0,
+          "applied": 2,
+          "verified": 5,
+          "rejected": 1
+        },
+        "observations": [
+          {
+            "timestamp": "2026-11-29T12:25:00Z",
+            "item_id": "CHG-014",
+            "event": "STATE_CHANGED",
+            "detail": "SELF_CHECKING -> EVALUATING"
+          }
+        ],
+        "trail_audit": {
+          "audit_status": "GAP_DETECTED",
+          "reviewed_by_model": "codex-sol",
+          "verified_rows": 37,
+          "audited_run_ids": [
+            "run-20261129-billing-01"
+          ],
+          "decisions_tsv_sha256": "4b1d9e2f7a3c5e8d0b6f2a4c9e1d7b3f5a8c0e2d4b6f9a1c3e5d7b9f2a4c6e8d",
+          "transcript_sha256": "8e2c4a6f1b3d5e7a9c0f2b4d6e8a1c3f5b7d9e0a2c4f6b8d1e3a5c7f9b0d2e4a",
+          "audited_at": "2026-11-30T06:00:00Z",
+          "attention_flags": [
+            "CHG-014: decisions.tsv row 22 cites a test run absent from the transcript; superseding row appended."
+          ]
+        },
+        "spec_decisions": [
+          {
+            "decision_id": "OQ-003",
+            "question": "端数丸め規則を切り捨てと四捨五入のどちらにするか",
+            "options": [
+              "切り捨て（現行契約維持）",
+              "銀行丸め（Round Half to Even）"
+            ],
+            "status": "open"
+          }
+        ]
+      }
+    }
+  ]
+}

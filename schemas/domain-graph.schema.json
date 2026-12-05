@@ -1,0 +1,676 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/domain-graph.schema.json",
+  "title": "Canonical Domain Graph (3-Tier Strategic DDD)",
+  "description": "Single source of truth for strategic DDD (lite/standard/full tiers), bounded contexts, ubiquitous language, first-class concepts, aggregates, data classifications, and formal state machines. Enforces conditional invariants per tier, PII retention, human approval for governed `Locked`, and hash-bound lock_proof for autonomous overdrive `Verified-Locked`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "meta",
+    "contexts"
+  ],
+  "properties": {
+    "schema": {
+      "const": "domain-graph/v1"
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "tier",
+        "status"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "tier": {
+          "enum": [
+            "lite",
+            "standard",
+            "full"
+          ]
+        },
+        "status": {
+          "enum": [
+            "Draft",
+            "Reviewed",
+            "Verified-Locked",
+            "Locked"
+          ],
+          "description": "`Verified-Locked` = autonomous overdrive lock via `forge domain lock --overdrive` after `forge domain validate` + 2-perspective `forge domain review` pass (requires lock_proof, no human approval). `Locked` = human-signed governed lock (requires approval)."
+        },
+        "lock_proof": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "validator_sha256",
+            "reviewer_verdicts_sha256",
+            "content_sha256",
+            "locked_at"
+          ],
+          "properties": {
+            "mode": {
+              "const": "overdrive"
+            },
+            "validator_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "reviewer_verdicts_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "content_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "locked_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "approval": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "approved_by",
+            "approved_at",
+            "approval_ref",
+            "content_sha256"
+          ],
+          "properties": {
+            "approved_by": {
+              "type": "string",
+              "minLength": 1
+            },
+            "approved_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "approval_ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "content_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "Locked"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "approval"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "Verified-Locked"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "lock_proof"
+            ]
+          }
+        }
+      ]
+    },
+    "contexts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "responsibility",
+          "terms"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "subdomain_kind": {
+            "enum": [
+              "core",
+              "supporting",
+              "generic"
+            ]
+          },
+          "responsibility": {
+            "type": "string",
+            "minLength": 1
+          },
+          "terms": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/term"
+            }
+          },
+          "aggregates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/aggregate"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Za-z0-9]+$"
+            }
+          }
+        }
+      }
+    },
+    "concepts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "context_id",
+          "definition"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "context_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "definition": {
+            "type": "string",
+            "minLength": 1
+          },
+          "distinguished_from": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$"
+            }
+          }
+        }
+      }
+    },
+    "state_machines": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/stateMachine"
+      }
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "upstream",
+          "downstream",
+          "pattern"
+        ],
+        "properties": {
+          "upstream": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "downstream": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "pattern": {
+            "enum": [
+              "ACL",
+              "OHS",
+              "CustomerSupplier",
+              "Conformist",
+              "SharedKernel",
+              "PublishedLanguage",
+              "SeparateWays"
+            ]
+          },
+          "integration": {
+            "enum": [
+              "sync-api",
+              "async-event",
+              "in-process",
+              "none"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "meta": {
+            "properties": {
+              "tier": {
+                "enum": [
+                  "standard",
+                  "full"
+                ]
+              }
+            },
+            "required": [
+              "tier"
+            ]
+          }
+        },
+        "required": [
+          "meta"
+        ]
+      },
+      "then": {
+        "required": [
+          "concepts",
+          "relations"
+        ],
+        "properties": {
+          "concepts": {
+            "minItems": 1
+          },
+          "contexts": {
+            "contains": {
+              "required": [
+                "aggregates"
+              ],
+              "properties": {
+                "aggregates": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "meta": {
+            "properties": {
+              "tier": {
+                "const": "full"
+              }
+            },
+            "required": [
+              "tier"
+            ]
+          }
+        },
+        "required": [
+          "meta"
+        ]
+      },
+      "then": {
+        "required": [
+          "state_machines"
+        ],
+        "properties": {
+          "state_machines": {
+            "minItems": 1,
+            "contains": {
+              "properties": {
+                "formal_verification": {
+                  "const": "required"
+                }
+              },
+              "required": [
+                "formal_verification"
+              ]
+            }
+          },
+          "contexts": {
+            "contains": {
+              "type": "object",
+              "required": [
+                "events"
+              ],
+              "properties": {
+                "events": {
+                  "type": "array",
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        }
+      },
+      "$comment": "meta.tier full (the contract's `modeling_tier`): >=1 state machine with formal_verification required AND >=1 context with non-empty Domain Events."
+    }
+  ],
+  "$defs": {
+    "term": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "canonical",
+        "definition"
+      ],
+      "properties": {
+        "canonical": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ja": {
+          "type": "string",
+          "minLength": 1
+        },
+        "definition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "forbidden_synonyms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "aggregate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "root",
+        "invariants",
+        "data_classifications"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "invariants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "data_classifications": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "Public",
+              "Internal",
+              "PII",
+              "Secret",
+              "Financial",
+              "TenantScoped"
+            ]
+          }
+        },
+        "retention_policy": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "data_classifications"
+            ],
+            "properties": {
+              "data_classifications": {
+                "contains": {
+                  "enum": [
+                    "PII",
+                    "Secret",
+                    "Financial"
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "retention_policy"
+            ]
+          }
+        }
+      ]
+    },
+    "stateMachine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "aggregate_id",
+        "initial",
+        "states",
+        "transitions",
+        "formal_verification"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "aggregate_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "initial": {
+          "type": "string",
+          "minLength": 1
+        },
+        "states": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to",
+              "event"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "minLength": 1
+              },
+              "to": {
+                "type": "string",
+                "minLength": 1
+              },
+              "event": {
+                "type": "string",
+                "minLength": 1
+              },
+              "guard": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "formal_verification": {
+          "enum": [
+            "required",
+            "optional"
+          ]
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "schema": "domain-graph/v1",
+      "meta": {
+        "version": "1.0.0",
+        "tier": "lite",
+        "status": "Draft"
+      },
+      "contexts": [
+        {
+          "id": "cli-tool",
+          "name": "CLI Tool",
+          "responsibility": "Single-purpose CSV transformation utility.",
+          "terms": [
+            {
+              "canonical": "Record",
+              "ja": "レコード",
+              "definition": "Normalized input row.",
+              "forbidden_synonyms": [
+                "Line"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "domain-graph/v1",
+      "meta": {
+        "version": "1.0.0",
+        "tier": "full",
+        "status": "Verified-Locked",
+        "lock_proof": {
+          "mode": "overdrive",
+          "validator_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "reviewer_verdicts_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+          "content_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+          "locked_at": "2026-12-04T22:30:00Z"
+        }
+      },
+      "contexts": [
+        {
+          "id": "billing",
+          "name": "Billing",
+          "subdomain_kind": "core",
+          "responsibility": "Invoice issuance, payment reconciliation, and ledger integrity.",
+          "terms": [
+            {
+              "canonical": "Invoice",
+              "ja": "請求書",
+              "definition": "Immutable billing demand issued for a billing period.",
+              "forbidden_synonyms": [
+                "Bill",
+                "Receipt"
+              ]
+            }
+          ],
+          "aggregates": [
+            {
+              "id": "invoice",
+              "root": "Invoice",
+              "invariants": [
+                "Total amount equals sum of line items",
+                "Issued invoice cannot revert to Draft"
+              ],
+              "data_classifications": [
+                "Financial",
+                "TenantScoped"
+              ],
+              "retention_policy": "7-years-statutory"
+            }
+          ],
+          "events": [
+            "InvoiceIssued",
+            "InvoiceSettled"
+          ]
+        }
+      ],
+      "concepts": [
+        {
+          "id": "invoice-concept",
+          "context_id": "billing",
+          "definition": "Formal payment claim distinct from payment settlement receipt.",
+          "distinguished_from": []
+        }
+      ],
+      "state_machines": [
+        {
+          "id": "invoice-lifecycle",
+          "aggregate_id": "invoice",
+          "initial": "DRAFT",
+          "states": [
+            "DRAFT",
+            "ISSUED",
+            "SETTLED",
+            "VOIDED"
+          ],
+          "transitions": [
+            {
+              "from": "DRAFT",
+              "to": "ISSUED",
+              "event": "IssueInvoice",
+              "guard": "line_items_non_empty"
+            },
+            {
+              "from": "ISSUED",
+              "to": "SETTLED",
+              "event": "RecordPayment"
+            },
+            {
+              "from": "ISSUED",
+              "to": "VOIDED",
+              "event": "VoidInvoice"
+            }
+          ],
+          "formal_verification": "required"
+        }
+      ],
+      "relations": []
+    }
+  ]
+}

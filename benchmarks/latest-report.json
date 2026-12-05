@@ -1,0 +1,1142 @@
+{
+  "claim": "On the warm orders fixture, the 28-operation cycle is at least 20x faster with individual native calls and at least 100x faster with a single native batch, compared with the shipped SDD CLI pipeline.",
+  "generated_at": "2026-12-05T10:55:22.510Z",
+  "node": "v26.13.1",
+  "platform": "darwin",
+  "arch": "arm64",
+  "verdict": "Both median speedup targets met on this workload",
+  "perSpawnCycle": {
+    "sdd": {
+      "median_ms": 856.7259590000003,
+      "min_ms": 848.6012100000016,
+      "max_ms": 874.719126
+    },
+    "forge": {
+      "median_ms": 36.56908200000089,
+      "min_ms": 36.047544000002745,
+      "max_ms": 37.39574999999877
+    },
+    "trueSpawnFloor": {
+      "median_ms": 19.944289999999455,
+      "min_ms": 19.49153899999874,
+      "max_ms": 20.04978999999912
+    },
+    "speedup": 23.42760365163062,
+    "ratio_to_measured_floor": 1.833561485518005,
+    "forge_requests_per_cycle": 28,
+    "verified_outputs_per_side": 196,
+    "raw_spawn_floor_ms": [
+      19.944289999999455,
+      20.043040999999903,
+      19.571788999998716,
+      19.570624999997563,
+      19.49153899999874,
+      19.957499000000098,
+      20.04978999999912
+    ]
+  },
+  "overdriveBatchCycle": {
+    "sdd": {
+      "median_ms": 854.0124209999994,
+      "min_ms": 848.4283750000009,
+      "max_ms": 861.9269590000022
+    },
+    "forge": {
+      "median_ms": 7.81262500000048,
+      "min_ms": 7.545458000000508,
+      "max_ms": 8.427999999999884
+    },
+    "speedup": 109.31184089853883,
+    "forge_requests_per_cycle": 1,
+    "verified_outputs_per_side": 196,
+    "raw_samples_ms": {
+      "sdd": [
+        {
+          "sync": 108.06754200000023,
+          "doctor": 35.433084000000235,
+          "hook": 26.276957999999922,
+          "hook25": 657.4414570000004,
+          "gate": 47.48629200000005,
+          "cycle": 848.4283750000009,
+          "wall": 849.0244590000002
+        },
+        {
+          "sync": 107.34441599999991,
+          "doctor": 35.36045899999999,
+          "hook": 26.860457999999653,
+          "hook25": 659.2067929999985,
+          "gate": 49.166958999999224,
+          "cycle": 851.0786269999976,
+          "wall": 851.6727919999998
+        },
+        {
+          "sync": 107.73191700000007,
+          "doctor": 36.16429100000005,
+          "hook": 26.42858299999989,
+          "hook25": 663.2269149999993,
+          "gate": 47.31212500000038,
+          "cycle": 854.4352479999998,
+          "wall": 855.042375
+        },
+        {
+          "sync": 107.46441700000014,
+          "doctor": 36.45941599999969,
+          "hook": 27.14233299999978,
+          "hook25": 665.2958299999973,
+          "gate": 48.55904200000077,
+          "cycle": 857.7787049999979,
+          "wall": 858.3649999999998
+        },
+        {
+          "sync": 107.35866700000042,
+          "doctor": 34.89545800000087,
+          "hook": 25.839084000001094,
+          "hook25": 660.5083780000041,
+          "gate": 48.71729199999936,
+          "cycle": 851.4797950000047,
+          "wall": 852.0893329999999
+        },
+        {
+          "sync": 110.70466699999997,
+          "doctor": 35.17716699999983,
+          "hook": 26.53099999999904,
+          "hook25": 658.8030869999984,
+          "gate": 49.32750000000124,
+          "cycle": 854.0124209999994,
+          "wall": 854.6205409999984
+        },
+        {
+          "sync": 108.95274999999856,
+          "doctor": 35.47941700000047,
+          "hook": 26.869167000000743,
+          "hook25": 669.313750000003,
+          "gate": 48.18104200000016,
+          "cycle": 861.9269590000022,
+          "wall": 862.4411660000005
+        }
+      ],
+      "forge": [
+        {
+          "cycle": 8.427999999999884,
+          "wall": 8.479291999999987
+        },
+        {
+          "cycle": 8.143667000000278,
+          "wall": 8.181165999999394
+        },
+        {
+          "cycle": 7.807916999999179,
+          "wall": 7.845083000000159
+        },
+        {
+          "cycle": 7.81262500000048,
+          "wall": 7.852874999998676
+        },
+        {
+          "cycle": 7.734125000000859,
+          "wall": 7.771749999999884
+        },
+        {
+          "cycle": 8.318041999998968,
+          "wall": 8.3650000000016
+        },
+        {
+          "cycle": 7.545458000000508,
+          "wall": 7.584874999998647
+        }
+      ]
+    }
+  },
+  "rounds": 7,
+  "operational_errors": 0,
+  "timed_verdicts": 784,
+  "validated_performance_responses": 895,
+  "thresholds": {
+    "per_spawn_at_least_20x": true,
+    "batch_at_least_100x": true,
+    "per_spawn_within_2x_of_control": true,
+    "batch_within_8_ms": true,
+    "warm_sync_and_verify_under_0_8_ms": false,
+    "native_ping_median_under_1_ms": false
+  },
+  "methodology": {
+    "limiter": "Separate subprocess controls estimate OS spawn, Node startup and native socket overhead. Native verify and sync also validate watched inputs on a hit.",
+    "tuning": "Same Node executable and portable compile cache, primed SDD CLI, optimized native build, warmed per-project daemon. One sequential caller.",
+    "bounds": {
+      "forge_average_ms_per_spawn_at_median_cycle": 1.3060386428571746,
+      "required_average_ms_per_spawn_for_100x": 0.30597355678571436,
+      "observed_28_noop_spawns_ms": 19.944289999999455
+    },
+    "correctness": "Each of the 784 paired-comparison verdicts is checked at its position. The daemon PID stays constant and the request counter must advance by 203 timed requests. SDD gate receipts are checked by unique run ID.",
+    "repetition": "Seven rounds each run SDD, individual Forge, 28 true processes, SDD again, then batched Forge. Each speedup is the ratio of its pair of median cycle times. Cycle measures process waits including stdio. Wall also includes output assertions.",
+    "relevance": "One caller submits a known session plan on a small repository. Both modes use 20 read and 5 proposed application write hook checks, one drift check, doctor and the deterministic gate. Hooks evaluate permission only.",
+    "limits": [
+      "The true control measures this driver, OS process startup and exit on this machine. It is an empirical lower-bound reference.",
+      "Standalone RPCs can reuse previous check results after validating watched inputs. Every batch dispatches doctor, manifest sync --check and verify through their normal CLI handlers in the warm daemon and evaluates every hook.",
+      "The batch benefit requires operations known at submission. Interactive calls awaiting new tool inputs pay the individual-call cost.",
+      "SSOT operations differ: SDD checks its complete source checkout, Forge checks the four generated project adapters.",
+      "A/B use byte-identical copies of the feature project. SDD gate receipts stay in its private copy. Warm daemon initialization and process startup controls are separately reported.",
+      "The default doctors and gates have different coverage. SDD scans drift and changed-source sensors and writes receipts. Forge checks schema, spec references, epoch chain, source and adapter drift.",
+      "Application test execution, reviews, deployment and initialization are excluded for both. Standalone cold means empty compile cache with warm OS pages.",
+      "The untimed cross-product policy comparison covers benign allow fixtures only. The local redteam test suite owns the denial matrix."
+    ]
+  },
+  "dataset": {
+    "identical_initial_files": 105,
+    "runtime_input_sha256": "359893b9ce48444c12ae512935c1c44aa88033631bb51adaf5d8e1a9e7252b4b",
+    "benchmark_sha256": "645f4538ecb4459cee23b3e4aec98b2c1fedb30a5666862a03296d550fcefe59",
+    "policy_fixtures_sha256": "c2133fa2d22c4f80b7f76bec95488f48b9e78843ad68dee2a0ca23120973f899",
+    "tracked_app_files": 5,
+    "forge_generated_files": 58,
+    "committed_epochs": 2,
+    "sdd_sha": "76949c2df2680c4750be38560dd0b43f91133cda",
+    "native_sha256": "cf0f1ba19d3c1a3b5a4b1e70e99c173551b25ad93e2d021b4e6b0649bb139263"
+  },
+  "tuning": {
+    "NODE_COMPILE_CACHE": "isolated run directory",
+    "NODE_COMPILE_CACHE_PORTABLE": "1",
+    "daemon_start_ms": 58.40025000000003
+  },
+  "first_measurement": {
+    "setup": "Original interleaved run on a shared feature repo; SDD receipts preceded Forge verification.",
+    "generated_at": "2026-12-05T10:33:40.156Z",
+    "raw_samples_ms": {
+      "sdd": [
+        {
+          "sync": 200.36079100000006,
+          "doctor": 53.933750000000146,
+          "hook": 31.62316699999974,
+          "hook25": 867.7777909999995,
+          "gate": 67.83791699999983,
+          "cycle": 1189.9102489999996,
+          "wall": 1190.8565
+        },
+        {
+          "sync": 138.39420800000016,
+          "doctor": 44.162415999999666,
+          "hook": 42.83383300000014,
+          "hook25": 753.5314549999989,
+          "gate": 50.870208000000275,
+          "cycle": 986.958286999999,
+          "wall": 987.7357499999998
+        },
+        {
+          "sync": 133.27312500000062,
+          "doctor": 37.57849999999962,
+          "hook": 27.108916000000136,
+          "hook25": 709.7595009999995,
+          "gate": 56.6435419999998,
+          "cycle": 937.2546679999996,
+          "wall": 937.9572499999995
+        },
+        {
+          "sync": 120.15324999999939,
+          "doctor": 36.43291700000009,
+          "hook": 49.46929200000068,
+          "hook25": 756.849960999999,
+          "gate": 53.032624999999825,
+          "cycle": 966.4687529999983,
+          "wall": 967.168208
+        },
+        {
+          "sync": 115.22620900000038,
+          "doctor": 39.83145799999966,
+          "hook": 30.159458000000086,
+          "hook25": 698.0050850000007,
+          "gate": 50.90241700000024,
+          "cycle": 903.965169000001,
+          "wall": 904.7559160000001
+        },
+        {
+          "sync": 112.85999999999967,
+          "doctor": 36.71904199999972,
+          "hook": 29.282584000000497,
+          "hook25": 696.3992529999996,
+          "gate": 49.5932499999999,
+          "cycle": 895.5715449999989,
+          "wall": 896.224792
+        },
+        {
+          "sync": 126.61229199999889,
+          "doctor": 36.35691600000064,
+          "hook": 26.790499999999156,
+          "hook25": 686.9561260000064,
+          "gate": 50.99958299999889,
+          "cycle": 900.9249170000048,
+          "wall": 901.5617079999993
+        }
+      ],
+      "forge": [
+        {
+          "sync": 2.3994579999998678,
+          "doctor": 2.2230829999998605,
+          "hook": 2.220458000000235,
+          "hook25": 41.78641400000197,
+          "gate": 7.94491700000026,
+          "cycle": 54.35387200000196,
+          "wall": 54.54558300000008
+        },
+        {
+          "sync": 1.8466669999997976,
+          "doctor": 1.5923750000001746,
+          "hook": 1.476832999999715,
+          "hook25": 32.34495799999968,
+          "gate": 6.998792000000321,
+          "cycle": 42.78279199999997,
+          "wall": 42.8911250000001
+        },
+        {
+          "sync": 2.523750000000291,
+          "doctor": 2.471042000000125,
+          "hook": 1.8002500000002328,
+          "hook25": 37.808500999996795,
+          "gate": 7.582040999999663,
+          "cycle": 50.385333999996874,
+          "wall": 50.5595830000002
+        },
+        {
+          "sync": 2.0284160000001066,
+          "doctor": 1.8134999999992942,
+          "hook": 1.4872080000004644,
+          "hook25": 32.547371999999996,
+          "gate": 5.960250000000087,
+          "cycle": 42.349537999999484,
+          "wall": 42.451082999999926
+        },
+        {
+          "sync": 2.005500000000211,
+          "doctor": 1.7247500000003129,
+          "hook": 1.3746249999994689,
+          "hook25": 35.45616599999903,
+          "gate": 5.831790999999612,
+          "cycle": 45.018206999999165,
+          "wall": 45.162459000000126
+        },
+        {
+          "sync": 1.7773329999999987,
+          "doctor": 1.5268749999995634,
+          "hook": 1.504291000000194,
+          "hook25": 31.868835000001127,
+          "gate": 6.445958999999675,
+          "cycle": 41.619002000000364,
+          "wall": 41.70866699999988
+        },
+        {
+          "sync": 2.0785830000004353,
+          "doctor": 1.5981250000004366,
+          "hook": 1.4437920000000304,
+          "hook25": 32.541336000005685,
+          "gate": 5.593290999999226,
+          "cycle": 41.81133500000578,
+          "wall": 41.90854099999888
+        }
+      ]
+    },
+    "summaries": {
+      "sdd": {
+        "sync": {
+          "median_ms": 126.61229199999889,
+          "min_ms": 112.85999999999967,
+          "max_ms": 200.36079100000006
+        },
+        "doctor": {
+          "median_ms": 37.57849999999962,
+          "min_ms": 36.35691600000064,
+          "max_ms": 53.933750000000146
+        },
+        "hook": {
+          "median_ms": 30.159458000000086,
+          "min_ms": 26.790499999999156,
+          "max_ms": 49.46929200000068
+        },
+        "hook25": {
+          "median_ms": 709.7595009999995,
+          "min_ms": 686.9561260000064,
+          "max_ms": 867.7777909999995
+        },
+        "gate": {
+          "median_ms": 50.99958299999889,
+          "min_ms": 49.5932499999999,
+          "max_ms": 67.83791699999983
+        },
+        "cycle": {
+          "median_ms": 937.2546679999996,
+          "min_ms": 895.5715449999989,
+          "max_ms": 1189.9102489999996
+        },
+        "wall": {
+          "median_ms": 937.9572499999995,
+          "min_ms": 896.224792,
+          "max_ms": 1190.8565
+        }
+      },
+      "forge": {
+        "sync": {
+          "median_ms": 2.0284160000001066,
+          "min_ms": 1.7773329999999987,
+          "max_ms": 2.523750000000291
+        },
+        "doctor": {
+          "median_ms": 1.7247500000003129,
+          "min_ms": 1.5268749999995634,
+          "max_ms": 2.471042000000125
+        },
+        "hook": {
+          "median_ms": 1.4872080000004644,
+          "min_ms": 1.3746249999994689,
+          "max_ms": 2.220458000000235
+        },
+        "hook25": {
+          "median_ms": 32.547371999999996,
+          "min_ms": 31.868835000001127,
+          "max_ms": 41.78641400000197
+        },
+        "gate": {
+          "median_ms": 6.445958999999675,
+          "min_ms": 5.593290999999226,
+          "max_ms": 7.94491700000026
+        },
+        "cycle": {
+          "median_ms": 42.78279199999997,
+          "min_ms": 41.619002000000364,
+          "max_ms": 54.35387200000196
+        },
+        "wall": {
+          "median_ms": 42.8911250000001,
+          "min_ms": 41.70866699999988,
+          "max_ms": 54.54558300000008
+        }
+      }
+    },
+    "speedup_x": 21.907281507013384,
+    "controls": {
+      "true_spawn": {
+        "median_ms": 2.4387500000000273,
+        "min_ms": 1.477041999999983,
+        "max_ms": 5.369959000000108
+      },
+      "node_start_and_print": {
+        "median_ms": 40.61762500000009,
+        "min_ms": 28.385375000000067,
+        "max_ms": 51.08591700000011
+      },
+      "native_ping": {
+        "median_ms": 4.644250000000056,
+        "min_ms": 2.354000000000042,
+        "max_ms": 5.430084000000079
+      },
+      "sdd_hook_cpu_samples": [
+        {
+          "function": "(garbage collector)",
+          "source": "",
+          "samples": 4
+        },
+        {
+          "function": "compileForInternalLoader",
+          "source": "node:internal/bootstrap/realm",
+          "samples": 3
+        },
+        {
+          "function": "(program)",
+          "source": "",
+          "samples": 2
+        },
+        {
+          "function": "compileForInternalLoader",
+          "source": "node:internal/bootstrap/realm",
+          "samples": 2
+        },
+        {
+          "function": "open",
+          "source": "",
+          "samples": 2
+        },
+        {
+          "function": "compileForInternalLoader",
+          "source": "node:internal/bootstrap/realm",
+          "samples": 2
+        },
+        {
+          "function": "compileForInternalLoader",
+          "source": "node:internal/bootstrap/realm",
+          "samples": 2
+        },
+        {
+          "function": "",
+          "source": "node:internal/crypto/util",
+          "samples": 2
+        }
+      ]
+    },
+    "load_before": {
+      "uptime": "19:33  up 14 days, 20 hrs, 5 users, load averages: 2.72 2.29 2.11",
+      "load": [
+        2.71875,
+        2.28515625,
+        2.10888671875
+      ],
+      "cores": 10,
+      "top": [
+        {
+          "cpu_pct": 53.8,
+          "program": "Codex (Aperitif Renderer)"
+        },
+        {
+          "cpu_pct": 33.9,
+          "program": "WindowServer"
+        },
+        {
+          "cpu_pct": 20.3,
+          "program": "node"
+        },
+        {
+          "cpu_pct": 12.6,
+          "program": "ChatGPT"
+        },
+        {
+          "cpu_pct": 7.4,
+          "program": "MenuBarAgent"
+        },
+        {
+          "cpu_pct": 6.9,
+          "program": "codex"
+        }
+      ]
+    },
+    "load_after": {
+      "uptime": "19:33  up 14 days, 20 hrs, 5 users, load averages: 3.17 2.39 2.15",
+      "load": [
+        3.16845703125,
+        2.3916015625,
+        2.14794921875
+      ],
+      "cores": 10,
+      "top": [
+        {
+          "cpu_pct": 93.9,
+          "program": "fileproviderd"
+        },
+        {
+          "cpu_pct": 44,
+          "program": "WindowServer"
+        },
+        {
+          "cpu_pct": 4.1,
+          "program": "Dock"
+        },
+        {
+          "cpu_pct": 2.9,
+          "program": "Activity Monitor"
+        },
+        {
+          "cpu_pct": 2.6,
+          "program": "ChatGPT"
+        },
+        {
+          "cpu_pct": 1.6,
+          "program": "fseventsd"
+        }
+      ]
+    },
+    "operational_errors": 0,
+    "requests_served": 196,
+    "native_sha256": "29c10f1cfd49385ab8e6b2b31fd195f7aed2404ddb0b55a8fe0528fd01349d04",
+    "sdd_sha": "76949c2df2680c4750be38560dd0b43f91133cda"
+  },
+  "steady_state": {
+    "summary": {
+      "true_spawn": {
+        "median_ms": 0.7706670000006852,
+        "min_ms": 0.7245830000010756,
+        "max_ms": 0.8545839999987948
+      },
+      "ping": {
+        "median_ms": 1.2159579999988637,
+        "min_ms": 1.1800419999999576,
+        "max_ms": 1.309333000001061
+      },
+      "sync": {
+        "median_ms": 1.3242499999996653,
+        "min_ms": 1.3030839999992168,
+        "max_ms": 1.4563339999986056
+      },
+      "verify": {
+        "median_ms": 1.3795409999984258,
+        "min_ms": 1.3202500000006694,
+        "max_ms": 1.5203750000000582
+      }
+    },
+    "raw_ms": {
+      "true_spawn": [
+        0.8545839999987948,
+        0.7920839999987948,
+        0.7529579999991256,
+        0.7954589999990276,
+        0.7706670000006852,
+        0.7245830000010756,
+        0.7336669999986043
+      ],
+      "ping": [
+        1.309333000001061,
+        1.1800419999999576,
+        1.2053329999998823,
+        1.230874999999287,
+        1.2159579999988637,
+        1.216667000000598,
+        1.2102910000012344
+      ],
+      "sync": [
+        1.4563339999986056,
+        1.3538749999988795,
+        1.3117499999989377,
+        1.3054159999992407,
+        1.3242499999996653,
+        1.3517499999998108,
+        1.3030839999992168
+      ],
+      "verify": [
+        1.5203750000000582,
+        1.4894160000003467,
+        1.4309169999996811,
+        1.3591660000001866,
+        1.3795409999984258,
+        1.3202500000006694,
+        1.3317079999997077
+      ]
+    },
+    "rpcs_served": 21
+  },
+  "driver_cpu_pct": 1.6793166492268805,
+  "controls": {
+    "profiled_hook_resource_usage": {
+      "sdd": [
+        "real 0.02",
+        "user 0.02",
+        "sys 0.00",
+        "68  page faults",
+        "0  block input operations",
+        "0  block output operations",
+        "0  voluntary context switches",
+        "65  involuntary context switches",
+        "364222972  instructions retired"
+      ],
+      "forge": [
+        "real 0.00",
+        "user 0.00",
+        "sys 0.00",
+        "1  page faults",
+        "0  block input operations",
+        "0  block output operations",
+        "2  voluntary context switches",
+        "7  involuntary context switches",
+        "13528299  instructions retired"
+      ]
+    },
+    "true_spawn": {
+      "median_ms": 0.9249580000000606,
+      "min_ms": 0.8543749999998909,
+      "max_ms": 1.2086669999999913
+    },
+    "node_start_and_print": {
+      "median_ms": 22.097082999999998,
+      "min_ms": 21.5150000000001,
+      "max_ms": 24.739207999999962
+    },
+    "native_ping": {
+      "median_ms": 1.8054159999999229,
+      "min_ms": 1.7276670000001104,
+      "max_ms": 2.1165000000000873
+    },
+    "sdd_hook_cpu_samples": [
+      {
+        "function": "(garbage collector)",
+        "source": "",
+        "samples": 3
+      },
+      {
+        "function": "compileForInternalLoader",
+        "source": "node:internal/bootstrap/realm",
+        "samples": 2
+      },
+      {
+        "function": "compileForInternalLoader",
+        "source": "node:internal/bootstrap/realm",
+        "samples": 2
+      },
+      {
+        "function": "compileForInternalLoader",
+        "source": "node:internal/bootstrap/realm",
+        "samples": 2
+      },
+      {
+        "function": "compileForInternalLoader",
+        "source": "node:internal/bootstrap/realm",
+        "samples": 2
+      },
+      {
+        "function": "compileForInternalLoader",
+        "source": "node:internal/bootstrap/realm",
+        "samples": 2
+      },
+      {
+        "function": "compileForInternalLoader",
+        "source": "node:internal/bootstrap/realm",
+        "samples": 2
+      },
+      {
+        "function": "(idle)",
+        "source": "",
+        "samples": 1
+      }
+    ]
+  },
+  "load_before": {
+    "uptime": "19:55  up 14 days, 20:22, 5 users, load averages: 3.17 2.87 2.80",
+    "load": [
+      3.1669921875,
+      2.8671875,
+      2.79638671875
+    ],
+    "cores": 10,
+    "top": [
+      {
+        "cpu_pct": 38.8,
+        "program": "WindowServer"
+      },
+      {
+        "cpu_pct": 18.9,
+        "program": "node"
+      },
+      {
+        "cpu_pct": 12.2,
+        "program": "Google Chrome Helper (Aperitif Renderer)"
+      },
+      {
+        "cpu_pct": 6.6,
+        "program": "Antigravity IDE Helper (Renderer)"
+      },
+      {
+        "cpu_pct": 3.7,
+        "program": "fseventsd"
+      },
+      {
+        "cpu_pct": 1.8,
+        "program": "Google Chrome"
+      }
+    ]
+  },
+  "load_after": {
+    "uptime": "19:55  up 14 days, 20:22, 5 users, load averages: 3.57 2.97 2.83",
+    "load": [
+      3.5712890625,
+      2.970703125,
+      2.833984375
+    ],
+    "cores": 10,
+    "top": [
+      {
+        "cpu_pct": 32.2,
+        "program": "WindowServer"
+      },
+      {
+        "cpu_pct": 11,
+        "program": "Google Chrome Helper (Aperitif Renderer)"
+      },
+      {
+        "cpu_pct": 5.1,
+        "program": "Activity Monitor"
+      },
+      {
+        "cpu_pct": 3,
+        "program": "fseventsd"
+      },
+      {
+        "cpu_pct": 2.1,
+        "program": "agy"
+      },
+      {
+        "cpu_pct": 1.4,
+        "program": "launchservicesd"
+      }
+    ]
+  },
+  "raw_samples_ms": {
+    "sdd": [
+      {
+        "sync": 104.78770799999984,
+        "doctor": 34.89520800000014,
+        "hook": 25.75362499999983,
+        "hook25": 668.2227090000001,
+        "gate": 48.82033400000023,
+        "cycle": 856.7259590000003,
+        "wall": 857.5104590000001
+      },
+      {
+        "sync": 106.2835,
+        "doctor": 34.988832999999886,
+        "hook": 26.389875000000302,
+        "hook25": 660.4389600000018,
+        "gate": 46.88991699999997,
+        "cycle": 848.6012100000016,
+        "wall": 849.1671249999999
+      },
+      {
+        "sync": 108.39108299999953,
+        "doctor": 36.23841599999923,
+        "hook": 25.36158400000022,
+        "hook25": 659.8985880000027,
+        "gate": 48.019542,
+        "cycle": 852.5476290000015,
+        "wall": 853.1325419999994
+      },
+      {
+        "sync": 108.4194580000003,
+        "doctor": 36.73716700000023,
+        "hook": 27.309666999999536,
+        "hook25": 674.7794199999989,
+        "gate": 50.947041000000354,
+        "cycle": 870.8830859999998,
+        "wall": 871.5538749999996
+      },
+      {
+        "sync": 110.4498339999991,
+        "doctor": 36.21441699999923,
+        "hook": 25.711333000001105,
+        "hook25": 660.69283,
+        "gate": 47.69499999999971,
+        "cycle": 855.052080999998,
+        "wall": 855.6486249999998
+      },
+      {
+        "sync": 125.77512500000012,
+        "doctor": 36.723791999998866,
+        "hook": 26.355458,
+        "hook25": 663.9918760000019,
+        "gate": 48.22833299999911,
+        "cycle": 874.719126,
+        "wall": 875.3059580000008
+      },
+      {
+        "sync": 107.19525000000067,
+        "doctor": 35.41583400000127,
+        "hook": 27.59741700000086,
+        "hook25": 667.292873000004,
+        "gate": 48.36041699999987,
+        "cycle": 858.2643740000058,
+        "wall": 858.8468749999993
+      }
+    ],
+    "forge": [
+      {
+        "sync": 1.9674169999998412,
+        "doctor": 1.673667000000023,
+        "hook": 1.4249999999997272,
+        "hook25": 32.32179099999894,
+        "gate": 1.4328749999999673,
+        "cycle": 37.39574999999877,
+        "wall": 37.516000000000076
+      },
+      {
+        "sync": 1.891540999999961,
+        "doctor": 1.6698750000000473,
+        "hook": 1.3919169999999212,
+        "hook25": 32.04133099999899,
+        "gate": 1.554957999999715,
+        "cycle": 37.157704999998714,
+        "wall": 37.2846669999999
+      },
+      {
+        "sync": 1.9083749999999782,
+        "doctor": 1.5459579999997004,
+        "hook": 1.3507079999999405,
+        "hook25": 31.665290000001733,
+        "gate": 1.4494589999994787,
+        "cycle": 36.56908200000089,
+        "wall": 36.67283299999963
+      },
+      {
+        "sync": 2.0737499999995634,
+        "doctor": 1.596041000000696,
+        "hook": 1.3719170000003942,
+        "hook25": 31.39320800000405,
+        "gate": 1.4492079999999987,
+        "cycle": 36.51220700000431,
+        "wall": 36.623374999999214
+      },
+      {
+        "sync": 1.901332999999795,
+        "doctor": 1.550666999999521,
+        "hook": 1.391708999999537,
+        "hook25": 31.21425299999828,
+        "gate": 1.4500000000007276,
+        "cycle": 36.11625299999832,
+        "wall": 36.21141700000044
+      },
+      {
+        "sync": 1.8936250000006112,
+        "doctor": 1.6301249999996799,
+        "hook": 1.4591249999994034,
+        "hook25": 31.10487700000158,
+        "gate": 1.4189170000008744,
+        "cycle": 36.047544000002745,
+        "wall": 36.1596669999999
+      },
+      {
+        "sync": 1.8632499999985157,
+        "doctor": 1.5964999999996508,
+        "hook": 1.4426249999996799,
+        "hook25": 31.913871999997355,
+        "gate": 1.4374170000010054,
+        "cycle": 36.811038999996526,
+        "wall": 36.90116699999999
+      }
+    ]
+  },
+  "summaries": {
+    "sdd": {
+      "sync": {
+        "median_ms": 108.39108299999953,
+        "min_ms": 104.78770799999984,
+        "max_ms": 125.77512500000012
+      },
+      "doctor": {
+        "median_ms": 36.21441699999923,
+        "min_ms": 34.89520800000014,
+        "max_ms": 36.73716700000023
+      },
+      "hook": {
+        "median_ms": 26.355458,
+        "min_ms": 25.36158400000022,
+        "max_ms": 27.59741700000086
+      },
+      "hook25": {
+        "median_ms": 663.9918760000019,
+        "min_ms": 659.8985880000027,
+        "max_ms": 674.7794199999989
+      },
+      "gate": {
+        "median_ms": 48.22833299999911,
+        "min_ms": 46.88991699999997,
+        "max_ms": 50.947041000000354
+      },
+      "cycle": {
+        "median_ms": 856.7259590000003,
+        "min_ms": 848.6012100000016,
+        "max_ms": 874.719126
+      },
+      "wall": {
+        "median_ms": 857.5104590000001,
+        "min_ms": 849.1671249999999,
+        "max_ms": 875.3059580000008
+      }
+    },
+    "forge": {
+      "sync": {
+        "median_ms": 1.901332999999795,
+        "min_ms": 1.8632499999985157,
+        "max_ms": 2.0737499999995634
+      },
+      "doctor": {
+        "median_ms": 1.5964999999996508,
+        "min_ms": 1.5459579999997004,
+        "max_ms": 1.673667000000023
+      },
+      "hook": {
+        "median_ms": 1.3919169999999212,
+        "min_ms": 1.3507079999999405,
+        "max_ms": 1.4591249999994034
+      },
+      "hook25": {
+        "median_ms": 31.665290000001733,
+        "min_ms": 31.10487700000158,
+        "max_ms": 32.32179099999894
+      },
+      "gate": {
+        "median_ms": 1.4492079999999987,
+        "min_ms": 1.4189170000008744,
+        "max_ms": 1.554957999999715
+      },
+      "cycle": {
+        "median_ms": 36.56908200000089,
+        "min_ms": 36.047544000002745,
+        "max_ms": 37.39574999999877
+      },
+      "wall": {
+        "median_ms": 36.67283299999963,
+        "min_ms": 36.1596669999999,
+        "max_ms": 37.516000000000076
+      }
+    }
+  },
+  "standalone_node_cli": {
+    "sync": {
+      "empty_cache": {
+        "median_ms": 83.38450000000012,
+        "min_ms": 82.27979200000118,
+        "max_ms": 111.73599999999897
+      },
+      "populated_cache": {
+        "median_ms": 37.01991700000144,
+        "min_ms": 36.008834000000206,
+        "max_ms": 39.07904200000121
+      },
+      "raw_ms": {
+        "cold": [
+          82.27979200000118,
+          85.88904100000036,
+          111.73599999999897,
+          83.38450000000012,
+          83.3092089999991,
+          84.78308300000026,
+          83.20787500000006
+        ],
+        "warm": [
+          39.07904200000121,
+          37.604042000000845,
+          37.05437500000153,
+          36.652000000000044,
+          36.345666999999594,
+          37.01991700000144,
+          36.008834000000206
+        ]
+      }
+    },
+    "doctor": {
+      "empty_cache": {
+        "median_ms": 79.69425000000047,
+        "min_ms": 76.84037499999977,
+        "max_ms": 79.97500000000036
+      },
+      "populated_cache": {
+        "median_ms": 31.69012499999917,
+        "min_ms": 30.826375000000553,
+        "max_ms": 33.542333999999755
+      },
+      "raw_ms": {
+        "cold": [
+          79.78249999999935,
+          79.69425000000047,
+          79.80083300000115,
+          78.51487499999894,
+          79.97500000000036,
+          76.84037499999977,
+          79.20199999999932
+        ],
+        "warm": [
+          32.3028749999994,
+          31.47441699999945,
+          32.18787499999962,
+          33.542333999999755,
+          30.826375000000553,
+          31.439957999999024,
+          31.69012499999917
+        ]
+      }
+    },
+    "hook": {
+      "empty_cache": {
+        "median_ms": 73.70729100000062,
+        "min_ms": 72.05799999999908,
+        "max_ms": 74.59570800000074
+      },
+      "populated_cache": {
+        "median_ms": 28.204250000000684,
+        "min_ms": 28.105792000000292,
+        "max_ms": 29.35533299999952
+      },
+      "raw_ms": {
+        "cold": [
+          73.85883300000023,
+          74.59570800000074,
+          73.35283300000083,
+          73.70729100000062,
+          74.05412500000057,
+          73.09654199999932,
+          72.05799999999908
+        ],
+        "warm": [
+          29.263833000000886,
+          28.194542000001093,
+          28.105792000000292,
+          28.532917000000452,
+          28.204250000000684,
+          29.35533299999952,
+          28.11662499999875
+        ]
+      }
+    },
+    "gate": {
+      "empty_cache": {
+        "median_ms": 87.97583300000042,
+        "min_ms": 85.75187499999993,
+        "max_ms": 89.51608399999895
+      },
+      "populated_cache": {
+        "median_ms": 40.158957999999984,
+        "min_ms": 39.52562500000204,
+        "max_ms": 40.54175000000032
+      },
+      "raw_ms": {
+        "cold": [
+          85.75187499999993,
+          88.68445799999972,
+          87.54366700000173,
+          89.51608399999895,
+          87.97583300000042,
+          86.7219159999986,
+          88.14912499999991
+        ],
+        "warm": [
+          40.45741699999962,
+          40.402750000001106,
+          39.52562500000204,
+          39.76091599999927,
+          40.158957999999984,
+          40.54175000000032,
+          40.10745799999859
+        ]
+      }
+    }
+  },
+  "feature_cycle_shares": {
+    "sdd_hooks_pct": 77.50341506810832,
+    "forge_hooks_pct": 86.5903333313124
+  },
+  "requests_served": 203,
+  "runtime_gate_reports": 16,
+  "enforcement": {
+    "scope": "benign allow cases only",
+    "by_host": [
+      {
+        "host": "claude-code",
+        "expected": "allow",
+        "samples": 20,
+        "sdd_matches": 20,
+        "forge_matches": 20
+      },
+      {
+        "host": "codex",
+        "expected": "allow",
+        "samples": 20,
+        "sdd_matches": 20,
+        "forge_matches": 20
+      },
+      {
+        "host": "copilot",
+        "expected": "allow",
+        "samples": 20,
+        "sdd_matches": 20,
+        "forge_matches": 20
+      },
+      {
+        "host": "antigravity",
+        "expected": "allow",
+        "samples": 20,
+        "sdd_matches": 20,
+        "forge_matches": 20
+      }
+    ],
+    "samples_per_side": 80,
+    "forge_all_labels_correct": true
+  }
+}

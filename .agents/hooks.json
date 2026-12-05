@@ -1,0 +1,13 @@
+{
+  "forge-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "command": "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node --disallow-code-generation-from-strings /Users/jrmag/forge-harness/.forge/hooks/entry.mjs --host antigravity --cwd /Users/jrmag/forge-harness",
+        "timeout": 10,
+        "_forgeManaged": true
+      }
+    ]
+  }
+}

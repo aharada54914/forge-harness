@@ -1,0 +1,50 @@
+{
+  "schema": "forge-manifest/v1",
+  "version": "6.0.0",
+  "runtime": {
+    "engine": "node",
+    "minVersion": "24.22.3",
+    "recommendedVersion": "26.13.1",
+    "erasableSyntaxOnly": true,
+    "compileCache": "local-arch-keyed"
+  },
+  "execution": {
+    "defaultExecutionMode": "overdrive"
+  },
+  "packs": [
+    { "id": "forge-core", "kind": "core", "required": true, "entry": "bin/forge.mjs" },
+    { "id": "pack-ddd", "kind": "domain-pack", "required": false, "entry": "src/packs/ddd.ts" },
+    { "id": "pack-sql", "kind": "domain-pack", "required": false, "entry": "src/packs/sql.ts" },
+    { "id": "pack-cloud", "kind": "domain-pack", "required": false, "entry": "src/packs/cloud.ts" }
+  ],
+  "hosts": ["claude-code", "codex", "antigravity", "copilot"],
+  "skills": [
+    { "name": "forge-workflow", "pack": "forge-core", "path": "skills/forge-workflow/SKILL.md", "maxLines": 80 },
+    { "name": "forge-domain", "pack": "pack-ddd", "path": "skills/forge-domain/SKILL.md", "maxLines": 80 },
+    { "name": "forge-sql", "pack": "pack-sql", "path": "skills/forge-sql/SKILL.md", "maxLines": 80 },
+    { "name": "forge-cloud-azure", "pack": "pack-cloud", "path": "skills/forge-cloud-azure/SKILL.md", "maxLines": 80 },
+    { "name": "forge-cloud-aws", "pack": "pack-cloud", "path": "skills/forge-cloud-aws/SKILL.md", "maxLines": 80 }
+  ],
+  "agents": [
+    { "role": "spec-reviewer-a", "source": "agents/spec-reviewer-a.agent.yaml", "access": "read-only", "isolatedContext": true },
+    { "role": "spec-reviewer-b", "source": "agents/spec-reviewer-b.agent.yaml", "access": "read-only", "isolatedContext": true },
+    { "role": "gate-evaluator-a", "source": "agents/gate-evaluator-a.agent.yaml", "access": "read-and-verify", "isolatedContext": true },
+    { "role": "gate-evaluator-b", "source": "agents/gate-evaluator-b.agent.yaml", "access": "read-and-verify", "isolatedContext": true },
+    { "role": "domain-reviewer-a", "source": "agents/domain-reviewer-a.agent.yaml", "access": "read-only", "isolatedContext": true },
+    { "role": "domain-reviewer-b", "source": "agents/domain-reviewer-b.agent.yaml", "access": "read-only", "isolatedContext": true },
+    { "role": "wfi-auditor-a", "source": "agents/wfi-auditor-a.agent.yaml", "access": "read-only", "isolatedContext": true },
+    { "role": "wfi-auditor-b", "source": "agents/wfi-auditor-b.agent.yaml", "access": "read-only", "isolatedContext": true },
+    { "role": "adversary-breaker", "source": "agents/adversary-breaker.agent.yaml", "access": "read-and-verify", "isolatedContext": true },
+    { "role": "comment-sicko", "source": "agents/comment-sicko.agent.yaml", "access": "read-only", "isolatedContext": true }
+  ],
+  "hooks": {
+    "preToolEntry": "src/security/hook-guard.ts",
+    "failClosed": true,
+    "maxLatencyMs": 200
+  },
+  "mcpServers": [
+    { "name": "azure-readonly", "access": "read-only", "loadMode": "lazy", "pack": "pack-cloud", "mode": "local-stdio", "readOnlyFlag": "--read-only" },
+    { "name": "aws-managed-readonly", "access": "read-only", "loadMode": "lazy", "pack": "pack-cloud", "mode": "managed-proxy", "readOnlyFlag": "--read-only" },
+    { "name": "aws-api-readonly", "access": "read-only", "loadMode": "lazy", "pack": "pack-cloud", "mode": "local-stdio", "readOnlyFlag": "READ_OPERATIONS_ONLY=true" }
+  ]
+}

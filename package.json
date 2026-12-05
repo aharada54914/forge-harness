@@ -1,0 +1,33 @@
+{
+  "name": "forge-harness",
+  "version": "6.0.0",
+  "description": "Forge Harness v6.0 - Overdrive Autonomous Verification Factory",
+  "type": "module",
+  "engines": {
+    "node": ">=24.22.3 <25.0.0 || >=26.13.1 <27.0.0 || >=28.0.0"
+  },
+  "bin": {
+    "forge": "./bin/forge.mjs",
+    "forge-hook": "./bin/forge-hook.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "native/",
+    "schemas/",
+    "skills/",
+    "agents/",
+    "forge-manifest.json",
+    "tsconfig.json"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:native": "node ./src/daemon/kernel-daemon.ts --build-native",
+    "test": "node --test \"tests/unit/*.test.ts\" \"tests/adversarial/*.test.ts\" tests/mutations/contracts.test.ts && node tests/mutations/run-mutations.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "24.12.4",
+    "typescript": "5.9.3"
+  }
+}

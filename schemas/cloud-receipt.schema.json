@@ -1,0 +1,439 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/cloud-receipt.schema.json",
+  "title": "Derived Cloud Plan, Preview, Apply, and Observation Receipt",
+  "description": "Immutable evidence envelope derived deterministically by `forge cloud` (synth / attest / preview / apply / observe) and verified across CI OIDC jobs via artifact attestation. The contract term `phase` maps to `receipt_kind`; the contract term `APPLIED` maps to an apply receipt in the applied phase (`cloud_state` APPLY_AUTHORIZED, EXECUTING, or UNKNOWN), since the canonical cloud state machine (specs/04 ALLOWED_CLOUD_TRANSITIONS) has no separate APPLIED state. Preview-binding fields are required only for PREVIEW_READY and applied-phase apply receipts; approval_ref/applied_at only for applied-phase apply receipts; failure_reason for BLOCKED/FAILED.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "receipt_kind",
+    "provider",
+    "unit_id",
+    "environment",
+    "source_revision",
+    "input_artifacts",
+    "dependency_lock_sha256",
+    "cloud_state",
+    "issued_at",
+    "secrets_scrubbed"
+  ],
+  "properties": {
+    "schema": {
+      "const": "forge-cloud-receipt/v1"
+    },
+    "receipt_kind": {
+      "enum": [
+        "plan",
+        "preview",
+        "apply",
+        "observation"
+      ]
+    },
+    "provider": {
+      "enum": [
+        "azure",
+        "aws"
+      ]
+    },
+    "unit_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,63}$"
+    },
+    "environment": {
+      "enum": [
+        "dev",
+        "staging",
+        "prod"
+      ]
+    },
+    "source_revision": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "input_artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    },
+    "dependency_lock_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "predecessor_receipt_sha256s": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      }
+    },
+    "cloud_state": {
+      "enum": [
+        "ROUTED",
+        "PLANNED",
+        "LOCAL_VALIDATED",
+        "PREPARE_AUTHORIZED",
+        "PREVIEW_READY",
+        "APPLY_AUTHORIZED",
+        "EXECUTING",
+        "OBSERVED",
+        "VERIFIED",
+        "EVIDENCE_COMPLETE",
+        "NO_CHANGE",
+        "BLOCKED",
+        "FAILED",
+        "UNKNOWN"
+      ]
+    },
+    "preview_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "preview_expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "provider_change_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Exact CloudFormation ChangeSet ARN or Azure Deployment/Template hash bound between preview and apply."
+    },
+    "has_destructive_replace": {
+      "type": "boolean"
+    },
+    "approval_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "GitHub Environment (`<env>-apply`) protection approval reference, or the explicit pre-authorization reference of a sandbox `dev` environment. Required once an apply receipt reaches the applied phase (APPLY_AUTHORIZED / EXECUTING / UNKNOWN) in BOTH execution modes: live cloud apply is an irreversible one-way door, and an overdrive autonomy_grant never satisfies it."
+    },
+    "applied_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp at which the approved apply was authorized/started against the exact provider_change_ref (`aws cloudformation execute-change-set` / same-template-hash `az deployment ... create`). Required for applied-phase apply receipts."
+    },
+    "ci_run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "failure_reason": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Secret-scrubbed machine-readable cause (e.g. APPLY_GUARD_VIOLATION, PREVIEW_EXPIRED, OIDC_SUBJECT_MISMATCH). Required when cloud_state is BLOCKED or FAILED."
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "secrets_scrubbed": {
+      "const": true
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "receipt_kind": {
+            "const": "plan"
+          }
+        },
+        "required": [
+          "receipt_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "cloud_state": {
+            "enum": [
+              "ROUTED",
+              "PLANNED",
+              "LOCAL_VALIDATED",
+              "BLOCKED",
+              "FAILED"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "receipt_kind": {
+            "const": "preview"
+          }
+        },
+        "required": [
+          "receipt_kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "ci_run_id"
+        ],
+        "properties": {
+          "cloud_state": {
+            "enum": [
+              "PREPARE_AUTHORIZED",
+              "PREVIEW_READY",
+              "NO_CHANGE",
+              "BLOCKED",
+              "FAILED"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "receipt_kind": {
+            "const": "apply"
+          }
+        },
+        "required": [
+          "receipt_kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "ci_run_id"
+        ],
+        "properties": {
+          "cloud_state": {
+            "enum": [
+              "APPLY_AUTHORIZED",
+              "EXECUTING",
+              "NO_CHANGE",
+              "BLOCKED",
+              "FAILED",
+              "UNKNOWN"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "receipt_kind": {
+            "const": "observation"
+          }
+        },
+        "required": [
+          "receipt_kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "ci_run_id"
+        ],
+        "properties": {
+          "cloud_state": {
+            "enum": [
+              "OBSERVED",
+              "VERIFIED",
+              "EVIDENCE_COMPLETE",
+              "BLOCKED",
+              "FAILED",
+              "UNKNOWN"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "$comment": "Preview binding: required when a preview is ready, or when an apply receipt is in the applied phase (same ChangeSet/template hash as the fresh preview).",
+      "if": {
+        "anyOf": [
+          {
+            "required": [
+              "cloud_state"
+            ],
+            "properties": {
+              "cloud_state": {
+                "const": "PREVIEW_READY"
+              }
+            }
+          },
+          {
+            "required": [
+              "receipt_kind",
+              "cloud_state"
+            ],
+            "properties": {
+              "receipt_kind": {
+                "const": "apply"
+              },
+              "cloud_state": {
+                "enum": [
+                  "APPLY_AUTHORIZED",
+                  "EXECUTING",
+                  "UNKNOWN"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "required": [
+          "preview_sha256",
+          "preview_expires_at",
+          "provider_change_ref",
+          "has_destructive_replace"
+        ]
+      }
+    },
+    {
+      "$comment": "Applied phase: human Environment approval (or CODEOWNERS dev pre-authorization) and applied_at are mandatory.",
+      "if": {
+        "required": [
+          "receipt_kind",
+          "cloud_state"
+        ],
+        "properties": {
+          "receipt_kind": {
+            "const": "apply"
+          },
+          "cloud_state": {
+            "enum": [
+              "APPLY_AUTHORIZED",
+              "EXECUTING",
+              "UNKNOWN"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "approval_ref",
+          "applied_at"
+        ]
+      }
+    },
+    {
+      "$comment": "Terminal failure states must explain themselves.",
+      "if": {
+        "required": [
+          "cloud_state"
+        ],
+        "properties": {
+          "cloud_state": {
+            "enum": [
+              "BLOCKED",
+              "FAILED"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "failure_reason"
+        ]
+      }
+    }
+  ],
+  "examples": [
+    {
+      "schema": "forge-cloud-receipt/v1",
+      "receipt_kind": "preview",
+      "provider": "aws",
+      "unit_id": "billing-api-service",
+      "environment": "staging",
+      "source_revision": "76949c2df2680c4750be38560dd0b43f91133cda",
+      "input_artifacts": [
+        {
+          "path": "infra/aws/billing-api/cloud-intent.yaml",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "cdk.out/BillingApiStack.template.json",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "dependency_lock_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "predecessor_receipt_sha256s": [],
+      "cloud_state": "PREVIEW_READY",
+      "preview_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "preview_expires_at": "2026-11-29T14:00:00Z",
+      "provider_change_ref": "arn:aws:cloudformation:ap-northeast-1:123456789012:changeSet/forge-76949c2d/abc123",
+      "has_destructive_replace": false,
+      "ci_run_id": "46230741002",
+      "issued_at": "2026-11-29T13:00:00Z",
+      "secrets_scrubbed": true
+    },
+    {
+      "schema": "forge-cloud-receipt/v1",
+      "receipt_kind": "preview",
+      "provider": "aws",
+      "unit_id": "billing-api-service",
+      "environment": "prod",
+      "source_revision": "76949c2df2680c4750be38560dd0b43f91133cda",
+      "input_artifacts": [
+        {
+          "path": "infra/aws/billing-api/cloud-intent.yaml",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "cdk.out/BillingApiStack.template.json",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "dependency_lock_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "predecessor_receipt_sha256s": [],
+      "cloud_state": "BLOCKED",
+      "ci_run_id": "46230741117",
+      "failure_reason": "OIDC_SUBJECT_MISMATCH: <env>-preview Prepare-Only role trust policy rejected sub repo:org/app:environment:prod-preview",
+      "issued_at": "2026-11-29T13:05:00Z",
+      "secrets_scrubbed": true
+    },
+    {
+      "schema": "forge-cloud-receipt/v1",
+      "receipt_kind": "apply",
+      "provider": "aws",
+      "unit_id": "billing-api-service",
+      "environment": "staging",
+      "source_revision": "76949c2df2680c4750be38560dd0b43f91133cda",
+      "input_artifacts": [
+        {
+          "path": "infra/aws/billing-api/cloud-intent.yaml",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "path": "cdk.out/BillingApiStack.template.json",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "dependency_lock_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "predecessor_receipt_sha256s": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "cloud_state": "EXECUTING",
+      "preview_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "preview_expires_at": "2026-11-29T14:00:00Z",
+      "provider_change_ref": "arn:aws:cloudformation:ap-northeast-1:123456789012:changeSet/forge-76949c2d/abc123",
+      "has_destructive_replace": false,
+      "approval_ref": "github-environment:staging-apply:review/987654",
+      "applied_at": "2026-11-29T13:18:00Z",
+      "ci_run_id": "46230741002",
+      "issued_at": "2026-11-29T13:20:00Z",
+      "secrets_scrubbed": true
+    }
+  ]
+}

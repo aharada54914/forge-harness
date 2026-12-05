@@ -1,0 +1,731 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/workflow-ledger.schema.json",
+  "title": "Per-Change Forge Workflow Event-Sourced Ledger",
+  "description": "Per-change authoritative workflow ledger (changes/CHG-NNN/state.json) preventing merge conflicts across concurrent PRs/worktrees, tracking execution mode, risk tier, per-unit cloud states, append-only transition events, and the authority that unlocked SPEC_APPROVED onward: `overdrive` mode requires a falsifiable `exit_predicate` plus a kernel-recorded `autonomy_grant` (irreversible one-way doors still pause at apply); `governed` mode requires verified human cryptographic/PR `approval`. Also records Attack-the-Premise guards (`consecutive_same_gate_failures`, `premise_checks`) and Patch-ID restack identity, plus the monotonic `fencing_token` of the kernel-atomically claimed epoch slot this state.json materializes. Hotfix 72h reconciliation debt deadlines live exclusively in changes/CHG-NNN/change.yaml (sole SSOT).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "run_id",
+    "change_id",
+    "change_kind",
+    "feature",
+    "execution_mode",
+    "risk_tier",
+    "state",
+    "git_base_sha",
+    "eval_retries",
+    "max_eval_retries",
+    "fencing_token",
+    "events"
+  ],
+  "properties": {
+    "schema": {
+      "const": "forge-workflow-ledger/v1"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$"
+    },
+    "change_id": {
+      "type": "string",
+      "pattern": "^CHG-[0-9]{3,}$"
+    },
+    "fencing_token": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonic fencing token of the commit materialized in this state.json. Each commit consumes exactly one slot changes/CHG-NNN/.epochs/epoch-<20-digit zero-padded token>.json, claimed atomically in the kernel BEFORE state.json is touched by fully writing and fdatasync-ing changes/CHG-NNN/.epochs/.staging/tmp-<uuid>.json and then publishing it with a single fs.linkSync (link(2)/CreateHardLinkW) syscall, so an empty or partially written epoch slot can never exist and every published slot is complete and immutable (there is NO two-step open(O_CREAT|O_EXCL)+write fallback; filesystems without atomic hardlinks are refused with UNSUPPORTED_NON_ATOMIC_FS, exit 2); EEXIST (a recovery holder's evicted tombstone or a newer commit) aborts with FENCED_EPOCH_SUPERSEDED. state.json is a materialized view of the hash-chained kind=commit slots: .epochs/ is a local concurrency journal bound to state.json, and readers advance one slot at a time, re-projecting epoch-<N> only if N === fencing_token + 1 (intervening slots may only be contiguous kind=evicted tombstones) AND its prev_state_sha256 equals sha256 of the current JCS-canonical state.json; gapped jumps or hash mismatches FAIL and are never projected, so a higher-token chained state is never lost and forged epochs are never adopted. Agent writes to changes/**/.epochs/** and lock directories are blocked by the PreToolUse hook; in clean CI checkouts (no .epochs/) state.json is read directly and its transitions are guarded by CI git diff against history[] and evidence."
+    },
+    "change_kind": {
+      "enum": [
+        "feature",
+        "spec-amendment",
+        "bugfix",
+        "hotfix",
+        "refactor",
+        "deprecation"
+      ]
+    },
+    "feature": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,63}$"
+    },
+    "execution_mode": {
+      "enum": [
+        "overdrive",
+        "governed"
+      ],
+      "description": "`overdrive` (default) = autonomous end-to-end execution with zero human Approved stops on reversible work; `governed` = opt-in human approval gates. Both modes stop at irreversible one-way doors (live cloud apply, non-sandbox DB writes, force-push to shared branches, unconsented egress, destructive deletion)."
+    },
+    "exit_predicate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "summary",
+        "check_commands"
+      ],
+      "description": "Falsifiable completion predicate recorded up front in `overdrive` mode. Wall-clock durations are rejected (`INVALID_DURATION_PREDICATE`).",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "check_commands": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "metric_target": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "autonomy_grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "granted_by_invocation",
+        "irreversible_boundary",
+        "granted_at"
+      ],
+      "description": "Kernel-recorded autonomy grant replacing human `approval` in `overdrive` mode. Issued only after `forge doctor --isolation-preflight` passes, at exactly 4 canonical transitions: (1) Tier 1/2 `SPEC_EVALUATING -> SPEC_APPROVED` (P1-P6 PASS), (2) Tier 0 fast-lane `SCOPING -> SPEC_APPROVED`, (3) Break-Glass `HOTFIX_EXPEDITED -> RECONCILING` (HOTFIX_EXPEDITED itself does not require a grant), (4) recovery `BLOCKED -> SELF_CHECKING | RECONCILING` via `forge unblock --reverify` (fresh grant; stale grants are never reused after BLOCKED). Never a forged human approval; never authorizes irreversible Plane 3 actions (pause-at-apply).",
+      "properties": {
+        "mode": {
+          "const": "overdrive"
+        },
+        "granted_by_invocation": {
+          "const": true
+        },
+        "irreversible_boundary": {
+          "const": "pause-at-apply"
+        },
+        "head_sha": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$",
+          "description": "HEAD commit SHA the grant was issued against. A grant is bound to this SHA; entering BLOCKED invalidates reuse and `forge unblock --reverify` (re-verifying exit_predicate, head_sha, and `forge doctor --isolation-preflight`) issues a fresh grant with refreshed granted_at."
+        },
+        "granted_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "consecutive_same_gate_failures": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Consecutive failures on the same gate_id. At >= 2 the kernel blocks a 3rd edit/retry (`PREMISE_ATTACK_REQUIRED`) until `forge diagnose --attack-premise` appends a premise_checks entry."
+    },
+    "premise_checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "gate_id",
+          "shared_premise",
+          "probe_command",
+          "probe_result",
+          "falsified",
+          "timestamp"
+        ],
+        "properties": {
+          "gate_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "shared_premise": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "probe_command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "probe_result": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "falsified": {
+            "type": "boolean"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "patch_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "head_sha",
+        "base_sha",
+        "patch_id"
+      ],
+      "description": "Restack discipline (3 cases): Case 1 disjoint blast radius (touched_paths ∩ upstream_delta = ∅) and clean `git merge-tree --write-tree` -> skip rebase, run lightweight merge-tree typecheck + affected unit smoke, reuse G1-G5 and interrogate receipts; Case 2 rebased cleanly with unchanged `git patch-id --stable` -> run deterministic build/typecheck + impacted layer tests on the new merge_tree_sha, reuse prior LLM spec/domain/wfi/interrogate verdicts unless touched_paths overlap upstream_delta; Case 3 patch_id changed, conflict resolved, or contract overlap -> invalidate gate receipts and return to SELF_CHECKING for full re-verification (L1-L4 + G1-G5 + interrogate). Prevents infinite CI rebase loops.",
+      "properties": {
+        "head_sha": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "base_sha": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "patch_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40,64}$"
+        },
+        "merge_tree_sha": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$",
+          "description": "Tree SHA from `git merge-tree --write-tree <base_sha> <head_sha>` (virtual merge result) on which deterministic build/typecheck and impacted tests are re-run."
+        }
+      }
+    },
+    "risk_tier": {
+      "enum": [
+        "tier-0",
+        "tier-1",
+        "tier-2"
+      ]
+    },
+    "risk_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "state": {
+      "$ref": "#/$defs/workflowState"
+    },
+    "cloud_units": {
+      "type": "object",
+      "description": "Per-unit cloud deployment states keyed by unit_id.",
+      "additionalProperties": {
+        "$ref": "#/$defs/cloudState"
+      }
+    },
+    "git_base_sha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "review_inputs_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "coverage_complete": {
+      "type": "boolean"
+    },
+    "worktree_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verified",
+        "mechanism",
+        "approver",
+        "approved_sha",
+        "approved_at"
+      ],
+      "properties": {
+        "verified": {
+          "type": "boolean"
+        },
+        "mechanism": {
+          "enum": [
+            "github-pr-review",
+            "signed-tag",
+            "github-environment"
+          ],
+          "description": "Spoofable local TTY receipts are forbidden; only cryptographic signed tags or GitHub PR/Environment API approvals are valid."
+        },
+        "approver": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approved_sha": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "approved_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "eval_retries": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_eval_retries": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "seq",
+          "timestamp",
+          "actor",
+          "from",
+          "to",
+          "git_sha"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "enum": [
+              "human",
+              "builder",
+              "evaluator",
+              "kernel",
+              "ci-oidc"
+            ]
+          },
+          "from": {
+            "oneOf": [
+              {
+                "const": "INIT"
+              },
+              {
+                "$ref": "#/$defs/workflowState"
+              }
+            ]
+          },
+          "to": {
+            "$ref": "#/$defs/workflowState"
+          },
+          "git_sha": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$"
+          },
+          "evidence_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "root_cause": {
+            "enum": [
+              "requirements",
+              "design",
+              "code",
+              "test",
+              "harness"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "to"
+              ],
+              "properties": {
+                "to": {
+                  "enum": [
+                    "SPEC_APPROVED",
+                    "SELF_CHECKING",
+                    "EVALUATING",
+                    "READY_TO_SHIP",
+                    "DELIVERED",
+                    "RECONCILED"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "evidence_sha256"
+              ]
+            }
+          }
+        ]
+      },
+      "description": "Append-only transition history (`history[]`). `git_sha` is required on every entry; `evidence_sha256` is required whenever `to` is a gate-evaluated state (SPEC_APPROVED, SELF_CHECKING, EVALUATING, READY_TO_SHIP, DELIVERED, RECONCILED) and optional only for SCOPING / SPEC_EVALUATING / IMPLEMENTING / HOTFIX_EXPEDITED / RECONCILING / BLOCKED / FAILED / UNKNOWN targets."
+    },
+    "hotfix_justification": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "change_kind": {
+            "const": "hotfix"
+          }
+        },
+        "required": [
+          "change_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "risk_tier": {
+            "const": "tier-2"
+          }
+        },
+        "required": [
+          "hotfix_justification"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "enum": [
+              "READY_TO_SHIP",
+              "DELIVERED",
+              "RECONCILED"
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "required": [
+          "coverage_complete"
+        ],
+        "properties": {
+          "coverage_complete": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "$comment": "overdrive: autonomy_grant + exit_predicate required from SPEC_APPROVED through RECONCILED (including RECONCILING).",
+      "if": {
+        "properties": {
+          "execution_mode": {
+            "const": "overdrive"
+          },
+          "state": {
+            "enum": [
+              "SPEC_APPROVED",
+              "IMPLEMENTING",
+              "SELF_CHECKING",
+              "EVALUATING",
+              "READY_TO_SHIP",
+              "DELIVERED",
+              "RECONCILING",
+              "RECONCILED"
+            ]
+          }
+        },
+        "required": [
+          "execution_mode",
+          "state"
+        ]
+      },
+      "then": {
+        "required": [
+          "autonomy_grant",
+          "exit_predicate"
+        ]
+      }
+    },
+    {
+      "$comment": "governed tier-1/tier-2: verified human approval required from SPEC_APPROVED onward.",
+      "if": {
+        "properties": {
+          "execution_mode": {
+            "const": "governed"
+          },
+          "risk_tier": {
+            "enum": [
+              "tier-1",
+              "tier-2"
+            ]
+          },
+          "state": {
+            "enum": [
+              "SPEC_APPROVED",
+              "IMPLEMENTING",
+              "SELF_CHECKING",
+              "EVALUATING",
+              "READY_TO_SHIP",
+              "DELIVERED",
+              "RECONCILING",
+              "RECONCILED"
+            ]
+          }
+        },
+        "required": [
+          "execution_mode",
+          "risk_tier",
+          "state"
+        ]
+      },
+      "then": {
+        "required": [
+          "approval"
+        ],
+        "properties": {
+          "approval": {
+            "properties": {
+              "verified": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "$comment": "governed (any tier, incl. tier-0 fast-lane and hotfix-expedited): verified human approval required at DELIVERED / RECONCILING / RECONCILED. Tier-0 SPEC_APPROVED..READY_TO_SHIP intentionally require NO human approval.",
+      "if": {
+        "properties": {
+          "execution_mode": {
+            "const": "governed"
+          },
+          "state": {
+            "enum": [
+              "DELIVERED",
+              "RECONCILING",
+              "RECONCILED"
+            ]
+          }
+        },
+        "required": [
+          "execution_mode",
+          "state"
+        ]
+      },
+      "then": {
+        "required": [
+          "approval"
+        ],
+        "properties": {
+          "approval": {
+            "properties": {
+              "verified": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "workflowState": {
+      "enum": [
+        "SCOPING",
+        "SPEC_EVALUATING",
+        "SPEC_APPROVED",
+        "IMPLEMENTING",
+        "SELF_CHECKING",
+        "EVALUATING",
+        "READY_TO_SHIP",
+        "DELIVERED",
+        "HOTFIX_EXPEDITED",
+        "RECONCILING",
+        "RECONCILED",
+        "BLOCKED",
+        "FAILED",
+        "UNKNOWN"
+      ]
+    },
+    "cloudState": {
+      "enum": [
+        "ROUTED",
+        "PLANNED",
+        "LOCAL_VALIDATED",
+        "PREPARE_AUTHORIZED",
+        "PREVIEW_READY",
+        "APPLY_AUTHORIZED",
+        "EXECUTING",
+        "OBSERVED",
+        "VERIFIED",
+        "EVIDENCE_COMPLETE",
+        "NO_CHANGE",
+        "BLOCKED",
+        "FAILED",
+        "UNKNOWN"
+      ]
+    }
+  },
+  "examples": [
+    {
+      "schema": "forge-workflow-ledger/v1",
+      "run_id": "run-20261204-overdrive-billing-02",
+      "change_id": "CHG-021",
+      "fencing_token": 4,
+      "change_kind": "feature",
+      "feature": "partial-settlement",
+      "execution_mode": "overdrive",
+      "exit_predicate": {
+        "summary": "Partial settlement allocates payments across open invoices with ledger totals invariant intact.",
+        "check_commands": [
+          "forge verify --scope all",
+          "forge sql verify",
+          "forge eval --phase gate"
+        ],
+        "metric_target": "p95 allocation latency <= 40ms (median of 5 runs)"
+      },
+      "autonomy_grant": {
+        "mode": "overdrive",
+        "granted_by_invocation": true,
+        "irreversible_boundary": "pause-at-apply",
+        "head_sha": "8f3c2a9e1b7d4c6f0a5e2d8b3c1f9a7e6d4b2c0a",
+        "granted_at": "2026-12-04T22:10:00Z"
+      },
+      "risk_tier": "tier-2",
+      "risk_reasons": [
+        "domain:Financial"
+      ],
+      "state": "IMPLEMENTING",
+      "cloud_units": {
+        "billing-api-service": "LOCAL_VALIDATED"
+      },
+      "git_base_sha": "8f3c2a9e1b7d4c6f0a5e2d8b3c1f9a7e6d4b2c0a",
+      "review_inputs_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "consecutive_same_gate_failures": 2,
+      "premise_checks": [
+        {
+          "gate_id": "G2-sql-verify",
+          "shared_premise": "Both failures assume the allocation trigger runs before the ledger constraint check.",
+          "probe_command": "node --test tests/probes/allocation-trigger-order.test.ts",
+          "probe_result": "Constraint check fires first; trigger ordering premise is false.",
+          "falsified": true,
+          "timestamp": "2026-12-04T23:40:00Z"
+        }
+      ],
+      "patch_identity": {
+        "head_sha": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+        "base_sha": "8f3c2a9e1b7d4c6f0a5e2d8b3c1f9a7e6d4b2c0a",
+        "merge_tree_sha": "5d4c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a2",
+        "patch_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c"
+      },
+      "eval_retries": 0,
+      "max_eval_retries": 3,
+      "events": [
+        {
+          "seq": 1,
+          "timestamp": "2026-12-04T22:00:00Z",
+          "actor": "kernel",
+          "from": "INIT",
+          "to": "SCOPING",
+          "git_sha": "8f3c2a9e1b7d4c6f0a5e2d8b3c1f9a7e6d4b2c0a"
+        },
+        {
+          "seq": 2,
+          "timestamp": "2026-12-04T22:05:00Z",
+          "actor": "evaluator",
+          "from": "SCOPING",
+          "to": "SPEC_EVALUATING",
+          "git_sha": "8f3c2a9e1b7d4c6f0a5e2d8b3c1f9a7e6d4b2c0a"
+        },
+        {
+          "seq": 3,
+          "timestamp": "2026-12-04T22:10:00Z",
+          "actor": "kernel",
+          "from": "SPEC_EVALUATING",
+          "to": "SPEC_APPROVED",
+          "git_sha": "8f3c2a9e1b7d4c6f0a5e2d8b3c1f9a7e6d4b2c0a",
+          "evidence_sha256": "3c9a1f7e5b2d8c4a6e0f1b3d5c7a9e2f4b6d8c0a1e3f5b7d9c2a4e6f8b0d1c3e",
+          "note": "P1-P6 PASS; autonomy_grant recorded (overdrive)."
+        },
+        {
+          "seq": 4,
+          "timestamp": "2026-12-04T22:11:00Z",
+          "actor": "builder",
+          "from": "SPEC_APPROVED",
+          "to": "IMPLEMENTING",
+          "git_sha": "8f3c2a9e1b7d4c6f0a5e2d8b3c1f9a7e6d4b2c0a"
+        }
+      ]
+    },
+    {
+      "schema": "forge-workflow-ledger/v1",
+      "run_id": "run-20261129-billing-01",
+      "change_id": "CHG-014",
+      "fencing_token": 3,
+      "change_kind": "spec-amendment",
+      "feature": "invoice-idempotency",
+      "execution_mode": "governed",
+      "risk_tier": "tier-2",
+      "risk_reasons": [
+        "domain:Financial",
+        "sql:destructive-ddl"
+      ],
+      "state": "SPEC_APPROVED",
+      "cloud_units": {
+        "billing-api-service": "LOCAL_VALIDATED"
+      },
+      "git_base_sha": "76949c2df2680c4750be38560dd0b43f91133cda",
+      "review_inputs_sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+      "approval": {
+        "verified": true,
+        "mechanism": "github-pr-review",
+        "approver": "aharada54914",
+        "approved_sha": "76949c2df2680c4750be38560dd0b43f91133cda",
+        "approved_at": "2026-11-29T08:00:00Z"
+      },
+      "eval_retries": 0,
+      "max_eval_retries": 3,
+      "events": [
+        {
+          "seq": 1,
+          "timestamp": "2026-11-29T07:55:00Z",
+          "actor": "kernel",
+          "from": "INIT",
+          "to": "SCOPING",
+          "git_sha": "76949c2df2680c4750be38560dd0b43f91133cda"
+        },
+        {
+          "seq": 2,
+          "timestamp": "2026-11-29T07:57:00Z",
+          "actor": "evaluator",
+          "from": "SCOPING",
+          "to": "SPEC_EVALUATING",
+          "git_sha": "76949c2df2680c4750be38560dd0b43f91133cda"
+        },
+        {
+          "seq": 3,
+          "timestamp": "2026-11-29T08:00:00Z",
+          "actor": "human",
+          "from": "SPEC_EVALUATING",
+          "to": "SPEC_APPROVED",
+          "git_sha": "76949c2df2680c4750be38560dd0b43f91133cda",
+          "evidence_sha256": "7e1d3c5b9a2f4e6d8c0b1a3f5e7d9c2b4a6f8e0d1c3b5a7f9e2d4c6b8a0f1e3d"
+        }
+      ]
+    }
+  ]
+}

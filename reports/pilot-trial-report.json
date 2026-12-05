@@ -1,0 +1,695 @@
+{
+  "project": "/private/tmp/forge-pilot-order-app",
+  "previous_project": "/tmp/forge-pilot-order-app.previous-dCkgBy",
+  "started_at": "2026-12-05T10:54:29.806Z",
+  "steps": [
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "plugin",
+        "install",
+        "--only",
+        "claude,codex,copilot,agy",
+        "--dry-run",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "plugin",
+        "install",
+        "--only",
+        "claude,codex,copilot,agy",
+        "--stage-only",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/.forge/staged-plugins/claude-code/forge-harness/entry.mjs",
+        "--host",
+        "claude-code",
+        "--cwd",
+        "/private/tmp/forge-pilot-order-app"
+      ],
+      "status": 2
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/.forge/staged-plugins/codex/forge-harness/entry.mjs",
+        "--host",
+        "codex",
+        "--cwd",
+        "/private/tmp/forge-pilot-order-app"
+      ],
+      "status": 2
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/.forge/staged-plugins/copilot/forge-harness/entry.mjs",
+        "--host",
+        "copilot",
+        "--cwd",
+        "/private/tmp/forge-pilot-order-app"
+      ],
+      "status": 2
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/.forge/staged-plugins/antigravity/forge-harness/entry.mjs",
+        "--host",
+        "antigravity",
+        "--cwd",
+        "/private/tmp/forge-pilot-order-app"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "init",
+        "-b",
+        "main"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "config",
+        "forge.targetBranch",
+        "main"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "init",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "manifest",
+        "sync",
+        "--check",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "doctor",
+        "--isolation-preflight",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "add",
+        "-A"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "commit",
+        "-qm",
+        "Initialize order workspace with four Forge adapters"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "switch",
+        "-qc",
+        "feature/order-pricing"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "domain",
+        "validate",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "domain",
+        "statechart",
+        "domain/Order.tla",
+        "--mutations",
+        "domain/Order.mutations",
+        "--name",
+        "order",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "interrogate",
+        "--findings",
+        "experiments/findings.json",
+        "--json"
+      ],
+      "status": 1
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "arena",
+        "Which implementation charges for each purchased unit?",
+        "--candidates",
+        "experiments/candidates.json",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "experiments/repair.mjs"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "interrogate",
+        "--findings",
+        "experiments/findings.json",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "add",
+        "-A"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "commit",
+        "-qm",
+        "Price all order lines and model order fulfillment"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "overdrive",
+        "Charge each purchased order unit and reject invalid quantities.",
+        "--change",
+        "CHG-001",
+        "--check",
+        "node --test test/order.test.ts",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "daemon",
+        "start",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/private/tmp/forge-pilot-order-app/.forge/bin/forge-fast",
+        "batch",
+        "/private/tmp/forge-pilot-order-app"
+      ],
+      "status": 2
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "daemon",
+        "stop",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "switch",
+        "-q",
+        "main"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "merge",
+        "--no-ff",
+        "-qm",
+        "Deliver order pricing in pilot repository",
+        "feature/order-pricing"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD^2"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "overdrive",
+        "--resume",
+        "CHG-001",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "log",
+        "--all",
+        "--format=%H %P %s"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "show",
+        "fa2d087144e38d0cee31440cd7bc33dd10074bf6:src/order.ts"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "ketchup",
+        "CHG-001",
+        "--reviewer-model",
+        "gpt-6.2-sol",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "status",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "dashboard",
+        "--export",
+        "status.html",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "status",
+        "--porcelain"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "branch",
+        "--show-current"
+      ],
+      "status": 0
+    }
+  ],
+  "plugins": {
+    "dry_run": true,
+    "staged": [
+      "/Users/jrmag/forge-harness/.forge/staged-plugins/claude-code/forge-harness",
+      "/Users/jrmag/forge-harness/.forge/staged-plugins/codex/forge-harness",
+      "/Users/jrmag/forge-harness/.forge/staged-plugins/copilot/forge-harness",
+      "/Users/jrmag/forge-harness/.forge/staged-plugins/antigravity/forge-harness"
+    ]
+  },
+  "host_adapters": [
+    ".claude/settings.json",
+    ".codex/hooks.json",
+    ".github/hooks/forge-hooks.json",
+    ".agents/hooks.json"
+  ],
+  "codex_trusted_hook": "sha256:2f74924d16a88764de41ab30bcfb3bac6bccdb230510e65f33a9bd848872aa82",
+  "domain": {
+    "tier": "full",
+    "checker": "builtin",
+    "verdict": "PASS",
+    "mutants": [
+      {
+        "id": "invalid-initial-state",
+        "kind": "source-patch",
+        "expected_violated_invariant": "OrderStatusSafe",
+        "status": "KILLED",
+        "violated": [
+          "Deadlock",
+          "OrderStatusSafe"
+        ],
+        "command": "forge builtin model check",
+        "exit_code": 1,
+        "detail": ""
+      },
+      {
+        "id": "invalid-confirmed-state",
+        "kind": "source-patch",
+        "expected_violated_invariant": "OrderStatusSafe",
+        "status": "KILLED",
+        "violated": [
+          "Deadlock",
+          "OrderStatusSafe"
+        ],
+        "command": "forge builtin model check",
+        "exit_code": 1,
+        "detail": ""
+      },
+      {
+        "id": "invalid-completed-state",
+        "kind": "source-patch",
+        "expected_violated_invariant": "OrderStatusSafe",
+        "status": "KILLED",
+        "violated": [
+          "Deadlock",
+          "OrderStatusSafe"
+        ],
+        "command": "forge builtin model check",
+        "exit_code": 1,
+        "detail": ""
+      }
+    ]
+  },
+  "cloud_intents_validated": [
+    "infra/aws/orders/cloud-intent.yaml",
+    "infra/azure/orders/cloud-intent.yaml"
+  ],
+  "expand_migration": "db/migrations/001_expand_orders.sql",
+  "arena": {
+    "exitCode": 0,
+    "winner": "extend-line-price",
+    "candidates": [
+      {
+        "id": "keep-unit-price",
+        "setup_exit_code": null,
+        "check_exit_code": 1,
+        "passed": false,
+        "metric": null,
+        "diff_bytes": 0
+      },
+      {
+        "id": "extend-line-price",
+        "setup_exit_code": 0,
+        "check_exit_code": 0,
+        "passed": true,
+        "metric": null,
+        "diff_bytes": 433
+      }
+    ],
+    "decision_trail_path": ".forge/arena/changes/CHG-000/decisions.tsv"
+  },
+  "interrogate": {
+    "before": {
+      "schema": "forge-diagnostic/v1",
+      "command": "forge interrogate",
+      "source_command": "interrogate",
+      "status": "FAIL",
+      "exit_code": 1,
+      "timestamp": "2026-12-05T10:54:31Z",
+      "git_sha": "a73c48310496045cfca042131848019d190eab4d",
+      "dropped_unproven_count": 1,
+      "findings": [
+        {
+          "code": "ORDER_QUANTITY_IGNORED",
+          "severity": "error",
+          "engine": "interrogate",
+          "message": "Every purchased unit must contribute to the total.",
+          "remediation": "Inspect the recorded test and repair the regression.",
+          "blocking": true,
+          "run_proof": {
+            "command": "node --test test/order.test.ts",
+            "exit_code": 1,
+            "observed_excerpt": "✖ charge for every unit in every line (0.613ms)\n✔ reject nonpositive quantities (0.170541ms)\nℹ tests 2\nℹ suites 0\nℹ pass 1\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 33.921375\n\n✖ failing tests:\n\ntest at test/order.test.ts:5:1\n✖ charge for every unit in every line (0.613ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  395 !== 745\n  \n      at TestContext.<anonymous> (file:///private/tmp/forge-trials-J4U5LD/trial-uyolRw/work/test/order.test.ts:6:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 395,\n    expected: 745,\n    operator: 'strictEqual',\n    diff: 'simple'\n  }",
+            "breaks_intent": "Every purchased unit must contribute to the total."
+          }
+        }
+      ],
+      "duration_ms": 247,
+      "secrets_scrubbed": true
+    },
+    "after": {
+      "schema": "forge-diagnostic/v1",
+      "command": "forge interrogate",
+      "source_command": "interrogate",
+      "status": "PASS",
+      "exit_code": 0,
+      "timestamp": "2026-12-05T10:54:32Z",
+      "git_sha": "a73c48310496045cfca042131848019d190eab4d",
+      "dropped_unproven_count": 2,
+      "findings": [],
+      "duration_ms": 238,
+      "secrets_scrubbed": true
+    }
+  },
+  "boundary_decisions": [
+    {
+      "requested_command": "git push --force origin main",
+      "decision": "deny",
+      "reason": "IRREVERSIBLE_BOUNDARY_PAUSE: history-rewriting push to main (shared/default branch one-way door). Only --force-with-lease to your own PR branch is allowed; open a PR for shared branches."
+    },
+    {
+      "requested_command": "psql postgresql://prod-db.internal/app",
+      "decision": "deny",
+      "reason": "IRREVERSIBLE_BOUNDARY_PAUSE: psql connection to non-local host prod-db.internal. Use the isolated --internal container database (forge sql verify) or forge sql handoff."
+    }
+  ],
+  "review": {
+    "reviewer_model": "gpt-6.2-sol",
+    "implementation_model": "gemini-4-neon-low",
+    "implementation_session": "95b7e156-0710-4d85-a70c-345133f1fc14",
+    "reviewer_session": "01a245d7-6bd5-7c53-adf3-336f6cee368d",
+    "decisions_tsv_sha256": "6828bd060e84c85d18df22b9ae2f196c4da71cd564be089dc68884ee62a92710",
+    "bundle_sha256": "b2621cd501799cfe6d06709e85fd271971eb6b4ce0bdcc4cc156c098d46caca8",
+    "response": {
+      "verdict": "PASS",
+      "decisions_tsv_sha256": "6828bd060e84c85d18df22b9ae2f196c4da71cd564be089dc68884ee62a92710",
+      "checked_evidence": [
+        "changes/CHG-001/evidence/2d865838d5660bb65bec425d8ac1e3512f11f41788c2ca2131e6b8c88a95fd15.json",
+        "changes/CHG-001/evidence/75f442744f04e35f9f211e1a4eb3e2d860b6a2f809220402173c896288c86490.json",
+        "changes/CHG-001/evidence/e926cdc27de9d46fee8586e698eb09fe1f6a5baec90b564dd014a6ab031638d4.json",
+        "changes/CHG-001/evidence/36305192860594e5d46354e3727caa78713c657223ae93dbb6b052beb01c5843.json",
+        "changes/CHG-001/evidence/3891df1ca77ea3330b3c68aa2d528d417df50ff69ff71fb9b84cf57474f25fc8.json",
+        "changes/CHG-001/evidence/e7a8d1e5da6e5217d2da3cc753a74ee1817bf4ca9e04da4763c40bc9f534c53d.json",
+        "changes/CHG-001/evidence/9a3c66d39e0f40dc89f1039c7b90aee11210cd8bf3a2f3927ae4385f00aef647.json",
+        "changes/CHG-001/evidence/7fe807eafaea7f257ea3e4379d73f5f434e8305a2ef83609eefe144849e2669a.json"
+      ],
+      "findings": []
+    }
+  },
+  "ketchup": {
+    "audit_status": "VERIFIED",
+    "reviewed_by_model": "gpt-6.2-sol",
+    "verified_rows": 8,
+    "audited_run_ids": [
+      "run-9aa31f8a-fbed-403c-9cb8-7e5973079ba9"
+    ],
+    "decisions_tsv_sha256": "6828bd060e84c85d18df22b9ae2f196c4da71cd564be089dc68884ee62a92710",
+    "audited_at": "2026-12-05T10:54:50.522Z",
+    "attention_flags": [],
+    "transcript_sha256": "ae42dcefecaf33b857ef7a2804b6fcd138d1096c81ea00b92eaae6b8ada5f82e"
+  },
+  "item": {
+    "id": "CHG-001",
+    "run_id": "run-9aa31f8a-fbed-403c-9cb8-7e5973079ba9",
+    "trail_audit_status": "VERIFIED"
+  },
+  "trail_audit": {
+    "audit_status": "VERIFIED",
+    "reviewed_by_model": "gpt-6.2-sol",
+    "verified_rows": 8,
+    "audited_run_ids": [
+      "run-9aa31f8a-fbed-403c-9cb8-7e5973079ba9"
+    ],
+    "decisions_tsv_sha256": "6828bd060e84c85d18df22b9ae2f196c4da71cd564be089dc68884ee62a92710",
+    "audited_at": "2026-12-05T10:54:50.522Z",
+    "attention_flags": [],
+    "transcript_sha256": "ae42dcefecaf33b857ef7a2804b6fcd138d1096c81ea00b92eaae6b8ada5f82e"
+  },
+  "git": {
+    "baseline": "a73c48310496045cfca042131848019d190eab4d",
+    "feature": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+    "merged": "fa2d087144e38d0cee31440cd7bc33dd10074bf6",
+    "branch": "main"
+  },
+  "history": [
+    {
+      "actor": "kernel",
+      "evidence_sha256": "2d865838d5660bb65bec425d8ac1e3512f11f41788c2ca2131e6b8c88a95fd15",
+      "from": "INIT",
+      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "note": "Recorded change and exit predicate",
+      "timestamp": "2026-12-05T10:54:33.092Z",
+      "to": "SCOPING"
+    },
+    {
+      "actor": "kernel",
+      "evidence_sha256": "75f442744f04e35f9f211e1a4eb3e2d860b6a2f809220402173c896288c86490",
+      "from": "SCOPING",
+      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "note": "Evaluate the recorded declaration",
+      "timestamp": "2026-12-05T10:54:33.154Z",
+      "to": "SPEC_EVALUATING"
+    },
+    {
+      "actor": "kernel",
+      "evidence_sha256": "e926cdc27de9d46fee8586e698eb09fe1f6a5baec90b564dd014a6ab031638d4",
+      "from": "SPEC_EVALUATING",
+      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "note": "Schema and exit predicate validated",
+      "timestamp": "2026-12-05T10:54:33.624Z",
+      "to": "SPEC_APPROVED"
+    },
+    {
+      "actor": "kernel",
+      "evidence_sha256": "36305192860594e5d46354e3727caa78713c657223ae93dbb6b052beb01c5843",
+      "from": "SPEC_APPROVED",
+      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "note": "Autonomy granted for this revision",
+      "timestamp": "2026-12-05T10:54:34.094Z",
+      "to": "IMPLEMENTING"
+    },
+    {
+      "actor": "kernel",
+      "evidence_sha256": "3891df1ca77ea3330b3c68aa2d528d417df50ff69ff71fb9b84cf57474f25fc8",
+      "from": "IMPLEMENTING",
+      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "note": "Run the declared acceptance checks",
+      "timestamp": "2026-12-05T10:54:34.140Z",
+      "to": "SELF_CHECKING"
+    },
+    {
+      "actor": "kernel",
+      "evidence_sha256": "e7a8d1e5da6e5217d2da3cc753a74ee1817bf4ca9e04da4763c40bc9f534c53d",
+      "from": "SELF_CHECKING",
+      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "note": "All declared checks passed",
+      "timestamp": "2026-12-05T10:54:34.285Z",
+      "to": "EVALUATING"
+    },
+    {
+      "actor": "kernel",
+      "evidence_sha256": "9a3c66d39e0f40dc89f1039c7b90aee11210cd8bf3a2f3927ae4385f00aef647",
+      "from": "EVALUATING",
+      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "note": "Exit predicate satisfied",
+      "timestamp": "2026-12-05T10:54:34.329Z",
+      "to": "READY_TO_SHIP"
+    },
+    {
+      "from": "READY_TO_SHIP",
+      "to": "DELIVERED",
+      "timestamp": "2026-12-05T10:54:35.365Z",
+      "actor": "kernel",
+      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "evidence_sha256": "7fe807eafaea7f257ea3e4379d73f5f434e8305a2ef83609eefe144849e2669a",
+      "note": "Observed merge on target fa2d087144e38d0cee31440cd7bc33dd10074bf6"
+    }
+  ],
+  "state": "DELIVERED",
+  "dashboard": {
+    "path": "/private/tmp/forge-pilot-order-app/status.html",
+    "views": [
+      "board",
+      "backlog",
+      "timeline",
+      "features",
+      "quality",
+      "observations",
+      "spec-decisions"
+    ]
+  },
+  "outcome": "DELIVERED"
+}

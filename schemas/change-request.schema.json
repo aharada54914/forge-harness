@@ -1,0 +1,712 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/change-request.schema.json",
+  "title": "Day 2+ System Evolution Change Request",
+  "description": "Canonical delta aggregate (changes/CHG-NNN/change.yaml) governing post-release enhancements, spec amendments, 4-layer defect triage bugfixes, break-glass hotfixes (sole SSOT for 72h reconciliation debt), refactors, and safe deprecations. `execution_mode: overdrive` advances Open -> Approved -> In-Progress -> Reconciled autonomously on deterministic + run-proven adversarial gate evidence; `governed` requires human PR approval. Every unattended decision is appended to the decisions.tsv trail.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "change_id",
+    "change_kind",
+    "execution_mode",
+    "title",
+    "status",
+    "risk_tier",
+    "living_spec_refs",
+    "blast_radius",
+    "compatibility",
+    "rollback_plan"
+  ],
+  "properties": {
+    "schema": {
+      "const": "forge-change-request/v1"
+    },
+    "change_id": {
+      "type": "string",
+      "pattern": "^CHG-[0-9]{3,}$"
+    },
+    "change_kind": {
+      "enum": [
+        "feature",
+        "spec-amendment",
+        "bugfix",
+        "hotfix",
+        "refactor",
+        "deprecation"
+      ]
+    },
+    "execution_mode": {
+      "enum": [
+        "overdrive",
+        "governed"
+      ],
+      "description": "Mirrors state.json execution_mode. Default for new changes is `overdrive` (forge-manifest execution.defaultExecutionMode)."
+    },
+    "decision_trail_path": {
+      "type": "string",
+      "pattern": "^changes/CHG-[0-9]{3,}/decisions\\.tsv$",
+      "description": "Append-only, formula-neutralized TSV decision trail (ts, run_id, phase, decision, why, evidence, result) audited cross-vendor before an unattended run completes."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "status": {
+      "enum": [
+        "Open",
+        "Approved",
+        "In-Progress",
+        "Hotfix-In-Progress",
+        "Hotfix-Deployed",
+        "Reconciling",
+        "Reconciled",
+        "Aborted"
+      ],
+      "description": "Lifecycle status. Hotfix-only statuses (`Hotfix-In-Progress` = Break-Glass expedited lane, `Hotfix-Deployed`) are bidirectionally bound to change_kind hotfix."
+    },
+    "risk_tier": {
+      "enum": [
+        "tier-0",
+        "tier-1",
+        "tier-2"
+      ]
+    },
+    "hotfix_severity": {
+      "enum": [
+        "SEV1",
+        "SEV2"
+      ],
+      "description": "Break-Glass incident severity. Required iff change_kind is hotfix. An overdue (>72h, reconciled: false) hotfix freeze blocks all non-hotfix work and SEV2 hotfixes; only an independent SEV1 Break-Glass hotfix may proceed."
+    },
+    "defect_layer": {
+      "description": "Mandatory for bugfix/hotfix: 4-layer root cause classification.",
+      "enum": [
+        "code-defect",
+        "spec-defect",
+        "domain-defect",
+        "infra-config-defect"
+      ]
+    },
+    "diagnosis_ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "predecessor_change_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^CHG-[0-9]{3,}$"
+      }
+    },
+    "release_sequence": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "cloud-apply",
+          "sql-expand",
+          "app-deploy",
+          "sql-backfill",
+          "sql-contract",
+          "cloud-decommission"
+        ]
+      }
+    },
+    "living_spec_refs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "layer",
+          "path",
+          "baseline_sha256"
+        ],
+        "properties": {
+          "layer": {
+            "enum": [
+              "ddd",
+              "system-spec",
+              "sql",
+              "cloud",
+              "ui-design-system"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "baseline_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    },
+    "blast_radius": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "affected_contexts",
+        "affected_layers",
+        "breaking_change",
+        "stale_artifacts"
+      ],
+      "properties": {
+        "affected_contexts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          }
+        },
+        "affected_layers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "ddd",
+              "ui",
+              "sql",
+              "cloud",
+              "app",
+              "tests"
+            ]
+          }
+        },
+        "breaking_change": {
+          "type": "boolean"
+        },
+        "stale_artifacts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "strategy",
+        "characterization_tests_required"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "backward-compatible",
+            "expand-contract",
+            "versioned-coexistence",
+            "planned-deprecation"
+          ]
+        },
+        "characterization_tests_required": {
+          "type": "boolean"
+        },
+        "deprecation_window_days": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "hotfix_reconciliation_debt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "incident_id",
+        "incident_commander",
+        "reconciled"
+      ],
+      "properties": {
+        "incident_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "incident_commander": {
+          "type": "string",
+          "minLength": 1
+        },
+        "due_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Issued upon emergency deployment (+72h); mandatory once status reaches Hotfix-Deployed, Reconciling, or Reconciled."
+        },
+        "deferred_gates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reconciled": {
+          "type": "boolean"
+        },
+        "reconciled_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "reconciled": {
+                "const": true
+              }
+            },
+            "required": [
+              "reconciled"
+            ]
+          },
+          "then": {
+            "required": [
+              "due_at",
+              "deferred_gates",
+              "reconciled_at"
+            ]
+          }
+        }
+      ],
+      "description": "Hotfix reconciliation debt (sole SSOT for the 72h deadline; the contract term `hotfix_reconciliation_debt` refers to this object). Required iff change_kind is hotfix; `reconciled: true` + `reconciled_at` are mandatory once a hotfix reaches status Reconciled."
+    },
+    "rollback_plan": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workflow_lane": {
+      "const": "hotfix-expedited"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "change_kind": {
+            "enum": [
+              "bugfix",
+              "hotfix"
+            ]
+          }
+        },
+        "required": [
+          "change_kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "defect_layer",
+          "diagnosis_ref"
+        ]
+      }
+    },
+    {
+      "$comment": "Hotfixes use the expedited workflow lane at tier 2.",
+      "if": {
+        "properties": {
+          "change_kind": {
+            "const": "hotfix"
+          }
+        },
+        "required": [
+          "change_kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "hotfix_severity",
+          "hotfix_reconciliation_debt",
+          "workflow_lane"
+        ],
+        "properties": {
+          "risk_tier": {
+            "const": "tier-2"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "change_kind": {
+            "const": "hotfix"
+          },
+          "status": {
+            "enum": [
+              "Hotfix-Deployed",
+              "Reconciling",
+              "Reconciled"
+            ]
+          }
+        },
+        "required": [
+          "change_kind",
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "hotfix_reconciliation_debt": {
+            "required": [
+              "due_at",
+              "deferred_gates"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "$comment": "Reverse binding: the expedited hotfix lane (Hotfix-In-Progress / Hotfix-Deployed status) is reserved for change_kind hotfix.",
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "Hotfix-In-Progress",
+              "Hotfix-Deployed"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "change_kind": {
+            "const": "hotfix"
+          }
+        },
+        "required": [
+          "change_kind"
+        ]
+      }
+    },
+    {
+      "$comment": "The expedited workflow lane is reserved for hotfixes.",
+      "if": {
+        "properties": {
+          "workflow_lane": {
+            "const": "hotfix-expedited"
+          }
+        },
+        "required": [
+          "workflow_lane"
+        ]
+      },
+      "then": {
+        "properties": {
+          "change_kind": {
+            "const": "hotfix"
+          }
+        },
+        "required": [
+          "change_kind"
+        ]
+      }
+    },
+    {
+      "$comment": "Reverse binding: hotfix-only fields may appear only on change_kind hotfix.",
+      "if": {
+        "anyOf": [
+          {
+            "required": [
+              "hotfix_severity"
+            ]
+          },
+          {
+            "required": [
+              "hotfix_reconciliation_debt"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "change_kind": {
+            "const": "hotfix"
+          }
+        },
+        "required": [
+          "change_kind"
+        ]
+      }
+    },
+    {
+      "$comment": "A reconciled hotfix must have its 72h debt closed.",
+      "if": {
+        "properties": {
+          "change_kind": {
+            "const": "hotfix"
+          },
+          "status": {
+            "const": "Reconciled"
+          }
+        },
+        "required": [
+          "change_kind",
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "hotfix_reconciliation_debt"
+        ],
+        "properties": {
+          "hotfix_reconciliation_debt": {
+            "required": [
+              "reconciled",
+              "reconciled_at"
+            ],
+            "properties": {
+              "reconciled": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "change_kind": {
+            "const": "refactor"
+          }
+        },
+        "required": [
+          "change_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "compatibility": {
+            "properties": {
+              "characterization_tests_required": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "change_kind": {
+            "const": "deprecation"
+          }
+        },
+        "required": [
+          "change_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "risk_tier": {
+            "const": "tier-2"
+          },
+          "compatibility": {
+            "required": [
+              "deprecation_window_days"
+            ],
+            "properties": {
+              "strategy": {
+                "const": "planned-deprecation"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "schema": "forge-change-request/v1",
+      "change_id": "CHG-021",
+      "change_kind": "feature",
+      "execution_mode": "overdrive",
+      "decision_trail_path": "changes/CHG-021/decisions.tsv",
+      "title": "Auto-allocate partial payments across open invoices",
+      "status": "In-Progress",
+      "risk_tier": "tier-2",
+      "release_sequence": [
+        "sql-expand",
+        "app-deploy"
+      ],
+      "living_spec_refs": [
+        {
+          "layer": "ddd",
+          "path": "domain/domain.yaml",
+          "baseline_sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+        },
+        {
+          "layer": "sql",
+          "path": "db/sql-contract.yaml",
+          "baseline_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      ],
+      "blast_radius": {
+        "affected_contexts": [
+          "billing"
+        ],
+        "affected_layers": [
+          "ddd",
+          "sql",
+          "app",
+          "tests"
+        ],
+        "breaking_change": false,
+        "stale_artifacts": [
+          "system/specs/billing/payment-allocation.md"
+        ]
+      },
+      "compatibility": {
+        "strategy": "expand-contract",
+        "characterization_tests_required": true
+      },
+      "rollback_plan": "Disable auto_allocation feature flag; additive allocation columns remain backward-compatible."
+    },
+    {
+      "schema": "forge-change-request/v1",
+      "change_id": "CHG-014",
+      "change_kind": "spec-amendment",
+      "execution_mode": "governed",
+      "title": "Support partial invoice settlement with immutable payment ledger entries",
+      "status": "Approved",
+      "risk_tier": "tier-2",
+      "release_sequence": [
+        "sql-expand",
+        "app-deploy"
+      ],
+      "living_spec_refs": [
+        {
+          "layer": "ddd",
+          "path": "domain/domain.yaml",
+          "baseline_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        {
+          "layer": "sql",
+          "path": "db/sql-contract.yaml",
+          "baseline_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      ],
+      "blast_radius": {
+        "affected_contexts": [
+          "billing"
+        ],
+        "affected_layers": [
+          "ddd",
+          "sql",
+          "app",
+          "tests"
+        ],
+        "breaking_change": false,
+        "stale_artifacts": [
+          "db/sql-contract.yaml",
+          "system/specs/billing/invoice-api.md"
+        ]
+      },
+      "compatibility": {
+        "strategy": "expand-contract",
+        "characterization_tests_required": true
+      },
+      "rollback_plan": "Disable partial_settlement feature flag; additive payment_allocations table remains backward-compatible."
+    },
+    {
+      "schema": "forge-change-request/v1",
+      "change_id": "CHG-015",
+      "change_kind": "hotfix",
+      "execution_mode": "governed",
+      "title": "Prevent duplicate webhook charge under retry timeout",
+      "status": "Hotfix-Deployed",
+      "risk_tier": "tier-2",
+      "hotfix_severity": "SEV1",
+      "defect_layer": "code-defect",
+      "diagnosis_ref": "reports/diagnosis/inc-20261129-webhook.md",
+      "living_spec_refs": [
+        {
+          "layer": "system-spec",
+          "path": "system/specs/billing/webhook.md",
+          "baseline_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      ],
+      "blast_radius": {
+        "affected_contexts": [
+          "billing"
+        ],
+        "affected_layers": [
+          "app",
+          "tests"
+        ],
+        "breaking_change": false,
+        "stale_artifacts": []
+      },
+      "compatibility": {
+        "strategy": "backward-compatible",
+        "characterization_tests_required": false
+      },
+      "hotfix_reconciliation_debt": {
+        "incident_id": "INC-20261129-01",
+        "incident_commander": "aharada54914",
+        "due_at": "2026-12-02T12:00:00Z",
+        "deferred_gates": [
+          "spec-review-p1-p6",
+          "tla-full-check"
+        ],
+        "reconciled": false
+      },
+      "rollback_plan": "Revert single hotfix commit via CI rollback pipeline.",
+      "workflow_lane": "hotfix-expedited"
+    },
+    {
+      "schema": "forge-change-request/v1",
+      "change_id": "CHG-016",
+      "change_kind": "hotfix",
+      "execution_mode": "governed",
+      "title": "Prevent double refund on payment gateway timeout",
+      "status": "Reconciled",
+      "risk_tier": "tier-2",
+      "hotfix_severity": "SEV2",
+      "defect_layer": "code-defect",
+      "diagnosis_ref": "reports/diagnosis/inc-20261201-refund.md",
+      "living_spec_refs": [
+        {
+          "layer": "system-spec",
+          "path": "system/specs/billing/webhook.md",
+          "baseline_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      ],
+      "blast_radius": {
+        "affected_contexts": [
+          "billing"
+        ],
+        "affected_layers": [
+          "app",
+          "tests"
+        ],
+        "breaking_change": false,
+        "stale_artifacts": []
+      },
+      "compatibility": {
+        "strategy": "backward-compatible",
+        "characterization_tests_required": false
+      },
+      "hotfix_reconciliation_debt": {
+        "incident_id": "INC-20261201-02",
+        "incident_commander": "incident-commander-oncall",
+        "due_at": "2026-12-04T09:00:00Z",
+        "deferred_gates": [
+          "spec-review-p1-p6"
+        ],
+        "reconciled": true,
+        "reconciled_at": "2026-12-03T15:30:00Z"
+      },
+      "rollback_plan": "Revert reconciled hotfix commit via CI rollback pipeline; refund idempotency key column is additive.",
+      "workflow_lane": "hotfix-expedited"
+    }
+  ]
+}

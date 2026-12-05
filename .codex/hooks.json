@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|pwsh|shell|local_shell|shell_command|exec_command|unified_exec|container\\.exec|run_command|run_in_terminal|write_bash|terminal|execute|execute_command|run_shell_command|RunTerminalCommand|command|write_powershell|run_powershell|write_stdin|Write|Edit|MultiEdit|NotebookEdit|create|str_replace_editor|str_replace|write_to_file|replace_file_content|multi_replace_file_content|delete_file|remove_file|rename_file|move_file|delete|rm|apply_patch|call_mcp_tool|mcp__.*|mcp_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node --disallow-code-generation-from-strings /Users/jrmag/forge-harness/.forge/hooks/entry.mjs --host codex --cwd /Users/jrmag/forge-harness",
+            "commandWindows": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JgAgACcALwBVAHMAZQByAHMALwBqAHIAbQBhAGcALwAuAG4AdgBtAC8AdgBlAHIAcwBpAG8AbgBzAC8AbgBvAGQAZQAvAHYAMgA2AC4AMQAzAC4AMQAvAGIAaQBuAC8AbgBvAGQAZQAnACAAJwAtAC0AZABpAHMAYQBsAGwAbwB3AC0AYwBvAGQAZQAtAGcAZQBuAGUAcgBhAHQAaQBvAG4ALQBmAHIAbwBtAC0AcwB0AHIAaQBuAGcAcwAnACAAJwAvAFUAcwBlAHIAcwAvAGoAcgBtAGEAZwAvAGYAbwByAGcAZQAtAGgAYQByAG4AZQBzAHMALwAuAGYAbwByAGcAZQAvAGgAbwBvAGsAcwAvAGUAbgB0AHIAeQAuAG0AagBzACcAIAAnAC0ALQBoAG8AcwB0ACcAIAAnAGMAbwBkAGUAeAAnACAAJwAtAC0AYwB3AGQAJwAgACcALwBVAHMAZQByAHMALwBqAHIAbQBhAGcALwBmAG8AcgBnAGUALQBoAGEAcgBuAGUAcwBzACcAOwAgAGUAeABpAHQAIAAkAEwAQQBTAFQARQBYAEkAVABDAE8ARABFAA==",
+            "onFailure": "block",
+            "timeout": 10,
+            "_forgeManaged": true
+          }
+        ]
+      }
+    ]
+  }
+}

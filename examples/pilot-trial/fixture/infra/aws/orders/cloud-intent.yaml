@@ -1,0 +1,7 @@
+schema: forge-cloud-intent/v1
+provider: aws
+unit_id: order-queue
+environment: dev
+iac_owner: cdk
+stack_path: infra/aws/orders
+deployment_scope: account-region

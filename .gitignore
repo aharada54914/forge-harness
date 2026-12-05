@@ -1,0 +1,9 @@
+node_modules/
+.forge/run/
+.forge/cache/
+.forge/bin/
+.forge/staged-plugins/
+/tmp/
+changes/**/.epochs/
+changes/**/state.lock/
+.DS_Store

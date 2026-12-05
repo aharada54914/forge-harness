@@ -1,0 +1,410 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/diagnostic-result.schema.json",
+  "title": "Self-Healing Structured Diagnostic Result",
+  "description": "Uniform machine-readable output contract for all Forge CLI verifiers, evaluators, diagnostics, and `forge interrogate`. Enforces strict status/exit_code binding, paired evidence path/digest, non-empty blocking findings on FAIL, and prohibits blocking findings on PASS/NO_CHANGE. Adversarial findings carry an executable run_proof; unproven opinions are counted in dropped_unproven_count and discarded.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "command",
+    "source_command",
+    "status",
+    "exit_code",
+    "timestamp",
+    "git_sha",
+    "secrets_scrubbed",
+    "findings"
+  ],
+  "dependentRequired": {
+    "evidence_path": [
+      "evidence_sha256"
+    ],
+    "evidence_sha256": [
+      "evidence_path"
+    ]
+  },
+  "properties": {
+    "schema": {
+      "const": "forge-diagnostic/v1"
+    },
+    "command": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_command": {
+      "enum": [
+        "diagnose",
+        "interrogate",
+        "eval",
+        "doctor",
+        "sql-verify",
+        "cloud-validate",
+        "ui-verify"
+      ],
+      "description": "Canonical producing subcommand (normalized from `command`). `interrogate` results carry only run-proven, blocking findings."
+    },
+    "status": {
+      "enum": [
+        "PASS",
+        "NO_CHANGE",
+        "FAIL",
+        "BLOCKED",
+        "UNKNOWN",
+        "CONFIG_AUTH_ERROR"
+      ]
+    },
+    "exit_code": {
+      "enum": [
+        0,
+        1,
+        2,
+        3,
+        78
+      ]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "git_sha": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        }
+      ],
+      "description": "Null permitted only prior to first git commit (e.g., `forge init` / `forge doctor`)."
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "secrets_scrubbed": {
+      "const": true
+    },
+    "evidence_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evidence_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "dropped_unproven_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of adversarial findings discarded by `forge interrogate` because no executable run_proof reproduced them (DROPPED_UNPROVEN)."
+    },
+    "gate_calibration_verified": {
+      "type": "boolean",
+      "description": "True only when the gate/test/TLA+/Lean check producing this result was proven to fail on a planted mutation (Planted-Mutation Calibration)."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "severity",
+          "engine",
+          "message",
+          "remediation",
+          "blocking"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{2,63}$"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning",
+              "info"
+            ]
+          },
+          "engine": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "column": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "remediation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "doc_ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "blocking": {
+            "type": "boolean"
+          },
+          "run_proof": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "command",
+              "exit_code",
+              "observed_excerpt",
+              "breaks_intent"
+            ],
+            "description": "Executable reproduction backing an adversarial finding. Findings from `forge interrogate` without run_proof are dropped.",
+            "properties": {
+              "command": {
+                "type": "string",
+                "minLength": 1
+              },
+              "exit_code": {
+                "type": "integer"
+              },
+              "observed_excerpt": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "breaks_intent": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "PASS",
+              "NO_CHANGE"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "exit_code": {
+            "const": 0
+          },
+          "findings": {
+            "items": {
+              "properties": {
+                "blocking": {
+                  "const": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "FAIL"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "exit_code": {
+            "const": 1
+          },
+          "findings": {
+            "minItems": 1,
+            "contains": {
+              "properties": {
+                "blocking": {
+                  "const": true
+                }
+              },
+              "required": [
+                "blocking"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "BLOCKED"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "exit_code": {
+            "const": 2
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "UNKNOWN"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "exit_code": {
+            "const": 3
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "CONFIG_AUTH_ERROR"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "exit_code": {
+            "const": 78
+          }
+        }
+      }
+    },
+    {
+      "$comment": "forge interrogate: every surviving finding MUST be run-proven and blocking (1+ surviving finding = FAIL); unproven opinions are dropped and counted in dropped_unproven_count.",
+      "if": {
+        "required": [
+          "source_command"
+        ],
+        "properties": {
+          "source_command": {
+            "const": "interrogate"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "findings": {
+            "items": {
+              "required": [
+                "run_proof",
+                "blocking"
+              ],
+              "properties": {
+                "blocking": {
+                  "const": true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "schema": "forge-diagnostic/v1",
+      "command": "forge sql verify",
+      "source_command": "sql-verify",
+      "status": "FAIL",
+      "exit_code": 1,
+      "timestamp": "2026-11-29T08:15:00Z",
+      "git_sha": "76949c2df2680c4750be38560dd0b43f91133cda",
+      "duration_ms": 4820,
+      "secrets_scrubbed": true,
+      "findings": [
+        {
+          "code": "SQL_DESTRUCTIVE_DDL_WITHOUT_EXPAND_CONTRACT",
+          "severity": "error",
+          "engine": "sql-sandbox",
+          "file": "db/migrations/20261129_drop_legacy_col.sql",
+          "line": 3,
+          "message": "DROP COLUMN detected while compatibility.phase is not set to contract.",
+          "remediation": "Split into an Expand PR (stop reads/writes in app), verify dual-version compatibility, then open a Tier 2 Contract PR with compatibility.phase: contract.",
+          "doc_ref": "specs/03-pack-sql.md",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "schema": "forge-diagnostic/v1",
+      "command": "forge interrogate --scope diff",
+      "source_command": "interrogate",
+      "status": "FAIL",
+      "exit_code": 1,
+      "timestamp": "2026-12-05T01:20:00Z",
+      "git_sha": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+      "duration_ms": 61200,
+      "secrets_scrubbed": true,
+      "evidence_path": "changes/CHG-021/evidence/interrogate-20261205.json",
+      "evidence_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+      "dropped_unproven_count": 4,
+      "gate_calibration_verified": true,
+      "findings": [
+        {
+          "code": "ADVERSARY_DOUBLE_ALLOCATION",
+          "severity": "error",
+          "engine": "adversary-breaker",
+          "file": "src/billing/allocate-payment.ts",
+          "line": 42,
+          "message": "Two concurrent allocations for the same payment both commit, over-allocating the invoice balance.",
+          "remediation": "Take a row-level lock on payment_allocations(payment_id) or enforce a unique (payment_id, invoice_id) constraint before commit.",
+          "doc_ref": "specs/05-security-and-governance.md",
+          "blocking": true,
+          "run_proof": {
+            "command": "node --test tests/adversary/double-allocation.test.ts",
+            "exit_code": 1,
+            "observed_excerpt": "AssertionError: allocated_total 15000 > invoice_total 10000",
+            "breaks_intent": "Ledger invariant: allocated total never exceeds invoice total."
+          }
+        }
+      ]
+    }
+  ]
+}

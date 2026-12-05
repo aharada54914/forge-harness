@@ -1,0 +1,365 @@
+// Shared plumbing for packs / overdrive / dashboard: diagnostics, git, hashing, scrubbing,
+// shell-free process execution with process-tree reaping.
+import { spawn, execFileSync } from 'node:child_process';
+import { createHash, randomBytes, createPublicKey, verify } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync, readdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
+import { userInfo } from 'node:os';
+import { canonicalizeJcs, jcsSha256 } from '../pure/jcs.ts';
+import { parseYaml } from './yaml.ts';
+
+export type DiagStatus = 'PASS' | 'NO_CHANGE' | 'FAIL' | 'BLOCKED' | 'UNKNOWN' | 'CONFIG_AUTH_ERROR';
+export type SourceCommand = 'diagnose' | 'interrogate' | 'eval' | 'doctor' | 'sql-verify' | 'cloud-validate' | 'ui-verify';
+
+export interface RunProof {
+  command: string;
+  exit_code: number;
+  observed_excerpt: string;
+  breaks_intent: string;
+}
+
+export interface Finding {
+  code: string;
+  severity: 'error' | 'warning' | 'info';
+  engine: string;
+  message: string;
+  remediation: string;
+  blocking: boolean;
+  file?: string;
+  line?: number;
+  column?: number;
+  doc_ref?: string;
+  run_proof?: RunProof;
+}
+
+export interface Diagnostic {
+  schema: 'forge-diagnostic/v1';
+  command: string;
+  source_command: SourceCommand;
+  status: DiagStatus;
+  exit_code: 0 | 1 | 2 | 3 | 78;
+  timestamp: string;
+  git_sha: string | null;
+  duration_ms?: number;
+  secrets_scrubbed: true;
+  evidence_path?: string;
+  evidence_sha256?: string;
+  dropped_unproven_count?: number;
+  gate_calibration_verified?: boolean;
+  findings: Finding[];
+}
+
+const STATUS_EXIT: Readonly<Record<DiagStatus, Diagnostic['exit_code']>> = {
+  PASS: 0,
+  NO_CHANGE: 0,
+  FAIL: 1,
+  BLOCKED: 2,
+  UNKNOWN: 3,
+  CONFIG_AUTH_ERROR: 78,
+};
+
+export const exitFor = (status: DiagStatus): number => STATUS_EXIT[status];
+export const nowIso = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+export const sha256 = (input: string | Uint8Array): string => createHash('sha256').update(input).digest('hex');
+export const sha256File = (path: string): string => sha256(readFileSync(path));
+export const toPosix = (p: string): string => p.split(sep).join('/');
+export const rel = (root: string, p: string): string => toPosix(relative(root, p)) || '.';
+export const randomId = (bytes = 6): string => randomBytes(bytes).toString('hex');
+export const clip = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
+
+export interface FindingExtra {
+  engine: string;
+  blocking?: boolean;
+  severity?: Finding['severity'];
+  file?: string;
+  line?: number;
+  column?: number;
+  doc_ref?: string;
+  run_proof?: RunProof;
+}
+
+export const finding = (code: string, message: string, remediation: string, extra: FindingExtra): Finding => {
+  const blocking = extra.blocking ?? true;
+  const f: Finding = {
+    code,
+    severity: extra.severity ?? (blocking ? 'error' : 'warning'),
+    engine: extra.engine,
+    message: clip(scrubSecrets(message), 1024),
+    remediation: clip(scrubSecrets(remediation), 1024),
+    blocking,
+  };
+  if (extra.file !== undefined) f.file = extra.file;
+  if (extra.line !== undefined && extra.line >= 1) f.line = extra.line;
+  if (extra.column !== undefined && extra.column >= 1) f.column = extra.column;
+  if (extra.doc_ref !== undefined) f.doc_ref = extra.doc_ref;
+  if (extra.run_proof !== undefined) f.run_proof = extra.run_proof;
+  return f;
+};
+
+/** Status follows the findings (any blocking finding => FAIL) unless a harder status is given explicitly. */
+export const makeDiagnostic = (
+  command: string,
+  source: SourceCommand,
+  findings: Finding[],
+  cwd: string,
+  opts: { status?: DiagStatus; startedAt?: number; extra?: Partial<Diagnostic> } = {},
+): Diagnostic => {
+  const status = opts.status ?? (findings.some((f) => f.blocking) ? 'FAIL' : 'PASS');
+  const normalized = status === 'PASS' || status === 'NO_CHANGE' ? findings.map((f) => ({ ...f, blocking: false })) : findings;
+  const d = {
+    schema: 'forge-diagnostic/v1',
+    command,
+    source_command: source,
+    status,
+    exit_code: STATUS_EXIT[status],
+    timestamp: nowIso(),
+    git_sha: gitHead(cwd),
+    ...opts.extra,
+    findings: normalized,
+  };
+  const receipt: Diagnostic = {
+    ...scrubReceipt(d),
+    schema: 'forge-diagnostic/v1',
+    ...(opts.startedAt !== undefined ? { duration_ms: Math.max(0, Math.round(performance.now() - opts.startedAt)) } : {}),
+    secrets_scrubbed: true,
+  };
+  const validation = validateAgainstSchemaFile('diagnostic-result.schema.json', receipt);
+  if (!validation.valid) throw new TypeError(validation.errors.join('; '));
+  return receipt;
+};
+
+export const schemaErrors = (schemaName: string, data: unknown, harnessRoot: string): string[] => {
+  const r = validateAgainstSchemaFile(schemaName, data, harnessRoot);
+  return r.valid ? [] : r.errors;
+};
+
+// ---------- git ----------
+export const git = (cwd: string, args: string[]): { ok: boolean; out: string } => {
+  try {
+    const out = execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true });
+    return { ok: true, out: out.trim() };
+  } catch {
+    return { ok: false, out: '' };
+  }
+};
+
+export const gitHead = (cwd: string): string | null => {
+  const r = git(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  return r.ok && /^[a-f0-9]{40}$/.test(r.out) ? r.out : null;
+};
+
+// ---------- files ----------
+export const DEFAULT_SKIP: ReadonlySet<string> = new Set(['.git', 'node_modules', '.forge', 'cdk.out', 'dist', '.venv']);
+
+export const readText = (path: string): string | null => (existsSync(path) ? readFileSync(path, 'utf8') : null);
+export const readYamlFile = (path: string): unknown => parseYaml(readFileSync(path, 'utf8'));
+export const mtimeMs = (p: string): number => (existsSync(p) ? statSync(p).mtimeMs : 0);
+
+export const walk = (root: string, accept: (relPath: string) => boolean, skip: ReadonlySet<string> = DEFAULT_SKIP, watch?: (path: string) => void): string[] => {
+  const out: string[] = [];
+  const visit = (dir: string): void => {
+    watch?.(dir);
+    if (!existsSync(dir)) return;
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const ent of entries) {
+      if (skip.has(ent.name)) continue;
+      const p = join(dir, ent.name);
+      if (ent.isDirectory()) visit(p);
+      else if (ent.isFile() && accept(rel(root, p))) out.push(p);
+    }
+  };
+  visit(root);
+  return out;
+};
+
+// ---------- secrets ----------
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /(?:AKIA|ASIA)[0-9A-Z]{16}/g,
+  /(?<=(?:password|passwd|pwd|secret|token|apikey|api_key|aws_secret_access_key)\s*[=:]\s*)[^\s;'",]+/gi,
+  /(?<=Bearer\s+)[A-Za-z0-9._~+/-]+=*/g,
+  /(?<=:\/\/[^:/\s@]+:)[^@/\s]+(?=@)/g,
+  /\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g,
+  /\b(?:xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+];
+
+export const scrubSecrets = (s: string): string => {
+  const quoted = s.replace(/((?:password|passwd|pwd|secret|token|api[_-]?key|credential)["']?\s*[=:]\s*)(["'])(?:\\.|(?!\2)[\s\S])*?\2/gi,
+    (_, prefix, quote) => prefix + quote + '[REDACTED]' + quote);
+  return SECRET_PATTERNS.reduce((acc, re) => acc.replace(re, '[REDACTED]'), quoted);
+};
+
+/** Detached role attestations use operator-provisioned Ed25519 keys outside the repository. */
+export function authenticatedReceipt(repoRoot: string, role: string, file: string) {
+  if (!/^[a-z][a-z0-9-]*$/.test(role)) return null;
+  try {
+    const root = realpathSync(repoRoot);
+    const trust = realpathSync(join(userInfo().homedir, '.config', 'forge', 'domain-trust', role + '.pem'));
+    if (trust === root || trust.startsWith(root + sep)) return null;
+    const key = createPublicKey(readFileSync(trust));
+    const { signature, ...payload } = JSON.parse(readFileSync(file, 'utf8'));
+    if (key.asymmetricKeyType !== 'ed25519' || payload.role !== role || payload.repository !== root ||
+        typeof signature !== 'string' || !verify(null, Buffer.from(canonicalizeJcs(payload)), key, Buffer.from(signature, 'base64'))) return null;
+    return { payload, signer: sha256(key.export({ type: 'spki', format: 'der' })), digest: jcsSha256(payload) };
+  } catch { return null; }
+}
+
+export function scrubReceipt<T>(data: T): T {
+  if (typeof data === 'string') return scrubSecrets(data) as T;
+  if (Array.isArray(data)) return data.map(scrubReceipt) as T;
+  if (data !== null && typeof data === 'object') {
+    return Object.fromEntries(Object.entries(data).map(([key, value]) => [
+      scrubSecrets(key), /(?:^|[_-])(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|credential)s?$/i.test(key)
+        && (typeof value === 'string' || (value !== null && typeof value === 'object')) ? '[REDACTED]' : scrubReceipt(value),
+    ])) as T;
+  }
+  return data;
+}
+
+export function writeAtomic(file: string, text: string): void {
+  const tmp = file + '.tmp-' + randomId(16);
+  try {
+    writeFileSync(tmp, text, { flag: 'wx', mode: 0o600, flush: true });
+    renameSync(tmp, file);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+// ---------- processes ----------
+export interface CmdResult {
+  argv: string[];
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  truncated: boolean;
+  durationMs: number;
+}
+
+/** POSIX-ish argv tokenizer (quotes + backslash). Pipes/redirects/globs are rejected: a shell is never used. */
+export const tokenize = (cmd: string): string[] => {
+  const out: string[] = [];
+  let cur = '';
+  let quote = '';
+  let started = false;
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i] ?? '';
+    if (quote) {
+      if (c === quote) quote = '';
+      else if (c === '\\' && quote === '"' && i + 1 < cmd.length) cur += cmd[++i];
+      else cur += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      started = true;
+    } else if (c === '\\' && i + 1 < cmd.length) {
+      cur += cmd[++i];
+      started = true;
+    } else if (/\s/.test(c)) {
+      if (started) out.push(cur);
+      cur = '';
+      started = false;
+    } else {
+      cur += c;
+      started = true;
+    }
+  }
+  if (quote) throw new Error(`unterminated quote in command: ${cmd}`);
+  if (started) out.push(cur);
+  const op = out.find((a) => /^(\||\|\||&&|;|>|>>|<|&)$/.test(a));
+  if (op !== undefined) throw new Error(`shell operator "${op}" is not supported (commands run with shell: false)`);
+  return out;
+};
+
+const SAFE_ENV_POSIX: readonly string[] = ['PATH', 'LANG', 'LC_ALL', 'TMPDIR'];
+const SAFE_ENV_WIN: readonly string[] = ['PATH', 'SystemRoot', 'SystemDrive', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP'];
+
+/** SAFE_TOOL_ENV_ALLOWLIST: inherit only the allowlist; HOME (and Win32 profile dirs) point at an empty sandbox. */
+export const safeEnv = (sandboxHome: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = {};
+  for (const k of process.platform === 'win32' ? SAFE_ENV_WIN : SAFE_ENV_POSIX) if (process.env[k] !== undefined) env[k] = process.env[k];
+  env.HOME = sandboxHome;
+  if (process.platform === 'win32') Object.assign(env, { USERPROFILE: sandboxHome, APPDATA: sandboxHome, LOCALAPPDATA: sandboxHome });
+  return { ...env, ...extra };
+};
+
+export const killProcessTree = (pid: number): void => {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  if (process.platform === 'win32') {
+    try {
+      execFileSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
+    } catch {
+      // ESRCH-equivalent: the tree already exited.
+    }
+    return;
+  }
+  for (const sig of ['SIGTERM', 'SIGKILL'] as const) {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      return;
+    }
+  }
+};
+
+export const runCommand = (
+  argv: readonly string[],
+  opts: { cwd: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; input?: string },
+): Promise<CmdResult> =>
+  new Promise((resolve) => {
+    const started = performance.now();
+    const [bin, ...args] = argv;
+    if (!bin) {
+      resolve({ argv: [...argv], exitCode: 2, stdout: '', stderr: 'empty command', timedOut: false, truncated: false, durationMs: 0 });
+      return;
+    }
+    const child = spawn(bin, args, {
+      cwd: opts.cwd,
+      env: opts.env ?? process.env,
+      shell: false,
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let timedOut = false;
+    let settled = false;
+    let truncated = false;
+    const capture = (stream: typeof child.stdout): Buffer[] => {
+      const chunks: Buffer[] = [];
+      let remaining = 1_000_000;
+      stream.on('data', (chunk: Buffer) => {
+        if (chunk.length > remaining) truncated = true;
+        const count = Math.min(remaining, chunk.length);
+        if (count) chunks.push(chunk.subarray(0, count));
+        remaining -= count;
+      });
+      return chunks;
+    };
+    const stdout = capture(child.stdout);
+    const stderr = capture(child.stderr);
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(opts.input ?? '');
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (child.pid) killProcessTree(child.pid);
+    }, opts.timeoutMs ?? 600_000);
+    const finish = (exitCode: number, err: string): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (child.pid) killProcessTree(child.pid);
+      resolve({ argv: [...argv], exitCode: timedOut ? 124 : exitCode, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() + err, timedOut, truncated, durationMs: Math.round(performance.now() - started) });
+    };
+    child.on('error', (e) => finish(127, e.message));
+    child.on('close', (code, signal) => finish(code ?? (signal ? 128 : 1), ''));
+  });
+
+export const runShellFree = (cmd: string, opts: { cwd: string; timeoutMs?: number; env?: NodeJS.ProcessEnv }): Promise<CmdResult> =>
+  runCommand(tokenize(cmd), opts);
+
+export const which = (bin: string): boolean => {
+  const win = process.platform === 'win32';
+  const exts = win ? (process.env.PATHEXT ?? '.EXE;.CMD').split(';') : [''];
+  return (process.env.PATH ?? '').split(win ? ';' : ':').some((d) => d !== '' && exts.some((e) => existsSync(join(d, bin + e))));
+};

@@ -1,0 +1,7 @@
+{
+  "name": "forge-harness",
+  "version": "6.0.0",
+  "description": "Forge Harness: overdrive autonomous verification factory with DDD/SQL/Cloud packs and fail-closed hooks.",
+  "skills": "./skills/",
+  "hooks": "./.codex/hooks.json"
+}

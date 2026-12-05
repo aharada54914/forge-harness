@@ -1,0 +1,665 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/sql-contract.schema.json",
+  "title": "SQL Development and Sandbox Verification Contract",
+  "description": "Machine-verifiable contract separating physical database evolution from DDD logical models and cloud infrastructure provisioning, with pinned sandbox image digest, non-transactional DDL modeling, strict performance/recovery invariants, and planted-mutation gate calibration. Sandbox verification runs autonomously in both execution modes; non-sandbox DB writes remain an irreversible boundary handed off via `forge sql handoff`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "engine",
+    "target_product",
+    "migration_owner",
+    "change_kind",
+    "compatibility",
+    "execution_limits",
+    "recovery",
+    "performance",
+    "sandbox"
+  ],
+  "properties": {
+    "schema": {
+      "const": "forge-sql-contract/v1"
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "version"
+      ],
+      "properties": {
+        "family": {
+          "enum": [
+            "postgresql",
+            "mssql",
+            "mysql"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "edition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "collation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "compatibility_level": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sql_mode": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "family": {
+                "const": "mssql"
+              }
+            },
+            "required": [
+              "family"
+            ]
+          },
+          "then": {
+            "required": [
+              "compatibility_level"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "family": {
+                "const": "mysql"
+              }
+            },
+            "required": [
+              "family"
+            ]
+          },
+          "then": {
+            "required": [
+              "sql_mode"
+            ]
+          }
+        }
+      ]
+    },
+    "target_product": {
+      "enum": [
+        "local-container",
+        "azure-sql-db",
+        "azure-sql-mi",
+        "aws-rds",
+        "aws-aurora",
+        "self-hosted"
+      ]
+    },
+    "migration_owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "tool_version",
+        "source_dir",
+        "owned_objects"
+      ],
+      "properties": {
+        "tool": {
+          "enum": [
+            "atlas",
+            "prisma",
+            "flyway",
+            "efcore",
+            "dacpac",
+            "liquibase",
+            "raw-sql"
+          ]
+        },
+        "tool_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owned_objects": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "domain_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "aggregate_id",
+          "domain_sha256"
+        ],
+        "properties": {
+          "aggregate_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "domain_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    },
+    "change_kind": {
+      "enum": [
+        "additive-schema",
+        "destructive-ddl",
+        "query-only",
+        "backfill",
+        "data-patch",
+        "routine-trigger",
+        "security-rls"
+      ]
+    },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "phase",
+        "dual_version_safe"
+      ],
+      "properties": {
+        "phase": {
+          "enum": [
+            "none",
+            "expand",
+            "backfill",
+            "contract"
+          ]
+        },
+        "dual_version_safe": {
+          "type": "boolean"
+        },
+        "predecessor_expand_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "phase": {
+                "const": "contract"
+              }
+            },
+            "required": [
+              "phase"
+            ]
+          },
+          "then": {
+            "required": [
+              "predecessor_expand_ref"
+            ]
+          }
+        }
+      ]
+    },
+    "execution_limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "statement_timeout_ms",
+        "lock_timeout_ms",
+        "lock_strategy",
+        "concurrency_guard"
+      ],
+      "properties": {
+        "statement_timeout_ms": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "lock_timeout_ms": {
+          "type": "integer",
+          "minimum": 50
+        },
+        "lock_strategy": {
+          "enum": [
+            "online-concurrent",
+            "short-metadata-lock",
+            "maintenance-window"
+          ]
+        },
+        "concurrency_guard": {
+          "enum": [
+            "owner-advisory-lock",
+            "single-ci-concurrency-group",
+            "db-applock"
+          ]
+        }
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ddl_atomicity",
+        "strategy",
+        "forbid_auto_repair"
+      ],
+      "properties": {
+        "ddl_atomicity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "transactional_ddl",
+            "allows_non_transactional_statements",
+            "post_failure_checks"
+          ],
+          "properties": {
+            "transactional_ddl": {
+              "type": "boolean"
+            },
+            "allows_non_transactional_statements": {
+              "type": "boolean"
+            },
+            "post_failure_checks": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "strategy": {
+          "enum": [
+            "roll-forward",
+            "point-in-time-restore",
+            "idempotent-resume"
+          ]
+        },
+        "resume_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "potential_data_loss": {
+          "type": "string",
+          "minLength": 1
+        },
+        "forbid_auto_repair": {
+          "const": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "strategy": {
+                "const": "idempotent-resume"
+              }
+            },
+            "required": [
+              "strategy"
+            ]
+          },
+          "then": {
+            "required": [
+              "resume_key"
+            ]
+          }
+        }
+      ]
+    },
+    "performance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required"
+      ],
+      "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "skip_reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "warmup_runs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "iterations": {
+          "type": "integer",
+          "minimum": 3
+        },
+        "synthetic_row_count": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "data_skew": {
+          "type": "string",
+          "minLength": 1
+        },
+        "max_p95_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "required": {
+                "const": true
+              }
+            },
+            "required": [
+              "required"
+            ]
+          },
+          "then": {
+            "required": [
+              "warmup_runs",
+              "iterations",
+              "synthetic_row_count",
+              "data_skew",
+              "max_p95_ms"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "required": {
+                "const": false
+              }
+            },
+            "required": [
+              "required"
+            ]
+          },
+          "then": {
+            "required": [
+              "skip_reason"
+            ]
+          }
+        }
+      ]
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "container_image",
+        "synthetic_data_only",
+        "separate_app_role"
+      ],
+      "properties": {
+        "container_image": {
+          "type": "string",
+          "description": "Digest-pinned container image (supports official Docker Hub / MCR names, fully-qualified registries, pull-through mirrors, and optional tag before @sha256).",
+          "pattern": "^(?:[a-z0-9.-]+(?::[0-9]+)?/)?(?:[a-z0-9._-]+/)*(?:postgres|mysql|mssql/server)(?::[A-Za-z0-9._-]+)?@sha256:[a-f0-9]{64}$"
+        },
+        "synthetic_data_only": {
+          "const": true
+        },
+        "separate_app_role": {
+          "const": true
+        }
+      }
+    },
+    "mutation_check_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Planted-mutation set (e.g. db/tests/.mutations) replayed by `forge sql verify --mutations <file>`; any surviving mutant yields GATE_INSENSITIVE (exit 1) and the sandbox tests do not count as gate evidence."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "change_kind": {
+            "const": "destructive-ddl"
+          }
+        },
+        "required": [
+          "change_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "compatibility": {
+            "properties": {
+              "phase": {
+                "enum": [
+                  "expand",
+                  "contract"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "change_kind": {
+            "enum": [
+              "backfill",
+              "data-patch"
+            ]
+          }
+        },
+        "required": [
+          "change_kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "recovery": {
+            "required": [
+              "resume_key"
+            ],
+            "properties": {
+              "strategy": {
+                "const": "idempotent-resume"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "$comment": "engine postgresql <-> PostgreSQL-capable target_product (never azure-sql-db/azure-sql-mi) <-> `postgres` sandbox image (never mysql or mssql/server).",
+      "if": {
+        "required": [
+          "engine"
+        ],
+        "properties": {
+          "engine": {
+            "required": [
+              "family"
+            ],
+            "properties": {
+              "family": {
+                "const": "postgresql"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "target_product": {
+            "enum": [
+              "local-container",
+              "aws-rds",
+              "aws-aurora",
+              "self-hosted"
+            ]
+          },
+          "sandbox": {
+            "properties": {
+              "container_image": {
+                "pattern": "(^|/)postgres(:[A-Za-z0-9._-]+)?@sha256:[a-f0-9]{64}$"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "$comment": "engine mssql <-> SQL Server-capable target_product (never aws-aurora) <-> `mssql/server` sandbox image (never postgres or mysql).",
+      "if": {
+        "required": [
+          "engine"
+        ],
+        "properties": {
+          "engine": {
+            "required": [
+              "family"
+            ],
+            "properties": {
+              "family": {
+                "const": "mssql"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "target_product": {
+            "enum": [
+              "local-container",
+              "azure-sql-db",
+              "azure-sql-mi",
+              "aws-rds",
+              "self-hosted"
+            ]
+          },
+          "sandbox": {
+            "properties": {
+              "container_image": {
+                "pattern": "(^|/)mssql/server(:[A-Za-z0-9._-]+)?@sha256:[a-f0-9]{64}$"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "$comment": "engine mysql <-> MySQL-capable target_product (never azure-sql-db/azure-sql-mi) <-> `mysql` sandbox image (never postgres or mssql/server).",
+      "if": {
+        "required": [
+          "engine"
+        ],
+        "properties": {
+          "engine": {
+            "required": [
+              "family"
+            ],
+            "properties": {
+              "family": {
+                "const": "mysql"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "target_product": {
+            "enum": [
+              "local-container",
+              "aws-rds",
+              "aws-aurora",
+              "self-hosted"
+            ]
+          },
+          "sandbox": {
+            "properties": {
+              "container_image": {
+                "pattern": "(^|/)mysql(:[A-Za-z0-9._-]+)?@sha256:[a-f0-9]{64}$"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "schema": "forge-sql-contract/v1",
+      "engine": {
+        "family": "postgresql",
+        "version": "17.2",
+        "collation": "en_US.utf8"
+      },
+      "target_product": "aws-aurora",
+      "migration_owner": {
+        "tool": "atlas",
+        "tool_version": "0.31.0",
+        "source_dir": "db/migrations",
+        "owned_objects": [
+          "public.invoices",
+          "public.invoice_lines"
+        ]
+      },
+      "change_kind": "additive-schema",
+      "compatibility": {
+        "phase": "expand",
+        "dual_version_safe": true
+      },
+      "execution_limits": {
+        "statement_timeout_ms": 15000,
+        "lock_timeout_ms": 2000,
+        "lock_strategy": "online-concurrent",
+        "concurrency_guard": "owner-advisory-lock"
+      },
+      "recovery": {
+        "ddl_atomicity": {
+          "transactional_ddl": false,
+          "allows_non_transactional_statements": true,
+          "post_failure_checks": [
+            "pg_index.indisvalid = false check",
+            "pg_stat_activity lock observation"
+          ]
+        },
+        "strategy": "roll-forward",
+        "forbid_auto_repair": true
+      },
+      "performance": {
+        "required": false,
+        "skip_reason": "Additive nullable column with concurrent index only."
+      },
+      "sandbox": {
+        "container_image": "postgres:17.2-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "synthetic_data_only": true,
+        "separate_app_role": true
+      },
+      "mutation_check_ref": "db/tests/.mutations"
+    }
+  ]
+}

@@ -1,0 +1,467 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/forge-manifest.schema.json",
+  "title": "Forge Harness Canonical Manifest",
+  "description": "Single source of truth manifest used by `forge manifest sync` (zero-byte drift via `--check`) to deterministically generate Claude Code, OpenAI Codex, Google Antigravity, and GitHub Copilot plugin/repo definitions, 6-block prompts for the 10 isolated agent roles, cross-OS (macOS, Linux, Windows PowerShell 5.1 & 7) hook launchers, and the default execution mode (`overdrive` autonomous or `governed` human-approval).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "runtime",
+    "packs",
+    "hosts",
+    "skills",
+    "agents",
+    "hooks"
+  ],
+  "properties": {
+    "schema": {
+      "const": "forge-manifest/v1"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$"
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "minVersion",
+        "recommendedVersion",
+        "erasableSyntaxOnly",
+        "compileCache"
+      ],
+      "properties": {
+        "engine": {
+          "const": "node"
+        },
+        "minVersion": {
+          "type": "string",
+          "description": "Minimum Node.js security floor: >= 24.22.3 on the 24.x line (Krypton Maintenance LTS with portable compile cache and Nov 2026 Permission Model CVE fixes), >= 26.13.1 on the 26.x line, or any major >= 28. Rejects unpatched floors such as 24.0.0, every 25.x (non-LTS), and 26.0.0.",
+          "pattern": "^(24\\.(22\\.([3-9]|[1-9][0-9]+)|2[3-9]\\.[0-9]+|[3-9][0-9]\\.[0-9]+)|26\\.(13\\.([1-9]|[1-9][0-9]+)|1[4-9]\\.[0-9]+|[2-9][0-9]\\.[0-9]+)|(2[89]|[3-9][0-9])\\.[0-9]+\\.[0-9]+)$"
+        },
+        "recommendedVersion": {
+          "type": "string",
+          "description": "Recommended Node.js >= 26.13.1 (Lithium Active LTS with stable --config-file, readOnly compile cache, and Nov 2026 security patches) or any major >= 28. Rejects 24.x, every 25.x (non-LTS), 26.0.0..26.13.0, and 27.x.",
+          "pattern": "^(26\\.(13\\.([1-9]|[1-9][0-9]+)|1[4-9]\\.[0-9]+|[2-9][0-9]\\.[0-9]+)|(2[89]|[3-9][0-9])\\.[0-9]+\\.[0-9]+)$"
+        },
+        "allowSingleVendorFallback": {
+          "type": "boolean",
+          "description": "Opt-in for single-vendor environments. When true and cross-vendor model diversity is unavailable, Forge records `SAME_FAMILY_AUDIT` in `attention_flags[]`, marks the trail audit `DEGRADED_SINGLE_VENDOR`, and blocks `autopilot-full` auto-merge (PR creation for human merge remains allowed). Omitted or false = cross-vendor diversity is MUST for Tier 2 and unattended Overdrive Mode."
+        },
+        "erasableSyntaxOnly": {
+          "const": true
+        },
+        "compileCache": {
+          "const": "local-arch-keyed"
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "defaultExecutionMode"
+      ],
+      "properties": {
+        "defaultExecutionMode": {
+          "enum": [
+            "overdrive",
+            "governed"
+          ],
+          "description": "Default `execution_mode` stamped into new changes/CHG-NNN/change.yaml and state.json. `overdrive` = autonomous end-to-end run gated by ExitPredicate + AutonomyGrant (pauses only at irreversible one-way doors); `governed` = human PR/signed-tag/Environment approval required. Omitted manifest field resolves to `overdrive`."
+        }
+      }
+    },
+    "packs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "required",
+          "entry"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "kind": {
+            "enum": [
+              "core",
+              "domain-pack"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "entry": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "hosts": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "claude-code",
+          "codex",
+          "antigravity",
+          "copilot"
+        ]
+      }
+    },
+    "skills": {
+      "type": "array",
+      "minItems": 5,
+      "description": "Bundled skills. All 5 core skills (forge-workflow, forge-domain, forge-sql, forge-cloud-azure, forge-cloud-aws) MUST be present; additional project skills may follow.",
+      "allOf": [
+        { "contains": { "type": "object", "required": ["name"], "properties": { "name": { "const": "forge-workflow" } } } },
+        { "contains": { "type": "object", "required": ["name"], "properties": { "name": { "const": "forge-domain" } } } },
+        { "contains": { "type": "object", "required": ["name"], "properties": { "name": { "const": "forge-sql" } } } },
+        { "contains": { "type": "object", "required": ["name"], "properties": { "name": { "const": "forge-cloud-azure" } } } },
+        { "contains": { "type": "object", "required": ["name"], "properties": { "name": { "const": "forge-cloud-aws" } } } }
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "pack",
+          "path",
+          "maxLines"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "pack": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^skills/[a-z][a-z0-9-]*/SKILL\\.md$"
+          },
+          "maxLines": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 80
+          }
+        }
+      }
+    },
+    "agents": {
+      "type": "array",
+      "minItems": 10,
+      "description": "Isolated fresh-context subagent roles. Canonical roster (all 10 MUST be present with exactly this access): spec-reviewer-a/b, domain-reviewer-a/b, wfi-auditor-a/b, comment-sicko (read-only; Anti-Alibi comment and lint-suppression hunter) and gate-evaluator-a/b, adversary-breaker (read-and-verify; adversary-breaker reproduces `forge interrogate` findings in a throwaway worktree).",
+      "allOf": [
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "spec-reviewer-a" }, "access": { "const": "read-only" } } } },
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "spec-reviewer-b" }, "access": { "const": "read-only" } } } },
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "domain-reviewer-a" }, "access": { "const": "read-only" } } } },
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "domain-reviewer-b" }, "access": { "const": "read-only" } } } },
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "wfi-auditor-a" }, "access": { "const": "read-only" } } } },
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "wfi-auditor-b" }, "access": { "const": "read-only" } } } },
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "comment-sicko" }, "access": { "const": "read-only" } } } },
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "gate-evaluator-a" }, "access": { "const": "read-and-verify" } } } },
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "gate-evaluator-b" }, "access": { "const": "read-and-verify" } } } },
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "adversary-breaker" }, "access": { "const": "read-and-verify" } } } }
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": { "required": ["role"], "properties": { "role": { "enum": ["gate-evaluator-a", "gate-evaluator-b", "adversary-breaker"] } } },
+            "then": { "properties": { "access": { "const": "read-and-verify" } } }
+          },
+          {
+            "if": { "required": ["role"], "properties": { "role": { "enum": ["spec-reviewer-a", "spec-reviewer-b", "domain-reviewer-a", "domain-reviewer-b", "wfi-auditor-a", "wfi-auditor-b", "comment-sicko"] } } },
+            "then": { "properties": { "access": { "const": "read-only" } } }
+          }
+        ],
+        "required": [
+          "role",
+          "source",
+          "access",
+          "isolatedContext"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^agents/[a-z][a-z0-9-]*\\.agent\\.yaml$"
+          },
+          "access": {
+            "enum": [
+              "read-only",
+              "read-and-verify"
+            ]
+          },
+          "isolatedContext": {
+            "const": true
+          }
+        }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "preToolEntry",
+        "failClosed",
+        "maxLatencyMs"
+      ],
+      "properties": {
+        "preToolEntry": {
+          "type": "string",
+          "minLength": 1
+        },
+        "postToolEntry": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional non-blocking telemetry/dirty-tree observer hook entry; never used as a security gate."
+        },
+        "failClosed": {
+          "const": true
+        },
+        "maxLatencyMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      }
+    },
+    "mcpServers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "access",
+          "loadMode",
+          "pack",
+          "mode",
+          "readOnlyFlag"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "access": {
+            "const": "read-only"
+          },
+          "loadMode": {
+            "const": "lazy"
+          },
+          "pack": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "mode": {
+            "enum": [
+              "managed-proxy",
+              "local-stdio",
+              "streamable-http"
+            ]
+          },
+          "readOnlyFlag": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "schema": "forge-manifest/v1",
+      "version": "6.0.0",
+      "runtime": {
+        "engine": "node",
+        "minVersion": "24.22.3",
+        "recommendedVersion": "26.13.1",
+        "erasableSyntaxOnly": true,
+        "compileCache": "local-arch-keyed"
+      },
+      "execution": {
+        "defaultExecutionMode": "overdrive"
+      },
+      "packs": [
+        {
+          "id": "forge-core",
+          "kind": "core",
+          "required": true,
+          "entry": "bin/forge.ts"
+        },
+        {
+          "id": "pack-ddd",
+          "kind": "domain-pack",
+          "required": false,
+          "entry": "packages/pack-ddd/src/index.ts"
+        },
+        {
+          "id": "pack-sql",
+          "kind": "domain-pack",
+          "required": false,
+          "entry": "packages/pack-sql/src/index.ts"
+        },
+        {
+          "id": "pack-cloud",
+          "kind": "domain-pack",
+          "required": false,
+          "entry": "packages/pack-cloud/src/index.ts"
+        }
+      ],
+      "hosts": [
+        "claude-code",
+        "codex",
+        "antigravity",
+        "copilot"
+      ],
+      "skills": [
+        {
+          "name": "forge-workflow",
+          "pack": "forge-core",
+          "path": "skills/forge-workflow/SKILL.md",
+          "maxLines": 80
+        },
+        {
+          "name": "forge-domain",
+          "pack": "pack-ddd",
+          "path": "skills/forge-domain/SKILL.md",
+          "maxLines": 80
+        },
+        {
+          "name": "forge-sql",
+          "pack": "pack-sql",
+          "path": "skills/forge-sql/SKILL.md",
+          "maxLines": 80
+        },
+        {
+          "name": "forge-cloud-azure",
+          "pack": "pack-cloud",
+          "path": "skills/forge-cloud-azure/SKILL.md",
+          "maxLines": 80
+        },
+        {
+          "name": "forge-cloud-aws",
+          "pack": "pack-cloud",
+          "path": "skills/forge-cloud-aws/SKILL.md",
+          "maxLines": 80
+        }
+      ],
+      "agents": [
+        {
+          "role": "spec-reviewer-a",
+          "source": "agents/spec-reviewer-a.agent.yaml",
+          "access": "read-only",
+          "isolatedContext": true
+        },
+        {
+          "role": "spec-reviewer-b",
+          "source": "agents/spec-reviewer-b.agent.yaml",
+          "access": "read-only",
+          "isolatedContext": true
+        },
+        {
+          "role": "gate-evaluator-a",
+          "source": "agents/gate-evaluator-a.agent.yaml",
+          "access": "read-and-verify",
+          "isolatedContext": true
+        },
+        {
+          "role": "gate-evaluator-b",
+          "source": "agents/gate-evaluator-b.agent.yaml",
+          "access": "read-and-verify",
+          "isolatedContext": true
+        },
+        {
+          "role": "domain-reviewer-a",
+          "source": "agents/domain-reviewer-a.agent.yaml",
+          "access": "read-only",
+          "isolatedContext": true
+        },
+        {
+          "role": "domain-reviewer-b",
+          "source": "agents/domain-reviewer-b.agent.yaml",
+          "access": "read-only",
+          "isolatedContext": true
+        },
+        {
+          "role": "wfi-auditor-a",
+          "source": "agents/wfi-auditor-a.agent.yaml",
+          "access": "read-only",
+          "isolatedContext": true
+        },
+        {
+          "role": "wfi-auditor-b",
+          "source": "agents/wfi-auditor-b.agent.yaml",
+          "access": "read-only",
+          "isolatedContext": true
+        },
+        {
+          "role": "adversary-breaker",
+          "source": "agents/adversary-breaker.agent.yaml",
+          "access": "read-and-verify",
+          "isolatedContext": true
+        },
+        {
+          "role": "comment-sicko",
+          "source": "agents/comment-sicko.agent.yaml",
+          "access": "read-only",
+          "isolatedContext": true
+        }
+      ],
+      "hooks": {
+        "preToolEntry": "packages/forge-core/src/hooks/pre-tool.ts",
+        "postToolEntry": "packages/forge-core/src/hooks/post-tool.ts",
+        "failClosed": true,
+        "maxLatencyMs": 200
+      },
+      "mcpServers": [
+        {
+          "name": "azure-readonly",
+          "access": "read-only",
+          "loadMode": "lazy",
+          "pack": "pack-cloud",
+          "mode": "local-stdio",
+          "readOnlyFlag": "--read-only"
+        },
+        {
+          "name": "aws-managed-readonly",
+          "access": "read-only",
+          "loadMode": "lazy",
+          "pack": "pack-cloud",
+          "mode": "managed-proxy",
+          "readOnlyFlag": "--read-only"
+        },
+        {
+          "name": "aws-api-readonly",
+          "access": "read-only",
+          "loadMode": "lazy",
+          "pack": "pack-cloud",
+          "mode": "local-stdio",
+          "readOnlyFlag": "READ_OPERATIONS_ONLY=true"
+        }
+      ]
+    }
+  ]
+}
