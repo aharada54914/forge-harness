@@ -318,7 +318,10 @@ export async function runKernelBatch(root: string, payload: unknown, handler: Ha
           Array.isArray(hookBody) || keys.some(k => !['op','host','payload'].includes(k))) throw invalid();
       return { op, forceHost, stdin: JSON.stringify(hookBody) } as const;
     }
-    if ((op !== 'doctor' && op !== 'verify' && op !== 'sync-check') || keys.length !== 1) throw invalid();
+    if (op === 'verify' && keys.length === 2 && (entry as {force?: unknown}).force === true) {
+      return { op, payload: { args: ['--force'] } } as const;
+    }
+    if ((op !== 'doctor' && op !== 'verify' && op !== 'sync-check' && op !== 'spec-drift' && op !== 'spec-baseline') || keys.length !== 1) throw invalid();
     return { op } as const;
   });
   const rows: DaemonResponse[] = [];
@@ -538,6 +541,8 @@ const OP_ARGV: Record<string, string[]> = {
   shutdown: ['daemon', 'stop', '--json'],
   doctor: ['doctor', '--json'],
   'sync-check': ['manifest', 'sync', '--check', '--json'],
+  'spec-baseline': ['spec-baseline', '--json'],
+  'spec-drift': ['spec-baseline', '--check', '--json'],
   verify: ['verify', '--json'],
   status: ['status', '--json'],
 };

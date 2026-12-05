@@ -51,13 +51,8 @@ function serializeString(s: string): string {
   return JSON.stringify(s);
 }
 
-type HashFn = (algorithm: string, data: string | Uint8Array, outputEncoding: 'hex') => string;
-const oneShotHash: HashFn | undefined =
-  typeof (crypto as { hash?: unknown }).hash === 'function' ? (crypto as unknown as { hash: HashFn }).hash : undefined;
-
 export function sha256Hex(input: string | Uint8Array): string {
-  if (oneShotHash) return oneShotHash('sha256', input, 'hex');
-  return crypto.createHash('sha256').update(input).digest('hex');
+  return crypto.hash('sha256', input, 'hex');
 }
 
 export function jcsSha256(value: unknown): string {

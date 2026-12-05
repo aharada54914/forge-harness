@@ -1,12 +1,14 @@
+import { gitWorktree } from '../ledger/git-head.ts';
 // Shared plumbing for packs / overdrive / dashboard: diagnostics, git, hashing, scrubbing,
 // shell-free process execution with process-tree reaping.
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, createPublicKey, verify } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, readdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, readdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
-import { userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { canonicalizeJcs, jcsSha256 } from '../pure/jcs.ts';
+import { ForgeError } from '../contracts.ts';
 import { parseYaml } from './yaml.ts';
 
 export type DiagStatus = 'PASS' | 'NO_CHANGE' | 'FAIL' | 'BLOCKED' | 'UNKNOWN' | 'CONFIG_AUTH_ERROR';
@@ -145,8 +147,10 @@ export const git = (cwd: string, args: string[]): { ok: boolean; out: string } =
 };
 
 export const gitHead = (cwd: string): string | null => {
-  const r = git(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-  return r.ok && /^[a-f0-9]{40}$/.test(r.out) ? r.out : null;
+  try {
+    const head = gitWorktree(cwd).head();
+    return head === 'UNBORN' ? null : head;
+  } catch { return null; }
 };
 
 // ---------- files ----------
@@ -163,7 +167,7 @@ export const walk = (root: string, accept: (relPath: string) => boolean, skip: R
     if (!existsSync(dir)) return;
     const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const ent of entries) {
-      if (skip.has(ent.name)) continue;
+      if (skip.has(ent.name) || ent.name.startsWith('.env')) continue;
       const p = join(dir, ent.name);
       if (ent.isDirectory()) visit(p);
       else if (ent.isFile() && accept(rel(root, p))) out.push(p);
@@ -195,7 +199,9 @@ export function authenticatedReceipt(repoRoot: string, role: string, file: strin
   if (!/^[a-z][a-z0-9-]*$/.test(role)) return null;
   try {
     const root = realpathSync(repoRoot);
-    const trust = realpathSync(join(userInfo().homedir, '.config', 'forge', 'domain-trust', role + '.pem'));
+    const store = join(userInfo().homedir, '.config', 'forge', 'domain-trust');
+    const scoped = join(store, 'projects', sha256(root), role + '.pem');
+    const trust = realpathSync(existsSync(scoped) ? scoped : join(store, role + '.pem'));
     if (trust === root || trust.startsWith(root + sep)) return null;
     const key = createPublicKey(readFileSync(trust));
     const { signature, ...payload } = JSON.parse(readFileSync(file, 'utf8'));
@@ -355,8 +361,138 @@ export const runCommand = (
     child.on('close', (code, signal) => finish(code ?? (signal ? 128 : 1), ''));
   });
 
-export const runShellFree = (cmd: string, opts: { cwd: string; timeoutMs?: number; env?: NodeJS.ProcessEnv }): Promise<CmdResult> =>
-  runCommand(tokenize(cmd), opts);
+export interface SandboxOptions {
+  cwd: string;
+  allowedWriteDir?: string;
+  readOnlyWorktree?: boolean;
+  allowedReadDirs?: string[];
+  allowedReadFiles?: string[];
+  isolatedInputs?: boolean;
+  allowLocalhost?: boolean;
+  requireOsSandbox?: boolean;
+  timeoutMs?: number;
+  input?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+// Enumerate names only. The empty read-only mounts hide underlying data even from native children.
+function linuxEnvironmentMasks(roots: string[], emptyDirectory: string): string[] {
+  const args: string[] = [];
+  const seen = new Set<string>();
+  const visit = (dir: string): void => {
+    if (seen.has(dir)) return;
+    seen.add(dir);
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.name.startsWith('.env')) {
+        if (entry.isSymbolicLink()) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Cannot safely mask an environment symlink.');
+        args.push('--ro-bind', entry.isDirectory() ? emptyDirectory : '/dev/null', path);
+      } else if (entry.isDirectory()) visit(path);
+    }
+  };
+  try { roots.forEach(visit); } catch (error) {
+    if (error instanceof ForgeError) throw error;
+    throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Unable to enumerate protected environment paths.');
+  }
+  return args;
+}
+
+function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions): string[] | null {
+  const projectReads = [realpathSync(opts.cwd), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
+    ...(opts.allowedReadDirs ?? []).map(p => realpathSync(p))];
+  const readFiles = (opts.allowedReadFiles ?? []).map(path => realpathSync(path));
+  if (readFiles.some(file => file.split(sep).some(part => part.startsWith('.env'))))
+    throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Cannot grant access to an environment file.');
+  if (process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec')) {
+    const subpath = (p: string) => '(subpath ' + JSON.stringify(p) + ')';
+    const read = [
+      '/System', '/Library/Apple', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
+      '/private/var/db/timezone', '/private/etc/ssl', '/private/etc/openssl',
+      dirname(dirname(realpathSync(process.execPath))), ...projectReads, writeDir, temp,
+    ];
+    const profile = [
+      '(version 1)', '(allow default)', '(deny network*)',
+      ...(opts.allowLocalhost ? ['(allow network-outbound (remote ip "localhost:*"))'] : []),
+      '(deny file-read-data)', '(allow file-read-data (literal "/") ' + read.map(subpath).join(' ') + ' ' +
+        readFiles.map(path => '(literal ' + JSON.stringify(path) + ')').join(' ') + ')',
+      '(deny file-read-data (regex #"/[.]env[^/]*($|/)"))',
+      ...(opts.readOnlyWorktree ? [
+        '(deny file-read-data (regex #"/[.]forge/(run|cache|bin|staged-plugins)(/|$)" #"/[.]forge/evidence/(last-)?verify[.]json$" #"/changes/CHG-[0-9]+/([.]epochs|state[.]lock|evidence|reviews|state[.]json|decisions[.]tsv|trail-audit(-input)?[.]json|transcript[.]jsonl)(/|$)"))',
+      ] : []),
+      '(deny file-write*)', '(allow file-write* ' + subpath(writeDir) + ' ' + subpath(temp) + ' (literal "/dev/null"))',
+    ].join('\n');
+    return ['/usr/bin/sandbox-exec', '-p', profile];
+  }
+  if (process.platform === 'linux' && existsSync('/usr/bin/bwrap')) {
+    const args = ['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session'];
+    if (opts.isolatedInputs) {
+      for (const dir of ['/usr', '/bin', '/lib', '/lib64', '/sbin'].filter(existsSync)) args.push('--ro-bind', dir, dir);
+    } else args.push('--ro-bind', '/', '/');
+    // Hide private homes, IPC endpoints and temporary data before re-exposing the selected worktree.
+    const privateRoots = opts.isolatedInputs ? [] : ['/home', '/root', '/run', '/tmp', '/var/tmp'].filter(existsSync);
+    for (const dir of privateRoots) args.push('--tmpfs', dir);
+    const reads = new Set([dirname(dirname(realpathSync(process.execPath))), ...projectReads]);
+    for (const dir of reads) args.push('--ro-bind', dir, dir);
+    for (const file of readFiles) args.push('--ro-bind', file, file);
+    args.push('--dev', '/dev', '--proc', '/proc', '--bind', writeDir, writeDir, '--bind', temp, temp);
+    const emptyDirectory = mkdtempSync(join(temp, 'mask-'));
+    args.push(...linuxEnvironmentMasks([...projectReads, writeDir], emptyDirectory));
+    for (const dir of privateRoots) args.push('--remount-ro', dir);
+    if (opts.isolatedInputs) args.push('--remount-ro', '/');
+    args.push('--chdir', realpathSync(opts.cwd), '--');
+    return args;
+  }
+  return null;
+}
+
+/** Backend failures never retry outside the kernel sandbox. */
+export async function runSandboxedCommand(argv: readonly string[], opts: SandboxOptions): Promise<CmdResult> {
+  const tempBase = opts.readOnlyWorktree && process.platform === 'darwin' ? '/private/tmp' : tmpdir();
+  const temp = realpathSync(mkdtempSync(join(tempBase, 'forge-sandbox-')));
+  try {
+    const writeDir = opts.readOnlyWorktree ? temp : realpathSync(opts.allowedWriteDir ?? opts.cwd);
+    if (opts.readOnlyWorktree && (temp === realpathSync(opts.cwd) || temp.startsWith(realpathSync(opts.cwd) + sep))) {
+      throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Scratch directory must be outside the worktree.');
+    }
+    const env = safeEnv(temp, { TMPDIR: temp, TMP: temp, TEMP: temp });
+    for (const key of ['GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME',
+      'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL', 'FORGE_EVALUATOR_ROLE', 'FORGE_REVIEW_INPUTS_SHA256',
+      'FORGE_CHANGE_ID', 'FORGE_EVAL_PHASE']) if (opts.env?.[key]) env[key] = opts.env[key];
+    const prefix = sandboxPrefix(writeDir, temp, opts);
+    const probeBackend = () => {
+      if (!prefix) return;
+      const probe = spawnSync(prefix[0], [...prefix.slice(1), '/usr/bin/true'], {
+        cwd: opts.cwd, env, timeout: 5000, encoding: 'utf8',
+      });
+      if (probe.status !== 0) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Kernel sandbox preflight failed. ' + (probe.stderr || probe.error?.message || probe.signal));
+    };
+    // Seatbelt installs the profile before exec. A successful check proves that launch worked.
+    const probeOnFailure = opts.readOnlyWorktree && process.platform === 'darwin';
+    if (!probeOnFailure) probeBackend();
+    if (!prefix && (opts.readOnlyWorktree || opts.requireOsSandbox !== false)) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'No supported kernel sandbox.');
+    let command = [...argv];
+    // Node's isolated test worker propagates an empty --allow-fs-read when discovery has no path.
+    // An explicit current directory uses Node's own default test-file pattern and process isolation.
+    if (/^node(?:\.exe)?$/i.test(basename(command[0] ?? '')) && command.includes('--test') &&
+        command.slice(1).every(arg => arg.startsWith('-')) && !command.includes('--')) command.push('.');
+    if (/^node(?:\.exe)?$/i.test(basename(command[0] ?? '')) && !command.includes('--permission')) {
+      const read = [realpathSync(opts.cwd), writeDir, temp, ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
+        ...(opts.allowedReadDirs ?? []), ...(opts.allowedReadFiles ?? [])];
+      const args = ['--permission', ...read.map(p => '--allow-fs-read=' + p),
+        '--allow-fs-write=' + writeDir, '--allow-fs-write=' + temp];
+      // Test runners can spawn workers and subprocesses inside the same kernel sandbox.
+      if (prefix) args.push('--allow-child-process', '--allow-worker');
+      if (prefix && opts.allowLocalhost && process.allowedNodeEnvironmentFlags.has('--allow-net')) args.push('--allow-net');
+      command = [process.execPath, ...args, ...command.slice(1)];
+    }
+    const result = await runCommand([...(prefix ?? []), ...command], { ...opts, env });
+    if (probeOnFailure && result.exitCode !== 0) probeBackend();
+    return { ...result, argv: [...argv] };
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+}
+
+export const runShellFree = (cmd: string, opts: SandboxOptions): Promise<CmdResult> =>
+  runSandboxedCommand(tokenize(cmd), opts);
 
 export const which = (bin: string): boolean => {
   const win = process.platform === 'win32';

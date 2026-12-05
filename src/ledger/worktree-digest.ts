@@ -1,147 +1,76 @@
 import { execFileSync } from 'node:child_process';
+import { gitWorktree } from './git-head.ts';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { EXIT_CODES, ForgeError } from '../contracts.ts';
-import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
+import { sha256Hex } from '../pure/jcs.ts';
 import { withChangeLock } from './epoch-store.ts';
 
-/**
- * Canonical computeWorktreeStateDigest(cwd) (design/02 §2.2): SHA-256 over
- *   HEAD + sha256(index bytes) + sorted (relpath, mode, sha256(bytes)|"deleted") for every path
- *   `git status --porcelain=v2 -z --untracked-files=all` lists + sorted (relpath, sha256) of `.forge/`.
- * `.forge/run/` (daemon socket pointer, ephemeral IPC state) is excluded so a daemon idling out is not
- * mistaken for a worktree side effect.
- */
-
-function git(cwd: string, args: string[]): Buffer {
-  return execFileSync('git', ['-C', cwd, ...args], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: 512 * 1024 * 1024,
-    windowsHide: true,
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-  });
+// These generated outputs have their own integrity checks and cannot participate in the
+// digest their writers attest. Keep declarations, specs, host adapters and unknown files.
+export function excludedWorktreeInput(rel: string, name: string): boolean {
+  return name === '.git' || name === 'node_modules' || name === '.DS_Store' ||
+    /^\.forge\/(?:run|cache|bin|staged-plugins)$/.test(rel) ||
+    /^\.forge\/evidence\/(?:verify|last-verify)\.json$/.test(rel) ||
+    /^changes\/CHG-\d+\/(?:\.epochs|state\.lock|evidence|reviews|state\.json|decisions\.tsv|trail-audit(?:-input)?\.json|transcript\.jsonl)$/.test(rel);
 }
 
-function hashFile(abs: string): string {
-  let st: fs.Stats;
-  try {
-    st = fs.lstatSync(abs);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'deleted';
-    throw e;
-  }
-  if (st.isSymbolicLink()) return `symlink:${sha256Hex(fs.readlinkSync(abs, { encoding: 'buffer' }))}`;
-  if (st.isDirectory()) return 'directory';
-  return sha256Hex(fs.readFileSync(abs));
+type FileStamp = Pick<fs.BigIntStats, 'dev' | 'ino' | 'mode' | 'size' | 'mtimeNs' | 'ctimeNs'>;
+const fileHashes = new Map<string, FileStamp & {sha256: string}>();
+const maxFileHashes = 8192;
+
+function contentHash(file: string, stat: fs.BigIntStats) {
+  const cached = fileHashes.get(file);
+  if (cached && cached.dev === stat.dev && cached.ino === stat.ino && cached.mode === stat.mode &&
+      cached.size === stat.size && cached.mtimeNs === stat.mtimeNs && cached.ctimeNs === stat.ctimeNs) return cached.sha256;
+  const sha256 = sha256Hex(stat.isSymbolicLink() ? fs.readlinkSync(file, {encoding:'buffer'}) : fs.readFileSync(file));
+  if (!cached && fileHashes.size >= maxFileHashes) fileHashes.delete(fileHashes.keys().next().value!);
+  const {dev, ino, mode, size, mtimeNs, ctimeNs} = stat;
+  fileHashes.set(file, {dev, ino, mode, size, mtimeNs, ctimeNs, sha256});
+  return sha256;
 }
 
-/** Parses NUL-delimited porcelain v2 records into [relpath, worktree mode]. */
-function parsePorcelainV2(raw: string): Array<[string, string]> {
-  const tokens = raw.split('\0');
-  const out: Array<[string, string]> = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const rec = tokens[i];
-    if (!rec) continue;
-    const fields = (n: number): string[] => {
-      const parts = rec.split(' ');
-      return [...parts.slice(0, n), parts.slice(n).join(' ')];
-    };
-    switch (rec[0]) {
-      case '1': {
-        const f = fields(8); // 1 XY sub mH mI mW hH hI path
-        out.push([f[8], f[5]]);
-        break;
-      }
-      case '2': {
-        const f = fields(9); // 2 XY sub mH mI mW hH hI Xscore path \0 origPath
-        out.push([f[9], f[5]]);
-        const orig = tokens[++i];
-        if (orig) out.push([orig, '000000']);
-        break;
-      }
-      case 'u': {
-        const f = fields(10); // u XY sub m1 m2 m3 mW h1 h2 h3 path
-        out.push([f[10], f[6]]);
-        break;
-      }
-      case '?':
-      case '!':
-        out.push([rec.slice(2), 'untracked']);
-        break;
-      default:
-        break;
+function worktreeRows(dir: string, prefix: string, rows: string[]) {
+  for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
+    const name = entry.name;
+    const rel = prefix + name;
+    if (excludedWorktreeInput(rel, name)) continue;
+    if (name.startsWith('.env')) throw new ForgeError('ENV_FILE_PRESENT', EXIT_CODES.BLOCKED, 'Cannot fingerprint an environment file');
+    const file = path.join(dir, name);
+    if (entry.isDirectory()) worktreeRows(file, rel + '/', rows);
+    else {
+      const stat = fs.lstatSync(file, {bigint:true});
+      if (!stat.isFile() && !stat.isSymbolicLink()) throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY', EXIT_CODES.BLOCKED, rel);
+      rows.push(JSON.stringify([rel, stat.isSymbolicLink() ? 'link' : Number(stat.mode & 0o777n), contentHash(file, stat)]));
     }
   }
-  return out;
 }
 
-function walkFiles(root: string, rel: string, skip: (rel: string) => boolean, out: Array<[string, string]>): void {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw e;
-  }
-  for (const entry of entries) {
-    const childRel = rel ? `${rel}/${entry.name}` : entry.name;
-    if (skip(childRel)) continue;
-    if (entry.isDirectory()) walkFiles(root, childRel, skip, out);
-    else if (entry.isFile() || entry.isSymbolicLink()) out.push([childRel, hashFile(path.join(root, childRel))]);
-  }
-}
-
-const byFirst = (a: readonly string[], b: readonly string[]): number => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
-
-export function computeWorktreeStateDigest(cwd: string): string {
-  let top: string;
-  try {
-    top = git(cwd, ['rev-parse', '--show-toplevel']).toString('utf8').trim();
-  } catch {
-    throw new ForgeError('NOT_A_GIT_WORKTREE', EXIT_CODES.BLOCKED, `${cwd} is not inside a git worktree`);
-  }
-  const indexPath = path.resolve(top, git(top, ['rev-parse', '--git-path', 'index']).toString('utf8').trim());
-  const sampleIndex = () => {
-    try {
-      const fd = fs.openSync(indexPath, 'r');
-      try {
-        return { mtime: fs.fstatSync(fd, { bigint: true }).mtimeNs, hash: sha256Hex(fs.readFileSync(fd)) };
-      } finally { fs.closeSync(fd); }
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { mtime: 0n, hash: 'absent' };
-      throw e;
+export function worktreeFingerprint(cwd: string) {
+  const {root,dir,linked,head} = gitWorktree(cwd);
+  const indexPath = linked ? execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim() : path.join(dir, 'index');
+  const indexHash = () => {
+    const stat = fs.lstatSync(indexPath, {bigint:true, throwIfNoEntry:false});
+    if (!stat) return 'absent';
+    if (!stat.isFile() || fs.realpathSync.native(indexPath) !== indexPath) {
+      throw new ForgeError('INVALID_GIT_METADATA', EXIT_CODES.BLOCKED, 'Invalid Git index path');
     }
-  };
-  const readHead = () => {
-    try { return git(top, ['rev-parse', '--verify', '--quiet', 'HEAD']).toString('utf8').trim(); }
-    catch (e) {
-      if ((e as { status?: number }).status === 1) return 'UNBORN';
-      throw e;
-    }
+    return contentHash(indexPath, stat);
   };
   for (let attempt = 0; attempt < 2; attempt++) {
-    const head = readHead();
-    const before = sampleIndex();
-    const digest = scanWorktree(top, before.hash, head);
-    const after = sampleIndex();
-    if (before.hash === after.hash && before.mtime === after.mtime && head === readHead()) return digest;
+    const headSha = head(), index = indexHash();
+    const rows: string[] = [];
+    worktreeRows(root, '', rows);
+    if (headSha === head() && index === indexHash()) {
+      return {head:headSha, digest:sha256Hex([headSha,index,...rows.sort()].join('\n'))};
+    }
   }
   throw new ForgeError('WORKTREE_INDEX_CHANGED', EXIT_CODES.BLOCKED, 'Git HEAD or index changed during both scans');
 }
 
-function scanWorktree(top: string, index: string, head: string): string {
-  const status = git(top, ['status', '--porcelain=v2', '-z', '--untracked-files=all']).toString('utf8');
-  const worktree = parsePorcelainV2(status)
-    .filter(([rel]) => !rel.startsWith('.forge/run/'))
-    .map(([rel, mode]) => [rel, mode, hashFile(path.join(top, rel))] as const)
-    .sort(byFirst);
-
-  const forge: Array<[string, string]> = [];
-  walkFiles(path.join(top, '.forge'), '', (rel) => rel === 'run' || rel.startsWith('run/'), forge);
-  forge.sort(byFirst);
-
-  return jcsSha256({ head, index, worktree, forge });
+export function computeWorktreeStateDigest(cwd: string): string {
+  return worktreeFingerprint(cwd).digest;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -227,6 +156,9 @@ export function appendDecisionRow(
     }
     try {
       fs.renameSync(tmp, file);
+      if (process.env.FORGE_SESSION_EVENTS === '1') {
+        process.stderr.write(JSON.stringify({type: 'forge.decision', change_id: changeId, ...row}) + '\n');
+      }
     } catch (e) {
       fs.rmSync(tmp, { force: true });
       throw e;

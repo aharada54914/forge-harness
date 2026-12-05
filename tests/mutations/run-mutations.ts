@@ -1,25 +1,21 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
-type Classification = 'KILLED' | 'SURVIVED' | 'INVALID_MUTANT';
-interface Mutant {
-  id: string;
-  path: string;
-  find: string;
-  replace: string;
-  test: string;
-  title: string;
-  expected: 'KILLED' | 'INVALID_MUTANT';
-}
+import { calibrationReceipt, mutationCatalog, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
+import { sha256Hex } from '../../src/pure/jcs.ts';
+import { randomUUID } from 'node:crypto';
+import { parseArgs } from 'node:util';
 
+const { values } = parseArgs({ options: { root: { type: 'string' } } });
 const harness = resolve(import.meta.dirname, '../..');
-const catalog = readFileSync(join(harness, '.mutations'), 'utf8').trim().split('\n').map(s => JSON.parse(s) as Mutant);
+const project = realpathSync(values.root ?? harness);
+const catalog = mutationCatalog(harness);
 assert.equal(new Set(catalog.map(m => m.id)).size, catalog.length);
 assert.equal(new Set(catalog.map(m => JSON.stringify([m.path, m.find, m.replace]))).size, catalog.length);
-assert.ok(catalog.filter(m => m.expected === 'KILLED').length >= 8, 'at least eight distinct semantic mutants required');
+assert.ok(catalog.filter(m => m.expected === 'KILLED').length >= 10, 'at least ten distinct semantic mutants required');
 assert.ok(catalog.some(m => m.expected === 'INVALID_MUTANT'), 'syntax control required');
 
 const cwd = mkdtempSync(join(tmpdir(), 'forge-calibration-'));
@@ -32,13 +28,13 @@ function run(args: string[], input?: string) {
 
 function trial(m: Mutant) {
   // An exact TAP test name and assertion failure distinguish a killed mutant from a missing test or broken harness.
-  assert.match(m.test, /^tests\/(?:unit|mutations)\/[\w-]+\.test\.ts$/);
+  assert.match(m.test, /^tests\/(?:unit|mutations|adversarial)\/[\w-]+\.test\.ts$/);
   const pattern = '^' + m.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$';
   return run(['--test', '--test-reporter=tap', '--test-name-pattern=' + pattern, m.test]);
 }
 
-function plant(m: Mutant): { classification: Classification; exit: number } {
-  assert.match(m.path, /^(?:src\/|tests\/mutations\/fixtures\/)(?:[\w-]+\/)*[\w-]+\.(?:ts|tla)$/);
+function plant(m: Mutant): Omit<MutationTrial, 'id' | 'baseline_output_sha256'> {
+  assert.match(m.path, /^(?:src\/|native\/|tests\/mutations\/fixtures\/)(?:[\w-]+\/)*[\w-]+\.(?:ts|tla|c)$/);
   const file = join(cwd, m.path);
   const original = readFileSync(file, 'utf8');
   assert.ok(m.find && m.find !== m.replace && original.split(m.find).length === 2, m.id + ' anchor must match exactly once');
@@ -51,30 +47,39 @@ function plant(m: Mutant): { classification: Classification; exit: number } {
       const syntax = strip.code === 0 ? run(['--input-type=module', '--check'], strip.output) : strip;
       if (syntax.code !== 0) {
         assert.match(syntax.output, /SyntaxError/);
-        return { classification: 'INVALID_MUTANT', exit: syntax.code! };
+        return { classification: 'INVALID_MUTANT', exit: syntax.code!, mutant_output_sha256: sha256Hex(syntax.output) };
       }
     }
     const result = trial(m);
-    if (result.code === 0) return { classification: 'SURVIVED', exit: 0 };
+    if (result.code === 0) return { classification: 'SURVIVED', exit: 0, mutant_output_sha256: sha256Hex(result.output) };
     assert.ok(result.output.includes('not ok 1 - ' + m.title + '\n')
       && result.output.includes("code: 'ERR_ASSERTION'"), 'Unexpected test failure for ' + m.id + '\n' + result.output);
-    return { classification: 'KILLED', exit: result.code! };
+    return { classification: 'KILLED', exit: result.code!, mutant_output_sha256: sha256Hex(result.output) };
   } finally { writeFileSync(file, original); }
 }
 
 try {
   // Only the private copy is changed. Each child imports new module instances, including for the baseline.
-  for (const name of ['src', 'schemas', 'tests/unit', 'tests/mutations', 'package.json', 'forge-manifest.json']) {
+  for (const name of ['src', 'schemas', 'tests', 'bin', 'native', 'agents', 'skills', '.mutations', 'package.json', 'forge-manifest.json']) {
     cpSync(join(harness, name), join(cwd, name), { recursive: true, dereference: true });
   }
+  if (existsSync(join(harness, 'node_modules'))) symlinkSync(realpathSync(join(harness, 'node_modules')), join(cwd, 'node_modules'), 'dir');
+  const results: MutationTrial[] = [];
   for (const m of catalog) {
     const baseline = trial(m);
     assert.ok(baseline.code === 0 && baseline.output.includes('ok 1 - ' + m.title + '\n')
       && baseline.output.includes('# pass 1\n'), 'Baseline failed for ' + m.id + '\n' + baseline.output);
+    results.push({ id: m.id, baseline_output_sha256: sha256Hex(baseline.output), ...plant(m) });
   }
-  const results = catalog.map(m => ({ id: m.id, expected: m.expected, ...plant(m) }));
-  const semantic = results.filter(r => r.expected === 'KILLED');
-  const killed = semantic.filter(r => r.classification === 'KILLED').length;
-  console.log(JSON.stringify({ semantic: semantic.length, killed, sensitivity: killed / semantic.length, results }, null, 2));
-  if (results.some(r => r.classification !== r.expected)) process.exitCode = 1;
+  const receipt = calibrationReceipt(cwd, results);
+  assert.deepEqual(receipt, calibrationReceipt(harness, results), 'gate inputs changed during calibration');
+  const file = join(project, '.forge/evidence/gate-calibration.json');
+  mkdirSync(dirname(file), { recursive: true });
+  assert.equal(realpathSync(dirname(file)), dirname(file), 'invalid evidence directory');
+  const tmp = file + '.' + randomUUID();
+  try {
+    writeFileSync(tmp, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    renameSync(tmp, file);
+  } finally { rmSync(tmp, { force: true }); }
+  console.log(JSON.stringify({ ...receipt, semantic: receipt.total_valid_mutants, sensitivity: receipt.killed / receipt.total_valid_mutants }, null, 2));
 } finally { rmSync(cwd, { recursive: true, force: true }); }

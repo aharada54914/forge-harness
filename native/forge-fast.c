@@ -5,6 +5,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,6 +57,40 @@ static _Noreturn void fail(void) {
   if (msg && write_all(STDOUT_FILENO, msg, strlen(msg)) < 0) code = 2;
   if (code && write_all(STDERR_FILENO, WHY "\n", sizeof(WHY)) < 0) code = 2;
   exit(code);
+}
+
+/* The standalone hook emits canonical ASCII JSON. Validate its entire Antigravity
+ * envelope before forwarding any bytes to the host. */
+static int valid_antigravity(const buf_t *out) {
+  const char *p = out->p;
+  size_t len = out->n;
+  if (!p || memchr(p, 0, len)) return 0;
+  if (len && p[len - 1] == '\n') len--;
+  const char allow[] = "{\"decision\":\"allow\"}";
+  const char deny[] = "{\"decision\":\"deny\",\"reason\":\"";
+  if (len == sizeof allow - 1 && !memcmp(p, allow, len)) return 1;
+  if (len < sizeof deny + 1 || memcmp(p, deny, sizeof deny - 1) ||
+      p[len - 2] != '"' || p[len - 1] != '}') return 0;
+  for (size_t i = sizeof deny - 1; i < len - 2; i++) {
+    unsigned char c = p[i];
+    if (c < 0x20 || c >= 0x7f || c == '"') return 0;
+    if (c == '\\') {
+      if (++i >= len - 2) return 0;
+      if (strchr("\"\\/bfnrt", p[i])) continue;
+      if (p[i] != 'u' || len - 2 - i <= 4) return 0;
+      for (int j = 0; j < 4; j++) if (!strchr("0123456789abcdefABCDEF", p[++i])) return 0;
+    }
+  }
+  return 1;
+}
+
+static int fallback_error(void) {
+  const char *json = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"hook_fallback_error\"}}\n";
+  if (!strcmp(hook_host, "antigravity")) json = "{\"decision\":\"deny\",\"reason\":\"hook_fallback_error\"}\n";
+  if (!strcmp(hook_host, "codex")) json = "{\"permissionDecision\":\"deny\",\"reason\":\"hook_fallback_error\"}\n";
+  if (!strcmp(hook_host, "copilot")) json = "{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"hook_fallback_error\"}\n";
+  if (write_all(STDOUT_FILENO, json, strlen(json))) return 2;
+  return !strcmp(hook_host, "antigravity") ? 0 : 2;
 }
 
 static void put(buf_t *b, const char *s, size_t n) {
@@ -173,6 +210,62 @@ static int roundtrip(int fd, const buf_t *req) {
   return (int)code;
 }
 
+extern char **environ;
+
+static int supervise_hook(char *script) {
+  int channels[2][2] = {{-1, -1}, {-1, -1}};
+  posix_spawn_file_actions_t actions;
+  if (posix_spawn_file_actions_init(&actions)) return fallback_error();
+  int ok = 1;
+  for (int i = 0; i < 2 && ok; i++) {
+    ok = !pipe(channels[i]) &&
+      !posix_spawn_file_actions_adddup2(&actions, channels[i][1], i + 1) &&
+      !posix_spawn_file_actions_addclose(&actions, channels[i][0]) &&
+      !posix_spawn_file_actions_addclose(&actions, channels[i][1]);
+  }
+  char *args[] = {"node", script, "--host", (char *)hook_host, NULL};
+  pid_t child;
+  ok = ok && !posix_spawnp(&child, "node", &actions, NULL, args, environ);
+  posix_spawn_file_actions_destroy(&actions);
+  struct pollfd readers[2];
+  for (int i = 0; i < 2; i++) {
+    if (channels[i][1] != -1) close(channels[i][1]);
+    readers[i] = (struct pollfd){channels[i][0], POLLIN, 0};
+  }
+  if (!ok) {
+    for (int i = 0; i < 2; i++) if (readers[i].fd != -1) close(readers[i].fd);
+    return fallback_error();
+  }
+  buf_t output[2] = {{0}, {0}};
+  while (ok && (readers[0].fd >= 0 || readers[1].fd >= 0)) {
+    int ready = poll(readers, 2, 10000);
+    if (ready < 0 && errno == EINTR) continue;
+    if (ready <= 0) { ok = 0; break; }
+    for (int i = 0; i < 2; i++) {
+      if (!readers[i].revents) continue;
+      char chunk[8192];
+      ssize_t n = read(readers[i].fd, chunk, sizeof chunk);
+      if (n < 0 && errno == EINTR) continue;
+      if (n < 0 || (size_t)n > MAX_FRAME - output[i].n) { ok = 0; break; }
+      if (n) put(&output[i], chunk, (size_t)n);
+      else { close(readers[i].fd); readers[i].fd = -1; }
+    }
+  }
+  for (int i = 0; i < 2; i++) if (readers[i].fd != -1) close(readers[i].fd);
+  if (!ok) kill(child, SIGKILL);
+  int status = 0;
+  pid_t result;
+  do { result = waitpid(child, &status, 0); } while (result < 0 && errno == EINTR);
+  int code = result == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  ok = ok && (code == 0 || code == 2);
+  if (!strcmp(hook_host, "antigravity"))
+    ok = ok && code == 0 && valid_antigravity(&output[0]);
+  if (ok && (write_all(STDOUT_FILENO, output[0].p, output[0].n) ||
+             write_all(STDERR_FILENO, output[1].p, output[1].n))) code = 2;
+  for (int i = 0; i < 2; i++) free(output[i].p);
+  return ok ? code : fallback_error();
+}
+
 int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
   int hook = argc > 1 && !strcmp(argv[1], "hook");
@@ -208,9 +301,9 @@ int main(int argc, char **argv) {
     if (!root || !*root) root = cwd;
     char script[PATH_MAX];
     int n = snprintf(script, sizeof script, "%s/bin/%s", root, hook ? "forge-hook.mjs" : "forge.mjs");
-    if (n < 0 || (size_t)n >= sizeof script || access(script, R_OK)) fail();
+    if (n < 0 || (size_t)n >= sizeof script) fail();
     if (hook) {
-      execlp("node", "node", script, "--host", hook_host, (char *)NULL);
+      return supervise_hook(script);
     } else if (batch) {
       execlp("node", "node", script, "batch", "--json", (char *)NULL);
     } else {

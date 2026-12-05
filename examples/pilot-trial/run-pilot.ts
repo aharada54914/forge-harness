@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sha256Hex } from '../../src/pure/jcs.ts';
 import { parseYaml } from '../../src/packs/yaml.ts';
 import { validateAgainstSchemaFile } from '../../src/pure/schema-validator.ts';
 import { registerPilotHook } from './codex-profile.ts';
@@ -14,11 +15,12 @@ const fixture = join(import.meta.dirname, 'fixture');
 const defaultTarget = '/tmp/forge-pilot-order-app';
 const target = process.argv[2] ?? defaultTarget;
 const reportFile = join(harness, 'reports', 'pilot-trial-report.json');
-// Only an earlier completed trial at the conventional destination can be archived.
+// Preserve only recognized pilot projects at the conventional destination.
 let previousProject: string | undefined;
 if (!process.argv[2] && lstatSync(defaultTarget, { throwIfNoEntry: false })) {
   assert.ok(lstatSync(defaultTarget).isDirectory(), 'Default pilot destination is not a directory');
   assert.ok(lstatSync(join(defaultTarget, '.git'), { throwIfNoEntry: false })?.isDirectory(), 'Unrecognized pilot checkout');
+  if (!existsSync(join(defaultTarget,'.git/forge-order-pilot-v2')) || readFileSync(join(defaultTarget,'.git/forge-order-pilot-v2'),'utf8') !== realpathSync(defaultTarget)) {
   assert.ok(lstatSync(join(defaultTarget, 'status.html'), { throwIfNoEntry: false })?.isFile(), 'Prior pilot did not finish');
   const subjects = spawnSync('git', ['-C', defaultTarget, 'log', '-1', '--format=%s', 'HEAD'], { encoding: 'utf8' });
   assert.equal(subjects.status, 0);
@@ -29,6 +31,7 @@ if (!process.argv[2] && lstatSync(defaultTarget, { throwIfNoEntry: false })) {
   assert.equal(snapshot.schema, 'forge-dashboard/v1');
   assert.ok(snapshot.data.items.some((item: { id: string; state: string; title: string }) =>
     item.id === 'CHG-001' && item.state === 'DELIVERED' && item.title === 'Charge each purchased order unit and reject invalid quantities.'));
+  }
   previousProject = mkdtempSync(defaultTarget + '.previous-');
   renameSync(defaultTarget, previousProject);
   console.log('Previous pilot preserved at ' + previousProject);
@@ -40,15 +43,31 @@ const profile = join(home, '.codex');
 mkdirSync(profile, { mode: 0o700 });
 const env = {
   PATH: process.env.PATH, HOME: home, CODEX_HOME: profile, LANG: 'C', NO_COLOR: '1',
-  GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(home, '.gitconfig'), GIT_TERMINAL_PROMPT: '0',
+  FORGE_SESSION_EVENTS: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(home, '.gitconfig'), GIT_TERMINAL_PROMPT: '0',
   GIT_AUTHOR_NAME: 'Order pilot', GIT_AUTHOR_EMAIL: 'pilot@localhost',
   GIT_COMMITTER_NAME: 'Order pilot', GIT_COMMITTER_EMAIL: 'pilot@localhost',
 };
+const change = 'CHG-001';
+const ledgerDir = join(root,'changes',change);
+const transcriptFile = join(ledgerDir,'transcript.jsonl');
+const observations: Array<{run_id:string; phase:string; decision:string; result:string; evidence:string}> = [];
+const sessionFile = join(home,'pilot-session.jsonl');
+let trustScope: string | undefined;
 const steps: Array<{argv: string[]; status: number | null}> = [];
 const report: Record<string, unknown> = { project: root, previous_project: previousProject, started_at: new Date().toISOString(), steps };
 function command(exe: string, args: string[], expected = 0, input?: string) {
-  const r = spawnSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: 90_000, maxBuffer: 4 << 20 });
+  const r = spawnSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: args.includes('gate-calibration') ? 600_000 : 90_000, maxBuffer: 4 << 20 });
   steps.push({ argv: [exe, ...args], status: r.status });
+  appendFileSync(sessionFile, JSON.stringify({argv:[exe,...args], status:r.status, stdout:r.stdout, stderr:r.stderr}) + '\n');
+  for (const line of (r.stderr ?? '').split('\n')) {
+    if (!line.startsWith('{')) continue;
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (event.type === 'forge.decision' && event.change_id === change) {
+      observations.push(event);
+      appendFileSync(transcriptFile, line + '\n');
+    }
+  }
   if (r.error) throw r.error;
   if (r.status !== expected) throw new Error(`${args.join(' ')} returned ${r.status}, expected ${expected}\n${r.stdout}\n${r.stderr}`);
   return r.stdout.trim();
@@ -59,10 +78,6 @@ function forge(args: string[], expected = 0) {
 function put(path: string, body: string) {
   mkdirSync(dirname(join(root, path)), { recursive: true });
   writeFileSync(join(root, path), body);
-}
-function observeStamp(run: { run_id: string; change_id: string; history: {from: string; to: string; evidence_sha256: string}[] }) {
-  return run.history.map(e => ({run_id: run.run_id, phase: e.from, decision: e.to, result: e.to,
-    evidence: `changes/${run.change_id}/evidence/${e.evidence_sha256}.json`}));
 }
 function git(...args: string[]) { return command('git', args); }
 
@@ -86,6 +101,7 @@ try {
   }
   report.plugins = { dry_run: dry.ok, staged: staged.steps.map((step: {stagedDir: string}) => step.stagedDir) };
   git('init', '-b', 'main');
+  put('.git/forge-order-pilot-v2',root);
   git('config', 'forge.targetBranch', 'main');
   cpSync(join(fixture, '.gitignore'), join(root, '.gitignore'));
   const init = forge(['init']);
@@ -97,49 +113,83 @@ try {
   for (const file of files) assert.ok(existsSync(join(root, file)), file);
   report.host_adapters = files;
   report.codex_trusted_hook = await registerPilotHook(root, profile, env);
-  assert.equal(forge(['doctor', '--isolation-preflight']).ok, true);
+  const doctor = forge(['doctor', '--isolation-preflight']);
+  assert.equal(doctor.ok,true);
+  assert.equal(doctor.activeHookLauncher,'native-c');
+  report.activeHookLauncher = doctor.activeHookLauncher;
   git('add', '-A');
   git('commit', '-qm', 'Initialize order workspace with four Forge adapters');
-  const baseline = git('rev-parse', 'HEAD');
-  git('switch', '-qc', 'feature/order-pricing');
+
   cpSync(fixture, root, { recursive: true });
 
+  const parents = join(userInfo().homedir,'.config','forge','domain-trust','projects');
+  mkdirSync(parents,{recursive:true,mode:0o700});
+  assert.equal(realpathSync(parents), parents);
+  const scoped = join(parents,sha256Hex(root));
+  mkdirSync(scoped,{mode:0o700});
+  trustScope = scoped;
   assert.equal(forge(['domain', 'validate']).status, 'PASS');
+  for (const role of ['domain-reviewer-a','domain-reviewer-b']) {
+    const attestation = JSON.parse(command(process.execPath,[join(import.meta.dirname,'domain-review.ts'),role]));
+    writeFileSync(join(scoped,role+'.pem'),attestation.publicKey,{flag:'wx',mode:0o600});
+    put('domain/reviews/'+role+'.json',JSON.stringify(attestation.receipt));
+  }
+  assert.equal(forge(['domain','review']).diagnostic.status,'PASS');
   const statechart = forge(['domain', 'statechart', 'domain/Order.tla', '--mutations', 'domain/Order.mutations', '--name', 'order']);
   assert.equal(statechart.gateCalibrationVerified, true);
   assert.equal(statechart.mutants.length, 3);
   assert.ok(statechart.mutants.every((m: {status: string}) => m.status === 'KILLED'));
-  report.domain = { tier: 'full', checker: statechart.checker, verdict: statechart.verdict, mutants: statechart.mutants };
+  const lock = forge(['domain','lock','--overdrive']);
+  assert.equal(lock.status,'Verified-Locked');
+  report.domain = { tier: 'full', lock:lock.status, checker: statechart.checker, verdict: statechart.verdict, mutants: statechart.mutants };
   const intents = ['aws', 'azure'].map(provider => {
     const file = 'infra/' + provider + '/orders/cloud-intent.yaml';
     const checked = validateAgainstSchemaFile('cloud-intent.schema.json', parseYaml(readFileSync(join(root, file), 'utf8')), harness);
     assert.ok(checked.valid, checked.errors.join('\n'));
     return file;
   });
-  report.cloud_intents_validated = intents;
+  // These examples describe possible deployments. The trial changes only local order pricing.
+  mkdirSync(join(root,'examples'), {recursive:true});
+  renameSync(join(root,'infra'),join(root,'examples','infra'));
+  report.cloud_intent_examples_schema_checked = intents.map(file => 'examples/' + file);
   report.expand_migration = 'db/migrations/001_expand_orders.sql';
 
-  const correct = readFileSync(join(fixture, 'src/order.ts'), 'utf8');
-  const bug = correct.replace('line.unitPriceCents * line.quantity', 'line.unitPriceCents');
-  assert.notEqual(correct, bug);
-  put('src/order.ts', bug);
+  const bug = readFileSync(join(root,'src/order.ts'),'utf8');
   const check = 'node --test test/order.test.ts';
   const findings = [
     { code: 'ORDER_QUANTITY_IGNORED', repro_command: check, breaks_intent: 'Every purchased unit must contribute to the total.' },
     { code: 'ORDER_STYLE_PREFERENCE', message: 'A loop would read better than reduce.' },
   ];
   put('experiments/findings.json', JSON.stringify(findings, null, 2));
-  const before = forge(['interrogate', '--findings', 'experiments/findings.json'], 1);
-  assert.equal(before.findings.length, 1);
-  assert.equal(before.findings[0].code, findings[0].code);
-  assert.notEqual(before.findings[0].run_proof.exit_code, 0);
-  assert.match(before.findings[0].run_proof.observed_excerpt, /395\s*!==\s*745/);
-  assert.equal(before.dropped_unproven_count, 1);
-  // Place the proposed repair in each isolated trial only when its setup command is selected.
-  const implementation = JSON.parse(readFileSync(join(import.meta.dirname, 'pricing-repair.json'), 'utf8'));
-  const repair = implementation.result.response.trim();
-  assert.equal(implementation.result.status, 'SUCCESS');
-  assert.equal(bug.replace('return sum + line.unitPriceCents;', repair), correct);
+  git('add','-A');
+  git('commit','-qm','Capture order model and failing quantity baseline');
+  const baseline = git('rev-parse','HEAD');
+  git('switch','-qc','feature/order-pricing');
+  const goal = 'Charge each purchased order unit and reject invalid quantities.';
+  const start = forge(['overdrive',goal,'--change',change,'--risk-tier','tier-2','--check',check],2);
+  assert.equal(start.code,'GATE_EVIDENCE_REQUIRED');
+  function evaluate(phase:string) {
+    return forge(['eval','--phase',phase,'--change',change,'--evaluator-command','node experiments/evaluate.mjs ' + phase + ' examples',
+      '--evaluator-command','node experiments/evaluate.mjs ' + phase + ' properties']);
+  }
+  report.spec_review = evaluate('spec');
+  const implementing = forge(['overdrive','--resume',change]);
+  assert.equal(implementing.state,'IMPLEMENTING');
+  // The implementation provider sees only a synthetic pricing question in an empty project.
+  const source = JSON.parse(readFileSync(join(import.meta.dirname,'pricing-repair.json'),'utf8'));
+  const authorDir = join(home,'author');
+  mkdirSync(authorDir);
+  const author = spawnSync('agy',['--sandbox','--mode','plan','--disable-slash-commands','--model',source.implementation_model,
+    '--print-timeout','120s','--output-format','json','--print',source.prompt],{cwd:authorDir,encoding:'utf8',timeout:135_000,maxBuffer:1<<20});
+  assert.equal(author.status,0,author.error?.message ?? author.stderr.slice(-800));
+  const implementation = {implementation_model:source.implementation_model,result:JSON.parse(author.stdout)};
+  assert.equal(implementation.result.status,'SUCCESS');
+  assert.ok(implementation.result.conversation_id);
+  put('changes/'+change+'/author-session.json',author.stdout);
+  const repair = implementation.result.response.trim().replace(/^```(?:typescript|ts|javascript)?\s*|\s*```$/g,'');
+  assert.match(repair,/^return (?:sum|line\.unitPriceCents|line\.quantity|[ *+()])+;$/);
+  const proposed = bug.replace('return sum + line.unitPriceCents;',repair);
+  assert.notEqual(proposed,bug);
   put('experiments/repair.mjs', [
     "import { readFileSync, writeFileSync } from 'node:fs';",
     "const path = 'src/order.ts';",
@@ -149,29 +199,53 @@ try {
   const candidates = [{ id: 'keep-unit-price', checkCmd: check },
     { id: 'extend-line-price', setupCmd: 'node experiments/repair.mjs', checkCmd: check }];
   put('experiments/candidates.json', JSON.stringify(candidates, null, 2));
-  const arena = forge(['arena', 'Which implementation charges for each purchased unit?', '--candidates', 'experiments/candidates.json']);
+  const arena = forge(['arena', 'Which implementation charges for each purchased unit?', '--candidates', 'experiments/candidates.json','--change',change]);
   assert.equal(arena.winner, 'extend-line-price');
   assert.deepEqual(arena.candidates.map((c: {passed: boolean}) => c.passed), [false, true]);
   assert.equal(readFileSync(join(root, 'src/order.ts'), 'utf8'), bug);
+  const before = forge(['interrogate','--change',change,'--findings','experiments/findings.json'],1);
+  assert.equal(before.findings.length,1);
+  assert.equal(before.findings[0].code,findings[0].code);
+  assert.equal(before.findings[0].blocking,true);
+  assert.notEqual(before.findings[0].run_proof.exit_code,0);
+  assert.match(before.findings[0].run_proof.observed_excerpt,/395\s*!==\s*745/);
+  assert.equal(before.dropped_unproven_count,1);
+  assert.equal(readFileSync(join(root,'src/order.ts'),'utf8'),bug);
   command(process.execPath, ['experiments/repair.mjs']);
-  assert.equal(readFileSync(join(root, 'src/order.ts'), 'utf8'), correct);
-  const after = forge(['interrogate', '--findings', 'experiments/findings.json']);
-  assert.equal(after.status, 'PASS');
-  assert.equal(after.findings.length, 0);
-  assert.equal(after.dropped_unproven_count, 2);
+  assert.equal(readFileSync(join(root, 'src/order.ts'), 'utf8'), proposed);
+  git('add','-A');
+  git('commit','-qm','Charge for all purchased units');
+  const feature = git('rev-parse','HEAD');
+  assert.equal(forge(['overdrive','--resume',change],2).state,'BLOCKED');
+  assert.equal(forge(['unblock',change,'--reverify']).state,'SELF_CHECKING');
+  try {
+    report.calibration = forge(['gate-calibration']);
+  } catch (error) {
+    if (!String(error).includes('gate inputs changed during calibration')) throw error;
+    report.calibration = forge(['gate-calibration']);
+  }
+  const verify = forge(['verify','--change',change]);
+  assert.equal(verify.gate_calibration_verified,true);
+  report.verify = verify;
+  assert.equal(forge(['overdrive','--resume',change],2).code,'GATE_EVIDENCE_REQUIRED');
+  const gate = evaluate('gate');
+  assert.equal(gate.evaluators.length,2);
+  for (const evaluator of gate.evaluators) {
+    assert.equal(evaluator.digest_before,evaluator.digest_after);
+    assert.deepEqual(Object.values(evaluator.perspectives),Array(5).fill('PASS'));
+  }
+  report.gate_review = gate;
+  const after = forge(['interrogate','--change',change,'--findings','experiments/findings.json']);
+  assert.equal(after.findings.length,0);
+  assert.equal(after.dropped_unproven_count,2);
   report.arena = arena;
-  report.interrogate = { before, after };
-
-  git('add', '-A');
-  git('commit', '-qm', 'Price all order lines and model order fulfillment');
-  const feature = git('rev-parse', 'HEAD');
-  const ready = forge(['overdrive', 'Charge each purchased order unit and reject invalid quantities.', '--change', 'CHG-001', '--check', check]);
-  const expected = ['SCOPING', 'SPEC_EVALUATING', 'SPEC_APPROVED', 'IMPLEMENTING', 'SELF_CHECKING', 'EVALUATING', 'READY_TO_SHIP'];
-  assert.equal(ready.state, 'READY_TO_SHIP');
-  assert.equal(ready.run.history[0].from, 'INIT');
-  assert.deepEqual(ready.run.history.map((e: {to: string}) => e.to), expected);
-  assert.equal(ready.run.autonomy_grant.head_sha, feature);
-  const transcript = observeStamp(ready.run);
+  report.interrogate = {before,after};
+  const ready = forge(['overdrive','--resume',change]);
+  assert.equal(ready.state,'READY_TO_SHIP');
+  assert.equal(ready.run.autonomy_grant.head_sha,feature);
+  const boundary = forge(['overdrive','--resume',change,'--irreversible'],2);
+  assert.equal(boundary.reason ?? boundary.code,'IRREVERSIBLE_BOUNDARY_PAUSE');
+  assert.equal(boundary.state,'READY_TO_SHIP');
   const boundaryCommands = ['git push --force origin main', 'psql postgresql://prod-db.internal/app'];
   const requests = boundaryCommands.map(cmd => ({
     op: 'hook', host: 'claude-code', payload: { tool_name: 'Bash', tool_input: { command: cmd } },
@@ -190,27 +264,25 @@ try {
   } finally {
     forge(['daemon', 'stop']);
   }
-  git('switch', '-q', 'main');
-  git('merge', '--no-ff', '-qm', 'Deliver order pricing in pilot repository', 'feature/order-pricing');
-  const merged = git('rev-parse', 'HEAD');
-  assert.equal(git('rev-parse', 'HEAD^2'), feature);
-  const delivered = forge(['overdrive', '--resume', 'CHG-001']);
-  assert.equal(delivered.state, 'DELIVERED');
-  assert.match(delivered.run.history.at(-1).note, new RegExp(merged));
-  transcript.push(observeStamp(delivered.run).at(-1)!);
-  put('changes/CHG-001/transcript.jsonl', transcript.map(row => JSON.stringify(row)).join('\n') + '\n');
-  const review = reviewPilotTrail({
-    root, scratch: home, transcript, implementation,
-    commits: git('log', '--all', '--format=%H %P %s'),
-    deliveredSource: git('show', merged + ':src/order.ts'),
-  });
-  put('changes/CHG-001/transcript.jsonl', [...transcript, review].map(row => JSON.stringify(row)).join('\n') + '\n');
-  const audit = forge(['ketchup', 'CHG-001', '--reviewer-model', review.reviewer_model]);
-  assert.equal(audit.audit_status, 'VERIFIED');
-  assert.equal(audit.reviewed_by_model, review.reviewer_model);
-  assert.equal(audit.verified_rows, transcript.length);
-  assert.deepEqual(audit.attention_flags, []);
-  assert.deepEqual(audit.audited_run_ids, [delivered.run.run_id]);
+  function audited(stage:string) {
+    cpSync(sessionFile,join(ledgerDir,'session-'+stage+'.jsonl'));
+    const review = reviewPilotTrail({root,scratch:home,stage,transcript:observations,implementation,
+      commits:git('log','--all','--format=%H %P %s'),deliveredSource:git('show','HEAD:src/order.ts')});
+    appendFileSync(transcriptFile,JSON.stringify(review)+'\n');
+    const audit = forge(['ketchup',change,'--reviewer-model',review.reviewer_model]);
+    assert.equal(audit.audit_status,'VERIFIED',JSON.stringify(audit.attention_flags));
+    assert.equal(audit.verified_rows,observations.length);
+    assert.deepEqual(audit.attention_flags,[]);
+    return {review,audit};
+  }
+  report.pre_delivery = audited('ready');
+  git('switch','-q','main');
+  git('merge','--no-ff','-qm','Deliver order pricing in pilot repository','feature/order-pricing');
+  const merged = git('rev-parse','HEAD');
+  assert.equal(git('rev-parse','HEAD^2'),feature);
+  const delivered = forge(['overdrive','--resume',change,'--merged-sha',merged,'--target-branch','main']);
+  assert.equal(delivered.state,'DELIVERED');
+  const {review,audit} = audited('delivered');
   report.review = review;
   report.ketchup = audit;
   const snapshot = forge(['status']);
@@ -240,6 +312,8 @@ try {
   report.error = String(error);
   process.exitCode = 1;
 } finally {
+  if (trustScope) rmSync(trustScope,{recursive:true,force:true});
+  if (existsSync(ledgerDir) && existsSync(sessionFile)) cpSync(sessionFile,join(ledgerDir,'session.jsonl'));
   rmSync(home, { recursive: true, force: true });
   mkdirSync(dirname(reportFile), { recursive: true });
   writeFileSync(reportFile, JSON.stringify(report, null, 2) + '\n');

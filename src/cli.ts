@@ -1,17 +1,23 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+import { computeWorktreeStateDigest, worktreeFingerprint } from './ledger/worktree-digest.ts';
+import { cleanHead, inVerificationCopy, inCheckCheckout, reviewInputs, reviewerRoles, saveQualityReceipt, validPerspectiveReview } from './ledger/quality-evidence.ts';
+import { verifiedCalibrationHash } from './ledger/gate-calibration.ts';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { ForgeError, HOST_IDS, type HostId, type RiskTier, type WorkflowRun } from './contracts.ts';
 import { buildNativeFastClient, ensureDaemonRunning, MAX_FRAME_BYTES, queryDaemonOrFallback, runKernelBatch, type DaemonRequest, type DaemonResponse } from './daemon/kernel-daemon.ts';
 import { DaemonCheckCache } from './daemon/check-cache.ts';
-import { syncHostAdapters, installPluginToHosts } from './hostgen/sync.ts';
-import { readState, verifyCommittedProjection } from './ledger/epoch-store.ts';
+import { activeHookLauncher, syncHostAdapters, installPluginToHosts } from './hostgen/sync.ts';
+import { readState, verifyCommittedProjection, withChangeLock, writeStateAtomic } from './ledger/epoch-store.ts';
+import { recordGateFailure } from './pure/transitions.ts';
 import { jcsSha256 } from './pure/jcs.ts';
 import { validateAgainstSchemaFile } from './pure/schema-validator.ts';
 import { evaluatePreToolHook, runIsolationPreflight, scanAntiAlibi } from './security/hook-guard.ts';
-import { finding, gitHead, makeDiagnostic, readYamlFile, scrubSecrets, sha256File, walk, type Diagnostic, type Finding } from './packs/support.ts';
+import { activeWaiver, isScannableSource } from './security/anti-alibi.ts';
+import { authenticatedReceipt, safeEnv, runSandboxedCommand, tokenize, finding, gitHead, makeDiagnostic, readYamlFile, scrubSecrets, sha256File, walk, type Diagnostic, type Finding } from './packs/support.ts';
 
 const HARNESS = fileURLToPath(new URL('../', import.meta.url));
 const HELP = [
@@ -20,17 +26,21 @@ const HELP = [
   'init [directory]                      Install project adapters and build the native client',
   'build-fast                            Compile .forge/bin/forge-fast',
   'daemon start|stop|status              Manage the per-project warm kernel',
-  'batch [directory]                     Evaluate a JSON array of sync-check, doctor, hook or verify operations from stdin',
+  'batch [directory]                     Evaluate ordered spec-baseline, spec-drift, sync-check, doctor, hook and verify operations',
   '                                      Each entry has an op. For hook, include the host event as payload and optionally host.',
   '                                      Returns ordered {exitCode, stdout, stderr} rows. A denied hook fails the batch.',
   'doctor [--isolation-preflight]        Check runtime or preflight the current environment',
   'manifest sync [--check]               Generate or compare the four host adapters',
   'plugin install [--only HOST,...] [--dry-run] [--stage-only]',
   '',
+  'hook pre|post                          Run a host hook',
+  'plan, change, reconcile, impact, worktree, retro, hotfix, ship, drift',
+  'gate-calibration                      Measure the mandatory gate mutants',
+  'spec-baseline [--check]               Record or compare specification files',
   'overdrive <goal> --check CMD... [--change CHG-NNN] [--merged-sha SHA]',
   'overdrive --resume CHG-NNN            Continue the stored exit predicate',
   'unblock CHG-NNN --reverify            Recheck isolation and refresh a blocked grant',
-  'verify [--scope all|app|ddd|sql|cloud] Run project sensors',
+  'verify [--scope all|app|ddd|sql|cloud] [--force]  Run sensors and optionally repeat the sandboxed tests',
   'eval --phase spec|gate|visual --change CHG-NNN [--print-inputs]',
   'diagnose <symptom> [--attack-premise --change ID --gate ID --premise TEXT --probe CMD]',
   'interrogate --findings FILE           Check existing local regression tests',
@@ -58,7 +68,7 @@ function usage(message: string): never {
 }
 
 type Definitions = NonNullable<ParseArgsConfig['options']>;
-function argumentsFor(args: string[], config: { strings?: string[]; flags?: string[]; repeated?: string[]; max?: number } = {}) {
+export function argumentsFor(args: string[], config: { strings?: string[]; flags?: string[]; repeated?: string[]; max?: number } = {}) {
   const options: Definitions = {};
   for (const name of config.strings ?? []) options[name] = { type: 'string' };
   for (const name of config.flags ?? []) options[name] = { type: 'boolean' };
@@ -92,7 +102,9 @@ function object(v: unknown): Record<string, unknown> {
 }
 
 function documentAt(root: string, file: string): unknown {
-  return JSON.parse(readFileSync(resolve(root, file), 'utf8'));
+  const path = realpathSync(resolve(root, file));
+  if (path.split(sep).some(part => part.startsWith('.env'))) usage('Environment files cannot be used as input');
+  return JSON.parse(readFileSync(path, 'utf8'));
 }
 
 function arrayAt(root: string, file: string): Record<string, unknown>[] {
@@ -104,7 +116,7 @@ function arrayAt(root: string, file: string): Record<string, unknown>[] {
 function localFile(root: string, file: string): string {
   const real = realpathSync(resolve(root, file));
   const rel = relative(realpathSync(root), real);
-  if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || !statSync(real).isFile()) usage('Expected a project file: ' + file);
+  if (rel.split(sep).some(part => part.startsWith('.env')) || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || !statSync(real).isFile()) usage('Expected a project file: ' + file);
   return real;
 }
 
@@ -132,7 +144,7 @@ function errorResult(err: unknown, json: boolean): DaemonResponse {
 function doctor(root: string, preflight: boolean) {
   if (preflight) {
     const check = runIsolationPreflight(root);
-    return { ...check, exitCode: check.ok ? 0 : 2, status: check.ok ? 'PASS' : 'BLOCKED' };
+    return { ...check, activeHookLauncher: activeHookLauncher(root), exitCode: check.ok ? 0 : 2, status: check.ok ? 'PASS' : 'BLOCKED' };
   }
   const manifest = object(documentAt(HARNESS, 'forge-manifest.json'));
   const validation = validateAgainstSchemaFile('forge-manifest.schema.json', manifest, HARNESS);
@@ -140,17 +152,50 @@ function doctor(root: string, preflight: boolean) {
   const supported = major >= 28 || major === 26 && (minor > 13 || minor === 13 && patch >= 1)
     || major === 24 && (minor > 22 || minor === 22 && patch >= 3);
   return { status: supported && validation.valid ? 'PASS' : 'BLOCKED', exitCode: supported && validation.valid ? 0 : 2,
-    node: process.version, version: manifest.version, manifest_errors: validation.errors, project: root };
+    node: process.version, activeHookLauncher: activeHookLauncher(root), version: manifest.version, manifest_errors: validation.errors, project: root };
 }
 
-function commentFindings(root: string, files: string[]): Finding[] {
-  return files.flatMap((file) => scanAntiAlibi(relative(root, file), readFileSync(file, 'utf8')).map((hit) =>
-    finding('ANTI_ALIBI', hit.rule + ': ' + hit.excerpt, 'Remove the suppression or cite its approved exception.', {
-      engine: 'comment-sicko', file: relative(root, file), line: hit.line,
-    })));
+function addedLines(root: string, file: string): Set<number> | null {
+  const options = {cwd: root, encoding: 'utf8' as const, maxBuffer: 16 * 1024 * 1024};
+  const gitPath = relative(root, file);
+  const base = gitHead(root);
+  if (!base || !execFileSync('git', ['--literal-pathspecs', 'ls-files', '-z', '--', gitPath], options)) return null;
+  const patch = execFileSync('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--unified=0', base, '--', gitPath], options);
+  const included = new Set<number>();
+  for (const hunk of patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
+    const start = Number(hunk[1]), count = Number(hunk[2] ?? 1);
+    for (let line = start; line < start + count; line++) included.add(line);
+  }
+  return included;
 }
 
-const sourceFile = (name: string) => /\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|sql|rb|php|c|cc|cpp|h|hpp|sh|ps1)$/.test(name);
+const parsedComments = new Map<string,{text:string; hits:ReturnType<typeof scanAntiAlibi>}>();
+function sourceComments(name: string, text: string) {
+  const prior = parsedComments.get(name);
+  if (prior?.text === text) return prior.hits;
+  const hits = scanAntiAlibi(name,text);
+  if (parsedComments.size >= 128) parsedComments.clear();
+  if (text.length < 64 * 1024) parsedComments.set(name,{text,hits});
+  return hits;
+}
+
+function commentFindings(root: string, files: string[], diff = false): Finding[] {
+  const waivers = join(root, '.forge/waivers.json');
+  const entries = existsSync(waivers) ? documentAt(root, waivers) : [];
+  return files.flatMap(file => {
+    const name = relative(root, file).split(sep).join('/');
+    if (!isScannableSource(name)) return [];
+    const changed = diff ? addedLines(root, file) : null;
+    if (changed?.size === 0) return [];
+    return sourceComments(name, readFileSync(file, 'utf8'))
+      .filter(hit => (!changed || changed.has(hit.line)) && !activeWaiver(entries, name, hit))
+      .map(hit => finding('ANTI_ALIBI', hit.rule + ': ' + hit.excerpt, 'Remove the suppression or cite its approved exception.', {
+        engine: 'comment-sicko', file: name, line: hit.line,
+      }));
+  });
+}
+
+const sourceFile = isScannableSource;
 
 type WatchInput = (path: string) => void;
 
@@ -188,11 +233,39 @@ function verifyChange(root: string, id: string, watch?: WatchInput) {
   }
 }
 
-async function verify(root: string, scope: string, watch?: WatchInput) {
+type TestRow = {name: string; gate_id: string; exitCode: number; detail: {command: string; exit_code: number; output_sha256: string}};
+
+function reusableTestProof(root: string, run: WorkflowRun | undefined, head: string, digest: string, calibration: string, commands: string[]) {
+  const file = run ? join(root,'changes',run.change_id,'evidence/verify.json') : join(root,'.forge/evidence/last-verify.json');
+  try {
+    if (realpathSync(file) !== join(realpathSync(root), relative(root,file))) return;
+    const receipt = JSON.parse(readFileSync(file,'utf8'));
+    const {evidence_sha256,...body} = receipt;
+    if (body.status !== 'PASS' || body.exitCode !== 0 || body.source_command !== 'verify' ||
+        body.change_id !== run?.change_id || body.run_id !== run?.run_id || body.spec_baseline_sha256 !== run?.spec_baseline_sha256 ||
+        body.exit_predicate_sha256 !== jcsSha256(run?.exit_predicate ?? null) || body.head_sha !== head || body.worktree_digest !== digest || body.gate_calibration_verified !== true ||
+        body.gate_calibration_sha256 !== calibration || jcsSha256(body) !== evidence_sha256) return;
+    const rows: TestRow[] = body.checks.filter((row: TestRow) => row.name === 'test');
+    if (rows.length === commands.length && rows.every((row,i) => row.gate_id === 'check-'+(i+1) && row.exitCode === 0 &&
+        row.detail.exit_code === 0 && row.detail.command === scrubSecrets(commands[i]) && /^[a-f0-9]{64}$/.test(row.detail.output_sha256))) return {rows, receipt};
+  } catch { /* A missing or invalid proof requires fresh execution. */ }
+}
+
+async function verify(root: string, scope: string, watch?: WatchInput, id?: string, force = false) {
   if (!['all', 'app', 'ddd', 'sql', 'cloud'].includes(scope)) usage('Unknown verify scope: ' + scope);
-  const checks: Array<{ name: string; exitCode: number; detail: unknown }> = [];
+  const checks: Array<{ name: string; gate_id?: string; exitCode: number; detail: unknown }> = [];
+  let run: WorkflowRun | undefined;
+  let initial: ReturnType<typeof worktreeFingerprint> | undefined;
   if (scope === 'all') {
-    const sync = syncHostAdapters(root, HARNESS, { checkOnly: true, watchInput: watch });
+    const dir = join(root,'changes');
+    const ids = existsSync(dir) ? readdirSync(dir).filter(name => /^CHG-\d{3,}$/.test(name) && existsSync(join(dir,name,'state.json'))) : [];
+    const active = id ? [readState(root,changeId(id))] : ids.map(name => readState(root,name)).filter(r => !['DELIVERED','RECONCILED'].includes(r.state));
+    if (active.length > 1) usage('Select the change with --change CHG-NNN');
+    run = active[0];
+    if ((run?.consecutive_same_gate_failures ?? 0) >= 2) {
+      throw new ForgeError('PREMISE_ATTACK_REQUIRED', 2, 'Run forge diagnose --attack-premise for gate ' + run!.last_failed_gate_id);
+    }
+    const sync = JSON.parse((await checkedHostSync(root)).stdout);
     checks.push({ name: 'manifest', exitCode: sync.ok ? 0 : 1, detail: sync });
     const changes = join(root, 'changes');
     watch?.(changes);
@@ -202,6 +275,7 @@ async function verify(root: string, scope: string, watch?: WatchInput) {
     }
   }
   if (scope === 'app' || scope === 'all') {
+    watch?.(join(root, '.forge/waivers.json'));
     const files = walk(root, sourceFile, undefined, watch);
     if (watch) for (const file of files) watch(file);
     const findings = commentFindings(root, files);
@@ -220,77 +294,145 @@ async function verify(root: string, scope: string, watch?: WatchInput) {
   if (scope === 'cloud' || scope === 'all') {
     const intents = walk(join(root, 'infra'), (p) => basename(p) === 'cloud-intent.yaml', undefined, watch);
     if (!intents.length && scope === 'cloud') checks.push({ name: 'cloud-intent', exitCode: 2, detail: 'No infra/**/cloud-intent.yaml' });
-    for (const path of intents) {
-      watch?.(path);
-      watch?.(join(HARNESS, 'schemas/cloud-intent.schema.json'));
-      const v = validateAgainstSchemaFile('cloud-intent.schema.json', readYamlFile(path), HARNESS);
-      checks.push({ name: relative(root, path), exitCode: v.valid ? 0 : 1, detail: v.errors });
+    if (intents.length) {
+      try {
+        const head = cleanHead(root);
+        const { planAndValidateCloud } = await import('./packs/cloud.ts');
+        const result = await inCheckCheckout(root, head, new Set(), cwd =>
+          planAndValidateCloud(cwd, HARNESS, { mode: 'validate' }));
+        checks.push({ name: 'cloud', exitCode: result.diagnostic.exit_code, detail: result.diagnostic });
+      } catch (error) {
+        checks.push({ name: 'cloud', exitCode: 2, detail: scrubSecrets(String(error)) });
+      }
     }
+  }
+  if (scope === 'all') {
+    const calibrationHash = verifiedCalibrationHash(root,HARNESS);
+    const calibrated = calibrationHash !== undefined;
+    let prior: ReturnType<typeof reusableTestProof>;
+    let cached: typeof prior;
+    checks.push({name:'gate-calibration',exitCode:calibrated ? 0 : 2, detail:calibrated ? 'PASS' : 'UNCALIBRATED_GATE'});
+    let head: string | null = null;
+    let digest: string | null = null;
+    try {
+      const manifest = existsSync(join(root,'package.json')) ? object(documentAt(root,'package.json')) : {};
+      const commands = new Set(run?.exit_predicate?.check_commands ?? []);
+      const projectTest = typeof (manifest.scripts as Record<string,string> | undefined)?.test === 'string';
+      if (projectTest) commands.add('npm test');
+      const {meetsMetric} = await import('./overdrive/engine.ts');
+      const metricCommand = run?.exit_predicate?.check_commands.at(-1);
+      try { initial = worktreeFingerprint(root); }
+      catch (e) { if (!(e instanceof ForgeError && e.code === 'NOT_A_GIT_WORKTREE')) throw e; }
+      if (!initial || initial.head === 'UNBORN') throw new ForgeError('VERIFY_INCOMPLETE',2,'Verification requires a Git worktree with a committed HEAD.');
+      if (!commands.size) throw new ForgeError('VERIFY_INCOMPLETE',2,'No project test or declared check commands.');
+      head = initial.head;
+      digest = initial.digest;
+      const fingerprint = initial;
+      const currentProof = () => calibrationHash !== undefined && checks.every(c => c.exitCode === 0)
+        ? reusableTestProof(root,run,fingerprint.head,fingerprint.digest,calibrationHash,[...commands]) : undefined;
+      cached = force ? undefined : currentProof();
+      if (cached) {
+        checks.push(...cached.rows);
+      } else {
+        const runChecks = async (cwd: string, objectDirs: string[], readOnlyWorktree: boolean) => {
+          if (!readOnlyWorktree && computeWorktreeStateDigest(cwd) !== digest) throw new ForgeError('VERIFY_INCOMPLETE',2,'Check checkout differs from the fingerprinted inputs.');
+          for (const [index, command] of [...commands].entries()) {
+            const res = await runSandboxedCommand(tokenize(command),{cwd,allowedReadDirs:objectDirs,requireOsSandbox:true,isolatedInputs:true,readOnlyWorktree});
+            const empty = /^(?:#|ℹ) tests 0\s*$/m.test(res.stdout);
+            const passed = !res.exitCode && !res.timedOut && !empty && (!run?.exit_predicate?.metric_target ||
+              metricCommand !== command || meetsMetric(res.stdout,run.exit_predicate.metric_target));
+            checks.push({name:'test',gate_id:'check-'+(index+1),exitCode:passed ? 0 : 1,detail:{command:scrubSecrets(command),
+              exit_code:res.exitCode,stdout_sha256:jcsSha256(res.stdout),output_sha256:jcsSha256([res.stdout,res.stderr]),...(passed ? {} : {stderr:scrubSecrets(res.stderr).slice(-2048)})}});
+          }
+        };
+        if (process.platform === 'darwin' && lstatSync(join(root,'.git')).isDirectory()) {
+          await runChecks(root, [], true);
+        } else {
+          await inVerificationCopy(root, head, (cwd, dirs) => runChecks(cwd, dirs, false));
+        }
+      }
+      if ((!cached || checks.some(row => row.name === 'cloud')) && computeWorktreeStateDigest(root) !== digest) throw new ForgeError('VERIFY_INCOMPLETE',2,'Inputs changed during verification.');
+      prior = force ? currentProof() : cached;
+    } catch (error) {
+      checks.push({name:'verification',exitCode:2,detail:error instanceof Error ? error.message : String(error)});
+    }
+    const exitCode = checks.some(row => row.exitCode === 1) ? 1 : Math.max(...checks.map(row=>row.exitCode));
+    const failed = checks.find(check => check.exitCode !== 0);
+    const gateId = failed?.gate_id ?? failed?.name;
+    const save = () => saveQualityReceipt(root,run,'verify',{status:exitCode ? 'FAIL' : 'PASS',exitCode,checks,
+      ...(gateId && {failed_gate_id:gateId}),
+      code:!calibrated ? 'UNCALIBRATED_GATE' : exitCode ? 'VERIFY_INCOMPLETE' : 'VERIFIED',
+      cached_test_execution:!!cached,exit_predicate_sha256:jcsSha256(run?.exit_predicate ?? null),gate_calibration_sha256:calibrationHash ?? null,gate_calibration_verified:calibrated,head_sha:head,worktree_digest:digest});
+    const checked = run;
+    if (prior && prior.receipt.cached_test_execution === !!cached && exitCode === 0 && !checked?.last_failed_gate_id &&
+        JSON.stringify(prior.receipt.checks) === JSON.stringify(checks) &&
+        (!checked || readState(root,checked.change_id).fencing_token === checked.fencing_token)) {
+      return prior.receipt;
+    }
+    if (!checked) return save();
+    return withChangeLock(root, checked.change_id, () => {
+      const current = readState(root, checked.change_id);
+      if (current.fencing_token !== checked.fencing_token) throw new ForgeError('WORKFLOW_CHANGED',2,'Verification was superseded by another workflow update.');
+      const receipt = save();
+      if (gateId) {
+        writeStateAtomic(root, checked.change_id, state => recordGateFailure(state, gateId, 'kernel',
+          head ?? gitHead(root) ?? state.history.at(-1)!.git_sha, receipt.evidence_sha256));
+      } else if (current.last_failed_gate_id) {
+        writeStateAtomic(root, checked.change_id, state => {
+          delete state.last_failed_gate_id;
+          delete state.last_gate_failure;
+          state.consecutive_same_gate_failures = 0;
+          return state;
+        });
+      }
+      return receipt;
+    });
   }
   const exitCode = Math.max(...checks.map((c) => c.exitCode));
   return { status: exitCode === 0 ? 'PASS' : exitCode === 1 ? 'FAIL' : 'BLOCKED', exitCode, checks };
 }
 
-function evaluateReviews(root: string, id: string, phase: string, printInputs: boolean) {
-  if (!['spec', 'gate', 'visual'].includes(phase)) usage('Unknown evaluation phase: ' + phase);
-  const run = readState(root, id);
-  const dir = join(root, 'changes', id);
-  const requestPath = join(dir, 'change.yaml');
-  const raw = object(readYamlFile(requestPath));
-  const paths = new Set([requestPath]);
-  if (Array.isArray(raw.living_spec_refs)) {
-    for (const ref of raw.living_spec_refs) paths.add(localFile(root, String(object(ref).path)));
+async function evaluateReviews(root: string, id: string, phase: string, printInputs: boolean, commands: string[]) {
+  if (!['spec','gate','visual'].includes(phase)) usage('Unknown evaluation phase: '+phase);
+  const run = readState(root,id);
+  const {digest,files} = reviewInputs(root,run,phase);
+  if (printInputs) return {inputs_sha256:digest,review_inputs_sha256:digest,run_id:run.run_id};
+  const head = phase === 'spec' ? gitHead(root) : cleanHead(root);
+  if (!head) usage('Evaluation requires a committed project');
+  const worktree = computeWorktreeStateDigest(root);
+  const roles = reviewerRoles(run,phase);
+  const evaluators: Record<string,unknown>[] = [];
+  const name = 'eval-'+phase;
+  const base = {phase,head_sha:head,review_inputs_sha256:digest,worktree_digest:worktree};
+  // Invalidate any earlier result before launching a replacement evaluation.
+  saveQualityReceipt(root,run,name,{...base,status:'BLOCKED',exitCode:2});
+  if (commands.length && (commands.length !== roles.length || new Set(commands.map(c => JSON.stringify(tokenize(c)))).size !== roles.length)) {
+    usage('Provide one distinct --evaluator-command for each required role');
   }
-  const domain = join(root, 'domain/domain.yaml');
-  if (existsSync(domain)) paths.add(domain);
-  if (phase !== 'spec') {
-    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
-      cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-    });
-    for (const file of files.split('\0')) {
-      if (file && !file.startsWith('.forge/') && !file.startsWith('changes/')) paths.add(resolve(root, file));
+  const signers = new Set<string>();
+  for (const [i,role] of roles.entries()) {
+    let row: Record<string,unknown>;
+    if (commands.length) {
+      row = await inCheckCheckout(root,head,files,async cwd => {
+        const before = computeWorktreeStateDigest(cwd);
+        const res = await runSandboxedCommand(tokenize(commands[i]),{cwd,requireOsSandbox:true,
+          env:safeEnv(tmpdir(),{FORGE_EVALUATOR_ROLE:role,FORGE_REVIEW_INPUTS_SHA256:digest,FORGE_CHANGE_ID:id,FORGE_EVAL_PHASE:phase})});
+        const after = computeWorktreeStateDigest(cwd);
+        if (before !== after) throw new ForgeError('EVALUATOR_MUTATED_WORKTREE',2,role);
+        if (res.exitCode || res.timedOut || res.truncated) throw new ForgeError('EVALUATOR_FAILED',2,role+' '+scrubSecrets(res.stderr).slice(-600));
+        return {...object(JSON.parse(res.stdout)),digest_before:before,digest_after:after};
+      });
+    } else {
+      const signed = authenticatedReceipt(root,role,join(root,'changes',id,'reviews',role+'.json'));
+      if (!signed || signers.has(signed.signer)) throw new ForgeError('REVIEW_MISSING',2,role+' requires an isolated command or distinct signed review.');
+      signers.add(signed.signer);
+      row = signed.payload;
     }
+    if (!validPerspectiveReview(row,role,phase,digest)) throw new ForgeError('PERSPECTIVE_INCOMPLETE',2,role+' did not pass every required perspective for these inputs.');
+    evaluators.push(row);
   }
-  const digest = jcsSha256({ run: run.run_id, head: gitHead(root), phase,
-    files: [...paths].sort().map((p) => {
-      const st = lstatSync(p, { throwIfNoEntry: false });
-      const value = st?.isSymbolicLink() ? readlinkSync(p) : st?.isFile() ? sha256File(p) : null;
-      return [relative(root, p).split(sep).join('/'), st?.mode ?? null, value];
-    }) });
-  if (printInputs) return { inputs_sha256: digest, run_id: run.run_id };
-  const stem = phase === 'spec' ? 'spec-reviewer' : phase === 'gate' ? 'gate-evaluator' : 'visual-reviewer';
-  const roles = phase === 'visual' ? [stem] : run.risk_tier === 'tier-2' ? [stem + '-a', stem + '-b'] : [stem + '-a'];
-  const findings: Finding[] = [];
-  let blocked = false;
-  const add = (code: string, message: string) => findings.push(finding(code, message, 'Refresh the independent review against the current inputs.', { engine: 'review-aggregator' }));
-  if (phase === 'gate' && !run.coverage_complete) add('COVERAGE_INCOMPLETE', 'The ledger records incomplete acceptance coverage.');
-  const covered = new Set<string>();
-  for (const role of roles) {
-    const file = join(dir, 'reviews', role + '.json');
-    if (!existsSync(file)) { blocked = true; add('REVIEW_MISSING', relative(root, file)); continue; }
-    const review = object(documentAt(root, file));
-    if (review.role !== role || review.inputs_sha256 !== digest) {
-      blocked = true; add('REVIEW_STALE', role + ' has a mismatched role or input digest.'); continue;
-    }
-    if (phase !== 'spec' && (typeof review.digest_before !== 'string' || !/^[0-9a-f]{64}$/.test(review.digest_before) || review.digest_before !== review.digest_after)) {
-      blocked = true; add('REVIEW_INPUTS_CHANGED', role + ' has missing or mismatched worktree digests.'); continue;
-    }
-    if (review.verdict !== 'PASS') {
-      if (review.verdict !== 'FAIL' && review.verdict !== 'NEEDS_FIX') blocked = true;
-      add('REVIEW_NOT_PASSING', role + ' returned ' + String(review.verdict)); continue;
-    }
-    for (const [key, value] of Object.entries(object(review.perspectives ?? {}))) {
-      if (typeof value === 'string' && value.trim() && !/^(?:FAIL|BLOCKED|NEEDS_FIX)\b/i.test(value)) covered.add(key);
-      else add('PERSPECTIVE_FAILED', role + ' did not pass ' + key);
-    }
-  }
-  if (phase !== 'visual') {
-    const prefix = phase === 'spec' ? 'P' : 'G';
-    for (let i = 1; i <= (phase === 'spec' ? 6 : 5); i++) {
-      if (!covered.has(prefix + i)) add('PERSPECTIVE_MISSING', 'No passing evidence for ' + prefix + i);
-    }
-  }
-  return makeDiagnostic('forge eval --phase ' + phase, 'eval', findings, root, blocked ? { status: 'BLOCKED' } : {});
+  if (digest !== reviewInputs(root,run,phase).digest || worktree !== computeWorktreeStateDigest(root)) throw new ForgeError('REVIEW_INPUTS_CHANGED',2,phase);
+  return saveQualityReceipt(root,run,name,{...base,status:'PASS',exitCode:0,evaluators});
 }
 
 async function dispatch(argv: string[], root: string, json: boolean): Promise<DaemonResponse> {
@@ -365,9 +507,21 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       const hosts = a.all('only').flatMap((s) => s.split(',').map((x) => x.trim()));
       return send(installPluginToHosts(HARNESS, hosts, a.flag('dry-run'), a.flag('stage-only')));
     }
+    case 'hook': return (await import('./commands/lifecycle-hook.ts')).runHookCommand(root,args);
+    case 'plan': case 'change': case 'reconcile': case 'impact': case 'worktree': case 'retro':
+    case 'hotfix': case 'ship': case 'drift':
+      return send(await (await import('./commands/lifecycle.ts')).runLifecycle(command,args,root,HARNESS,argumentsFor));
+    case 'spec-baseline':
+      return send((await import('./overdrive/spec-snapshot.ts')).specSnapshot(root,argumentsFor(args,{flags:['check']}).flag('check')));
+    case 'gate-calibration': {
+      argumentsFor(args);
+      const runner = join(HARNESS,'tests/mutations/run-mutations.ts');
+      const raw = execFileSync(process.execPath,[runner,'--root',root],{cwd:HARNESS,encoding:'utf8',timeout:600000});
+      return send(JSON.parse(raw));
+    }
     case 'overdrive': {
       const a = argumentsFor(args, { max: 1, repeated: ['check'], flags: ['irreversible', 'crosses-irreversible-door'],
-        strings: ['goal', 'change', 'change-id', 'resume', 'playbook', 'kind', 'risk-tier', 'metric-target', 'merged-sha', 'change-request'] });
+        strings: ['goal', 'change', 'change-id', 'resume', 'playbook', 'kind', 'risk-tier', 'metric-target', 'merged-sha', 'target-branch', 'change-request'] });
       const id = a.get('change') ?? a.get('change-id') ?? a.get('resume');
       if (id !== undefined) changeId(id);
       let goal: string | undefined = a.get('goal') ?? a.pos[0];
@@ -378,7 +532,7 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       return send(await runOverdrive(root, HARNESS, { goal, changeId: id, changeKind: a.get('kind') as WorkflowRun['change_kind'] | undefined,
         riskTier: a.get('risk-tier') as RiskTier | undefined, playbook: a.get('playbook'), checkCommands: checks.length ? checks : undefined,
         metricTarget: a.get('metric-target'), crossesIrreversibleDoor: a.flag('irreversible') || a.flag('crosses-irreversible-door'),
-        mergedSha: a.get('merged-sha'), changeRequest: a.get('change-request') ? object(readYamlFile(resolve(root, a.need('change-request')))) : undefined }));
+        targetBranch:a.get('target-branch'), mergedSha: a.get('merged-sha'), changeRequest: a.get('change-request') ? object(readYamlFile(resolve(root, a.need('change-request')))) : undefined }));
     }
     case 'unblock': {
       const a = argumentsFor(args, { max: 1, strings: ['change'], flags: ['reverify'] });
@@ -426,12 +580,12 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       return send(await (await import('./packs/cloud.ts')).planAndValidateCloud(root, HARNESS, { mode: sub, unit: a.get('unit'), writeWorkflow: a.flag('write-workflow') }));
     }
     case 'verify': {
-      const a = argumentsFor(args, { strings: ['scope'] });
-      return send(await verify(root, a.get('scope') ?? 'all'));
+      const a = argumentsFor(args, { strings: ['scope','change'], flags:['force'] });
+      return send(await verify(root, a.get('scope') ?? 'all',undefined,a.get('change') && changeId(a.need('change')),a.flag('force')));
     }
     case 'eval': {
-      const a = argumentsFor(args, { strings: ['phase', 'change'], flags: ['print-inputs'] });
-      return send(evaluateReviews(root, changeId(a.need('change')), a.need('phase'), a.flag('print-inputs')));
+      const a = argumentsFor(args, { strings: ['phase', 'change'], flags: ['print-inputs'],repeated:['evaluator-command'] });
+      return send(await evaluateReviews(root, changeId(a.need('change')), a.need('phase'), a.flag('print-inputs'),a.all('evaluator-command')));
     }
     case 'diagnose': {
       const a = argumentsFor(args, { max: 1, strings: ['change', 'gate', 'premise', 'probe'], flags: ['attack-premise'] });
@@ -440,13 +594,18 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
     }
     case 'interrogate': {
       const a = argumentsFor(args, { strings: ['findings', 'change'] });
-      if (a.get('change')) readState(root, changeId(a.need('change')));
+      const run = a.get('change') ? readState(root,changeId(a.need('change'))) : undefined;
+      const before = run && computeWorktreeStateDigest(root);
       const { runInterrogate } = await import('./overdrive/engine.ts');
-      return send(await runInterrogate(root, HARNESS, arrayAt(root, a.need('findings'))));
+      const diagnostic = await runInterrogate(root, HARNESS, arrayAt(root, a.need('findings')));
+      if (!run) return send(diagnostic);
+      if (before !== computeWorktreeStateDigest(root)) throw new ForgeError('REVIEW_INPUTS_CHANGED',2,'interrogate');
+      return send(saveQualityReceipt(root,run,'interrogate',{...diagnostic,head_sha:gitHead(root),worktree_digest:before}));
     }
     case 'comment-sicko': {
-      const a = argumentsFor(args, { max: Infinity });
-      return send(makeDiagnostic('forge comment-sicko', 'eval', commentFindings(root, a.pos.length ? a.pos.map((p) => localFile(root, p)) : walk(root, sourceFile)), root));
+      const a = argumentsFor(args, { flags: ['diff'], max: Infinity });
+      const files = a.pos.length ? a.pos.map(p => localFile(root, p)) : walk(root, sourceFile);
+      return send(makeDiagnostic('forge comment-sicko', 'eval', commentFindings(root, files, a.flag('diff')), root));
     }
     case 'arena': {
       const a = argumentsFor(args, { max: 1, strings: ['candidates', 'change'] });
@@ -509,20 +668,15 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
 }
 
 const daemonChecks = new DaemonCheckCache();
+function checkedHostSync(root: string) {
+  return daemonChecks.get(root, 'sync-check', watchInput => result(syncHostAdapters(root, HARNESS, {checkOnly:true, watchInput}), true));
+}
 
 /** Invoked in-process by the detached daemon. Its working directory is the socket's project. */
 export async function handleDaemonRequest(request: DaemonRequest, root = process.cwd()): Promise<DaemonResponse> {
   try {
     if (request.op === 'batch') {
-      // A session plan runs every check, even if a preceding request has a cached verdict.
-      return await runKernelBatch(root, request.payload, async ({ op }) => {
-        const args = op === 'sync-check' ? ['manifest', 'sync', '--check'] : [op];
-        try {
-          return await dispatch(args, root, true);
-        } catch (err) {
-          return errorResult(err, true);
-        }
-      });
+      return await runKernelBatch(root, request.payload, entry => handleDaemonRequest(entry, root));
     }
     if (request.op === 'ping') return report('pong', 0, false);
     const payload = request.payload === undefined ? {} : object(request.payload);
@@ -541,12 +695,12 @@ export async function handleDaemonRequest(request: DaemonRequest, root = process
         return result(doctor(root, false), true);
       case 'sync-check':
         argumentsFor(args);
-        return await daemonChecks.get(root, 'sync-check', watchInput => result(syncHostAdapters(root, HARNESS, {checkOnly: true, watchInput}), true));
+        return await checkedHostSync(root);
+      case 'spec-baseline':
+        return await dispatch(['spec-baseline', ...args], root, true);
+      case 'spec-drift':
+        return await dispatch(['spec-baseline', '--check', ...args], root, true);
       case 'verify':
-        // Pack diagnostics may depend on Git refs or out-of-tree attestations.
-        if (!args.length && !existsSync(join(root, 'domain/domain.yaml')) && !existsSync(join(root, 'db/sql-contract.yaml'))) {
-          return await daemonChecks.get(root, 'verify', async watch => result(await verify(root, 'all', watch), true));
-        }
         return await dispatch(['verify', ...args], root, true);
       case 'status':
         return await dispatch([request.op, ...args], root, true);

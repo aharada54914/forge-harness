@@ -7,6 +7,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { EXIT_CODES, ForgeError, type WorkflowRun } from '../contracts.ts';
 import { canonicalizeJcs, jcsSha256, sha256Hex } from '../pure/jcs.ts';
+import { proveDelivery } from '../overdrive/engine.ts';
+import { gateEvidence } from './quality-evidence.ts';
 import { authenticatedReceipt } from '../packs/support.ts';
 import { runIsolationPreflight } from '../security/hook-guard.ts';
 import { validateAgainstSchemaFile, validateSchemaObject } from '../pure/schema-validator.ts';
@@ -372,9 +374,34 @@ function requireCommit(p: LedgerPaths, latest?: CommitSlot): CommitSlot {
   return latest;
 }
 
+function verifyHistoryEvidence(p: LedgerPaths, run: WorkflowRun): WorkflowRun {
+  const directory = path.join(p.changeDir, 'evidence');
+  const global = path.resolve(p.changeDir, '../..', '.forge/evidence');
+  function readReceipt(digest: string) {
+    if (!/^[a-f0-9]{64}$/.test(digest)) invalid('invalid evidence reference');
+    for (const dir of [directory, global]) {
+      const file = path.join(dir, digest + '.json');
+      if (!fs.lstatSync(file, {throwIfNoEntry:false})?.isFile()) continue;
+      const bytes = fs.readFileSync(file);
+      if (sha256Hex(bytes) !== digest) invalid('committed evidence digest mismatch: ' + digest);
+      return JSON.parse(bytes.toString('utf8'));
+    }
+    invalid('committed evidence missing: ' + digest);
+  }
+  for (const event of run.history) {
+    if (!event.evidence_sha256) continue;
+    const receipt = readReceipt(event.evidence_sha256);
+    for (const digest of Object.values(receipt.gate_receipts ?? {})) {
+      if (typeof digest !== 'string') invalid('invalid gate receipt reference');
+      readReceipt(digest);
+    }
+  }
+  return run;
+}
+
 export function readState(repoRoot: string, changeId: string): WorkflowRun {
   const p = ledgerPaths(repoRoot, changeId);
-  return decode(requireCommit(p, loadLedger(p).latest));
+  return verifyHistoryEvidence(p, decode(requireCommit(p, loadLedger(p).latest)));
 }
 
 /** Read-only verification also checks that consumers see the committed projection. */
@@ -382,7 +409,7 @@ export function verifyCommittedProjection(repoRoot: string, changeId: string): W
   const paths = ledgerPaths(repoRoot, changeId);
   const commit = requireCommit(paths, loadLedger(paths).latest);
   if (jcsSha256(commit.state) !== jcsSha256(readJson(paths.statePath))) invalid('state.json differs from committed epoch');
-  return decode(commit);
+  return verifyHistoryEvidence(paths, decode(commit));
 }
 
 // The OS releases SQLite's exclusive file lock even when its process dies. The database
@@ -436,6 +463,17 @@ function verifyNewTransition(p: LedgerPaths, next: WorkflowRun, previous?: Commi
     const bytes = fs.readFileSync(file);
     if (sha256Hex(bytes) !== event.evidence_sha256) invalid('transition evidence digest mismatch');
     const proof = JSON.parse(bytes.toString('utf8'));
+    if (prior && prior.execution_mode === 'overdrive') {
+      const expected = gateEvidence(root, prior, event.to);
+      if (jcsSha256(expected) !== jcsSha256(proof.gate_receipts ?? {})) invalid('transition gate evidence mismatch');
+      if (event.to === 'DELIVERED') {
+        if (!proof.delivery || typeof proof.delivery.merged !== 'string' || typeof proof.delivery.target !== 'string') {
+          invalid('delivery proof is missing');
+        }
+        const observed = proveDelivery(root, prior, proof.delivery.merged, proof.delivery.target);
+        if (jcsSha256(observed) !== jcsSha256(proof.delivery)) invalid('delivery proof changed before commit');
+      }
+    }
     const epochMatches = prior ? proof.previous_epoch === prior.fencing_token : [undefined, 0].includes(proof.previous_epoch);
     if (proof.run_id !== next.run_id || proof.change_id !== next.change_id || !epochMatches ||
         proof.head_sha !== event.git_sha || proof.from !== event.from || proof.phase !== event.to) invalid('transition evidence binding mismatch');
@@ -514,7 +552,7 @@ export function withChangeLock<T>(repoRoot: string, changeId: string, fn: (lock:
   scoped.add(lock);
   try {
     const result = lockContext.run(lock, fn, lock);
-    if (result && typeof (result as unknown as PromiseLike<unknown>).then === 'function') {
+    if (result && (typeof result === 'object' || typeof result === 'function') && 'then' in result && typeof result.then === 'function') {
       return Promise.resolve(result).finally(lock.release) as T;
     }
     lock.release();

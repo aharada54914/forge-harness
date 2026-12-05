@@ -9,18 +9,20 @@ import { syncHostAdapters } from '../hostgen/sync.ts';
 import { initChangeLedger, readState, repairProjectionUnderLock, withChangeLock, writeStateAtomic } from '../ledger/epoch-store.ts';
 import { appendDecisionRow, DECISION_COLUMNS, readDecisionRows } from '../ledger/worktree-digest.ts';
 import {
-  clip, finding as makeFinding, git, gitHead, makeDiagnostic, randomId, readYamlFile, rel, runCommand,
+  clip, finding as makeFinding, git, gitHead, makeDiagnostic, randomId, readYamlFile, rel, runSandboxedCommand,
   runShellFree, safeEnv, schemaErrors, scrubSecrets, sha256, sha256File, tokenize, toPosix, walk,
   type CmdResult, type Diagnostic, type Finding,
 } from '../packs/support.ts';
 import { parseYaml, toYaml } from '../packs/yaml.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
-import { evaluateTransition, recordPremiseCheck, validateExitPredicate, validateWorkflowRunShape, type TransitionOptions } from '../pure/transitions.ts';
+import { gateEvidence, cleanHead, readQualityReceipt } from '../ledger/quality-evidence.ts';
+import { classifyRestack, evaluateTransition, recordPremiseCheck, validateExitPredicate, validateWorkflowRunShape, type TransitionOptions } from '../pure/transitions.ts';
 import { runIsolationPreflight } from '../security/hook-guard.ts';
 
 export interface OverdriveOptions {
   goal: string;
+  startOnly?: boolean;
   changeId?: string;
   changeKind?: WorkflowRun['change_kind'];
   riskTier?: RiskTier;
@@ -29,15 +31,43 @@ export interface OverdriveOptions {
   metricTarget?: string;
   crossesIrreversibleDoor?: boolean;
   mergedSha?: string;
+  targetBranch?: string;
   changeRequest?: Record<string, unknown>;
+}
+
+// Mutable ledger projections and evidence are bound by the ledger itself. Declarations,
+// exit predicates, application sources and installed host registrations remain trackable.
+const LOCAL_WORKFLOW_OUTPUTS = [
+  '/.forge/run/', '/.forge/cache/', '/.forge/bin/', '/.forge/evidence/',
+  ...['.epochs/', 'state.lock/', 'state.json', 'decisions.tsv', 'evidence/', 'reviews/',
+      'trail-audit.json', 'trail-audit-input.json', 'transcript.jsonl'].map(name => '/changes/CHG-[0-9][0-9][0-9]*/' + name),
+];
+
+function installLocalWorkflowExcludes(root: string) {
+  const top = git(root, ['rev-parse', '--show-toplevel']);
+  if (!top.ok || fs.realpathSync(top.out) !== fs.realpathSync(root)) return;
+  const result = git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
+  if (!result.ok) throw new ForgeError('GIT_EXCLUDE_UNAVAILABLE', 2, 'Cannot locate the local Git exclude file.');
+  const dir = nodePath.dirname(result.out);
+  fs.mkdirSync(dir, { recursive: true });
+  const fd = fs.openSync(result.out, fs.constants.O_RDWR | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o644);
+  try {
+    const original = fs.readFileSync(fd, 'utf8');
+    const entries = new Set(original.split(/\r?\n/));
+    const missing = LOCAL_WORKFLOW_OUTPUTS.filter(entry => !entries.has(entry));
+    if (missing.length) fs.appendFileSync(fd, (original && !original.endsWith('\n') ? '\n' : '') + missing.join('\n') + '\n');
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 export function initForgeRepo(repoRoot: string, harnessRoot: string) {
   for (const dir of ['.forge', 'domain', 'changes', 'docs/workflow-improvements']) {
     fs.mkdirSync(auditLocal(repoRoot, dir), { recursive: true });
   }
+  installLocalWorkflowExcludes(repoRoot);
+  const native = buildNativeFastClient(harnessRoot, auditLocal(repoRoot, '.forge/bin/forge-fast'));
   const sync = syncHostAdapters(repoRoot, harnessRoot);
-  const native = sync.ok ? buildNativeFastClient(harnessRoot, auditLocal(repoRoot, '.forge/bin/forge-fast')) : undefined;
   return { exitCode: sync.ok ? 0 : 2, status: sync.ok ? 'PASS' : 'BLOCKED', sync, native };
 }
 
@@ -71,7 +101,7 @@ function checkPredicate(pred: ExitPredicate | undefined): asserts pred is ExitPr
 
 const metricPattern = /^(?:[\w.-]+\s*)?(<=|>=|==|!=|<|>|=|≤|≥)\s*(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/i;
 
-function meetsMetric(output: string, target: string) {
+export function meetsMetric(output: string, target: string) {
   const [, operator, value] = metricPattern.exec(target)!;
   const metric = Number(output.trim());
   if (!output.trim() || !Number.isFinite(metric)) return false;
@@ -124,6 +154,7 @@ function assertSupportedRun(value: unknown): asserts value is WorkflowRun {
 }
 
 function openWorkflow(root: string, harness: string, id: string, opts: OverdriveOptions, head: string, predicate: ExitPredicate) {
+  installLocalWorkflowExcludes(root);
   const dir = auditLocal(root, nodePath.join('changes', id));
   for (const file of ['.epochs', 'evidence', 'state.json', 'exit-predicate.json', 'decisions.tsv']) auditLocal(root, nodePath.join(dir, file));
   const file = auditLocal(root, nodePath.join(dir, 'change.yaml'));
@@ -200,15 +231,6 @@ function openWorkflow(root: string, harness: string, id: string, opts: Overdrive
   });
 }
 
-interface GateObservation {
-  command: string;
-  exit_code: number;
-  timed_out: boolean;
-  output: string;
-  stderr: string;
-  duration_ms: number;
-}
-
 function projectLastDecision(root: string, run: WorkflowRun) {
   const event = run.history.at(-1);
   if (!event?.evidence_sha256) return;
@@ -221,14 +243,16 @@ function projectLastDecision(root: string, run: WorkflowRun) {
 }
 
 function move(root: string, prior: WorkflowRun, target: WorkflowState, head: string, note: string,
-              opts: Partial<TransitionOptions> = {}, patch: Partial<WorkflowRun> = {}, observations: GateObservation[] = []) {
+              opts: Partial<TransitionOptions> = {}, patch: Partial<WorkflowRun> = {}, delivery?: { merged: string; target: string }) {
   return withChangeLock(root, prior.change_id, () => {
     const current = readState(root, prior.change_id);
     if (current.fencing_token !== prior.fencing_token) throw new ForgeError('WORKFLOW_CHANGED', 2, 'another invocation advanced the ledger');
     projectLastDecision(root, current);
     const receipt = {
       run_id: patch.run_id ?? current.run_id, change_id: current.change_id, previous_epoch: current.fencing_token,
-      head_sha: head, from: current.state, phase: target, note, checks: observations,
+      head_sha: head, from: current.state, phase: target, note, checks: [],
+      ...(delivery && {delivery: proveDelivery(root, current, delivery.merged, delivery.target)}),
+      gate_receipts: gateEvidence(root,current,target),
     };
     const content = JSON.stringify(receipt, null, 2) + '\n';
     const digest = sha256Hex(content);
@@ -271,21 +295,68 @@ function workflowResult(run: WorkflowRun, exitCode = 0, code?: string) {
 
 // The target ref is read locally. Automatic observation requires a first-parent merge whose
 // secondary parent is the exact checked commit. Squash/rebase delivery needs an explicit attestation.
-function observedMerge(root: string, checkedSha: string) {
-  const target = git(root, ['config', '--get', 'forge.targetBranch']).out ||
-    git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).out;
-  if (!target || target.startsWith('-')) return undefined;
-  const history = git(root, ['log', '--first-parent', '--merges', '--format=%H %P', target, '--']);
-  if (!history.ok) return undefined;
-  for (const line of history.out.split('\n')) {
-    const [merge, , ...parents] = line.split(' ');
-    if (parents.includes(checkedSha)) return merge;
+function targetRef(root: string, branch?: string) {
+  const name = branch ?? (git(root,['config','--get','forge.targetBranch']).out || 'main');
+  const short = name.replace(/^refs\/heads\//,'');
+  if (!git(root,['check-ref-format','--branch',short]).ok) throw new ForgeError('INVALID_TARGET_BRANCH',2,name);
+  return 'refs/heads/' + short;
+}
+
+function observedMerge(root: string, checkedSha: string, target: string) {
+  const history = git(root,['log','--first-parent','--merges','--format=%H %P',target,'--']);
+  return history.out.split('\n').map(line => line.split(' ')).find(([, , second]) => second === checkedSha)?.[0];
+}
+
+export function verifyDeliveryTree(root: string, merged: string, target: string, verified: string) {
+  const reject = () => { throw new ForgeError('UNVERIFIED_MERGE',2,'Target ancestry or verified tree does not match the observed delivery.'); };
+  if (!/^[a-f0-9]{40}$/.test(merged) || !/^[a-f0-9]{40}$/.test(verified) ||
+      !git(root,['show-ref','--verify','--quiet',target]).ok ||
+      !git(root,['merge-base','--is-ancestor',merged,target]).ok) reject();
+  const checkedTree = git(root,['rev-parse',verified+'^{tree}']);
+  const mergedTree = git(root,['rev-parse',merged+'^{tree}']);
+  if (!checkedTree.ok || !mergedTree.ok) reject();
+  if (checkedTree.out !== mergedTree.out) {
+    const parents = git(root,['show','-s','--format=%P',merged]).out.split(' ');
+    if (parents.length !== 2 || parents[1] !== verified) reject();
+    const upstream = parents[0];
+    const base = git(root,['merge-base',verified,upstream]);
+    const expected = git(root,['merge-tree','--write-tree',upstream,verified]);
+    if (!base.ok || !expected.ok || expected.out !== mergedTree.out) reject();
+    const paths = (tip: string) => {
+      const result = git(root,['diff','--no-renames','--name-only','-z',base.out,tip,'--']);
+      if (!result.ok) reject();
+      return result.out.split('\0').filter(Boolean);
+    };
+    if (classifyRestack({touchedPaths:paths(verified),upstreamDeltaPaths:paths(upstream),mergeTreeClean:true,
+        oldPatchId:'',newPatchId:'',contractOverlap:false}) !== 'case-1-disjoint') reject();
   }
-  return undefined;
+  cleanHead(root);
+}
+
+export function proveDelivery(root: string, run: WorkflowRun, merged: string, target: string) {
+  if (run.state !== 'READY_TO_SHIP' || typeof target !== 'string' || !target.startsWith('refs/heads/') ||
+      targetRef(root, target) !== target) throw new ForgeError('UNVERIFIED_MERGE', 2, 'Invalid delivery target');
+  const verified = readQualityReceipt(root, run, 'verify');
+  const readyEvent = run.history.at(-1);
+  if (typeof verified.head_sha !== 'string' || verified.head_sha !== run.autonomy_grant?.head_sha ||
+      readyEvent?.to !== 'READY_TO_SHIP' || !readyEvent.evidence_sha256) {
+    throw new ForgeError('STALE_GATE_EVIDENCE', 2, 'Delivered tree has no verified source revision');
+  }
+  const directory = nodePath.join(root, 'changes', run.change_id, 'evidence');
+  const readyProof = JSON.parse(fs.readFileSync(nodePath.join(directory, readyEvent.evidence_sha256 + '.json'), 'utf8'));
+  if (readyProof.gate_receipts?.verify !== sha256Hex(JSON.stringify(verified) + '\n')) {
+    throw new ForgeError('STALE_GATE_EVIDENCE', 2, 'Verification differs from the shipping decision');
+  }
+  verifyDeliveryTree(root, merged, target, verified.head_sha);
+  const audit = validateDeliveryAudit(root, run);
+  return {
+    target, merged, verified_head: verified.head_sha, merge_tree_sha: git(root, ['rev-parse', merged + '^{tree}']).out,
+    verify_sha256: readyProof.gate_receipts.verify, trail_audit: audit,
+  };
 }
 
 export async function runOverdrive(root: string, harness: string, opts: OverdriveOptions) {
-  requireIsolation(root);
+  if (!opts.startOnly) requireIsolation(root);
   const predicate = {
     summary: opts.goal, check_commands: opts.checkCommands ?? ['node --test'],
     ...(opts.metricTarget !== undefined && {metric_target: opts.metricTarget}),
@@ -300,19 +371,18 @@ export async function runOverdrive(root: string, harness: string, opts: Overdriv
   const pred = run.exit_predicate;
   checkPredicate(pred);
   withChangeLock(root, id, () => projectLastDecision(root, readState(root, id)));
+  if (opts.startOnly) return workflowResult(run);
   if (run.change_kind === 'hotfix') projectHotfixDebt(root, harness, id);
   if (run.state === 'DELIVERED' || run.state === 'RECONCILED') return workflowResult(run);
   if (run.state === 'BLOCKED') return workflowResult(run, 2, run.history.at(-1)?.note ?? 'BLOCKED');
-  if (run.state === 'READY_TO_SHIP' && !opts.crossesIrreversibleDoor && !opts.mergedSha &&
-      !observedMerge(root, run.autonomy_grant?.head_sha ?? head) && run.autonomy_grant?.head_sha === head) {
-    run = move(root, run, 'IMPLEMENTING', head, 'Reverify exit predicate', {},
-      {run_id: 'run-' + randomUUID(), coverage_complete: false});  }
+  const target = targetRef(root,opts.targetBranch);
   for (;;) {
-    const merged = run.state === 'READY_TO_SHIP' ? opts.mergedSha?.toLowerCase() ?? observedMerge(root, run.autonomy_grant?.head_sha ?? head) : undefined;
+    const merged = run.state === 'READY_TO_SHIP' ? opts.mergedSha?.toLowerCase() ?? observedMerge(root, run.autonomy_grant?.head_sha ?? head,target) : undefined;
     const live = requireHead(root);
     if (run.autonomy_grant?.head_sha && run.autonomy_grant.head_sha !== live && !(merged && live === merged)) {
       return workflowResult(move(root, run, 'BLOCKED', live, 'AUTONOMY_GRANT_STALE'), 2, 'AUTONOMY_GRANT_STALE');
     }
+    if (opts.crossesIrreversibleDoor && run.state === 'READY_TO_SHIP') return workflowResult(run,2,'IRREVERSIBLE_BOUNDARY_PAUSE');
     if (opts.crossesIrreversibleDoor && run.state !== 'INIT') {
       return workflowResult(move(root, run, 'BLOCKED', live, 'IRREVERSIBLE_BOUNDARY_PAUSE'), 2, 'IRREVERSIBLE_BOUNDARY_PAUSE');
     }
@@ -338,8 +408,7 @@ export async function runOverdrive(root: string, harness: string, opts: Overdriv
         run = move(root, run, 'SPEC_APPROVED', live, 'Schema and exit predicate validated', {issueFreshGrant: true});
         break;
       case 'SPEC_APPROVED':
-        run = move(root, run, 'IMPLEMENTING', live, 'Autonomy granted for this revision');
-        break;
+        return workflowResult(move(root, run, 'IMPLEMENTING', live, 'Autonomy granted for this revision'));
       case 'IMPLEMENTING':
         run = move(root, run, 'SELF_CHECKING', live, 'Run the declared acceptance checks');
         break;
@@ -348,43 +417,14 @@ export async function runOverdrive(root: string, harness: string, opts: Overdriv
         if ((run.consecutive_same_gate_failures ?? 0) >= 2) {
           return workflowResult(move(root, run, 'BLOCKED', live, 'PREMISE_ATTACK_REQUIRED'), 2, 'PREMISE_ATTACK_REQUIRED');
         }
-        const home = fs.mkdtempSync(nodePath.join(tmpdir(), 'forge-check-'));
-        const checks: GateObservation[] = [];
-        let failedGate: string | undefined;
-        try {
-          for (const [i, cmd] of pred.check_commands.entries()) {
-            const result = await runShellFree(cmd, {cwd: root, env: safeEnv(home)});
-            checks.push({command: scrubSecrets(cmd), exit_code: result.exitCode, timed_out: result.timedOut,
-              output: scrubSecrets(result.stdout).slice(0, 8192), stderr: scrubSecrets(result.stderr).slice(0, 8192), duration_ms: result.durationMs});
-            if (result.exitCode || result.timedOut || (cmd.trim() === 'node --test' && /^(?:#|ℹ) tests 0\s*$/m.test(result.stdout))) {
-              failedGate = 'check-' + (i + 1);
-              break;
-            }
-            if (i === pred.check_commands.length - 1 && pred.metric_target && !meetsMetric(result.stdout, pred.metric_target)) {
-              failedGate = 'metric-target';
-            }
-          }
-        } finally {
-          fs.rmSync(home, {recursive: true, force: true});
-        }
-        if (requireHead(root) !== live) {
-          return workflowResult(move(root, run, 'BLOCKED', live, 'HEAD_CHANGED_DURING_CHECK', {}, {}, checks), 2, 'HEAD_CHANGED_DURING_CHECK');
-        }
-        if (failedGate) {
-          const twice = run.last_failed_gate_id === failedGate && (run.consecutive_same_gate_failures ?? 0) >= 1;
-          const code = twice ? 'PREMISE_ATTACK_REQUIRED' : 'CHECK_FAILED';
-          run = move(root, run, twice || run.state === 'RECONCILING' ? 'BLOCKED' : 'IMPLEMENTING', live, code,
-            {gateId: failedGate, gatePassed: false}, {coverage_complete: false}, checks);
-          return workflowResult(run, run.state === 'BLOCKED' ? 2 : 1, code);
-        }
         if (run.state === 'RECONCILING') {
           run = move(root, run, 'RECONCILED', live, 'Hotfix reconciliation checks passed',
-            {gateId: 'acceptance', gatePassed: true}, {coverage_complete: true}, checks);
+            {gateId: 'acceptance', gatePassed: true}, {coverage_complete: true});
           projectHotfixDebt(root, harness, id);
           return workflowResult(run);
         }
-        run = move(root, run, 'EVALUATING', live, 'All declared checks passed', {gateId: 'acceptance', gatePassed: true},
-          {coverage_complete: true}, checks);
+        run = move(root, run, run.risk_tier === 'tier-0' ? 'READY_TO_SHIP' : 'EVALUATING', live, 'All declared checks passed', {gateId: 'acceptance', gatePassed: true},
+          {coverage_complete: true});
         break;
       }
       case 'EVALUATING':
@@ -393,7 +433,8 @@ export async function runOverdrive(root: string, harness: string, opts: Overdriv
       case 'READY_TO_SHIP':
         if (!merged) return workflowResult(run);
         return workflowResult(move(root, run, 'DELIVERED', run.autonomy_grant?.head_sha ?? live,
-          (opts.mergedSha ? 'Operator supplied merged SHA ' : 'Observed merge on target ') + merged));
+          (opts.mergedSha ? 'Operator supplied merged SHA ' : 'Observed merge on target ') + merged,
+          {}, {}, { merged, target }));
       default:
         return workflowResult(run, 2, 'WORKFLOW_STATE_REQUIRES_REVIEW');
     }
@@ -407,6 +448,9 @@ export function unblockWorkflow(root: string, changeId: string, opts: {reverify:
   checkPredicate(run.exit_predicate);
   if (run.state !== 'BLOCKED') throw new ForgeError('NOT_BLOCKED', 2, 'only a blocked workflow can be unblocked');
   if ((run.consecutive_same_gate_failures ?? 0) >= 2) return workflowResult(run, 2, 'PREMISE_ATTACK_REQUIRED');
+  if (run.change_kind !== 'hotfix' && !run.history.some(event => event.to === 'SPEC_APPROVED')) {
+    return workflowResult(move(root,run,'SCOPING',requireHead(root),'Resume specification review'));
+  }
   return workflowResult(move(root, run, run.change_kind === 'hotfix' ? 'RECONCILING' : 'SELF_CHECKING', requireHead(root), 'Isolation and predicate reverified',
     {issueFreshGrant: true}, {coverage_complete: false}));
 }
@@ -441,7 +485,7 @@ async function withExperiments<T>(repo: string, body: (trial: <R>(fn: (t: Trial)
     fs.mkdirSync(seed);
     const copyFile = (file: string) => {
       const relative = nodePath.relative(root, file);
-      if (relative.split(nodePath.sep).some(s => skipped.has(s))) return;
+      if (relative.split(nodePath.sep).some(s => skipped.has(s) || s.startsWith('.env'))) return;
       const stat = fs.lstatSync(file, { throwIfNoEntry: false });
       if (!stat || (!stat.isFile() && !stat.isSymbolicLink())) return;
       const dest = nodePath.join(seed, relative);
@@ -565,7 +609,7 @@ function checkedDiagnostic(receipt: Diagnostic, harnessRoot: string): Diagnostic
 async function matchEvidence(pattern: string, text: string, trial: Trial): Promise<number | null> {
   // Time-bound candidate-supplied regexes independently of the parent event loop.
   const script = 'const [p,s]=JSON.parse(require("node:fs").readFileSync(0,"utf8"));const m=new RegExp(p,"m").exec(s);console.log(m?.[0]?.length ? m.index : -1)';
-  const r = await runCommand([process.execPath, '-e', script], { ...trial,
+  const r = await runSandboxedCommand([process.execPath, '-e', script], { ...trial,
     timeoutMs: 1500, input: JSON.stringify([pattern, text]) });
   const i = Number(r.stdout.trim());
   return r.exitCode === 0 && Number.isInteger(i) && i >= 0 ? i : null;
@@ -588,7 +632,7 @@ export async function runInterrogate(repoRoot: string, harnessRoot: string, cand
         const path = nodePath.join(t.cwd, test);
         const exists = fs.statSync(path, { throwIfNoEntry: false })?.isFile();
         if (!exists || !fs.realpathSync(path).startsWith(fs.realpathSync(t.cwd) + nodePath.sep)) return null;
-        const result = await runCommand([process.execPath, '--permission', '--allow-fs-read=' + t.cwd,
+        const result = await runSandboxedCommand([process.execPath, '--permission', '--allow-fs-read=' + t.cwd,
           '--allow-fs-write=' + t.cwd, '--test-isolation=none', '--test', '--', test], { ...t, timeoutMs: 60_000 });
         const out = scrubSecrets((result.stdout + '\n' + result.stderr).trim())
           .replace(/(["']?(?:password|passwd|secret|token|api[_-]?key)["']?\s*[=:]\s*)(["'])([^"'\r\n]*)\2/gi, '$1$2[REDACTED]$2');
@@ -771,13 +815,50 @@ const modelFamily = (name: unknown): string | undefined => {
   return undefined;
 };
 
+function corroboratesReview(root: string, review: AuditFields | undefined, expected: string[]) {
+  if (!review || !auditObject(review.response) || review.response.verdict !== 'PASS' ||
+      review.response.decisions_tsv_sha256 !== review.decisions_tsv_sha256 ||
+      !Array.isArray(review.response.findings) || review.response.findings.length !== 0 ||
+      !Array.isArray(review.response.checked_evidence) || jcsSha256(review.response.checked_evidence) !== jcsSha256(expected) ||
+      typeof review.implementation_session !== 'string' || !review.implementation_session.trim() ||
+      typeof review.reviewer_session !== 'string' || !review.reviewer_session.trim() ||
+      review.reviewer_session === review.implementation_session || typeof review.reviewer_session_path !== 'string' ||
+      !review.reviewer_session_path.endsWith('.jsonl')) return false;
+  const log = auditLocal(root,review.reviewer_session_path);
+  if (!fs.statSync(log,{throwIfNoEntry:false})?.isFile() || nodePath.basename(fs.realpathSync(log)).startsWith('.env')) return false;
+  const bytes = fs.readFileSync(log);
+  if (sha256Hex(bytes) !== review.reviewer_session_sha256) return false;
+  const digest = jcsSha256(review.response);
+  let sawSession = false;
+  let sawVerdict = false;
+  const inspect = (v: unknown): void => {
+    if (typeof v === 'string') {
+      if (v === review.reviewer_session) sawSession = true;
+      if (v.trimStart().startsWith('{')) {
+        try { if (jcsSha256(JSON.parse(v)) === digest) sawVerdict = true; } catch { /* Free-form model event. */ }
+      }
+    } else if (v && typeof v === 'object') {
+      if (auditObject(v) && v.verdict === 'PASS' && jcsSha256(v) === digest) sawVerdict = true;
+      for (const child of Object.values(v)) inspect(child);
+    }
+  };
+  try {
+    for (const line of bytes.toString('utf8').trim().split('\n')) inspect(JSON.parse(line));
+  } catch { return false; }
+  return sawSession && sawVerdict;
+}
+
 export function runKetchup(repoRoot: string, changeId: string, opts: { reviewerModel?: string; transcriptPath?: string } = {}): TrailAuditReceipt {
+  return auditTrail(repoRoot, changeId, opts, true);
+}
+
+function auditTrail(repoRoot: string, changeId: string, opts: { reviewerModel?: string; transcriptPath?: string }, persist: boolean): TrailAuditReceipt {
   auditRequire(/^CHG-[0-9]{3,}$/.test(changeId), 'expected CHG-NNN');
   const dir = auditLocal(repoRoot, 'changes/' + changeId);
   const ledger = auditLocal(repoRoot, nodePath.join(dir, 'decisions.tsv'));
   auditRequire(fs.existsSync(ledger), 'decisions.tsv is missing');
   const transcriptPath = auditLocal(repoRoot, opts.transcriptPath ?? nodePath.join(dir, 'transcript.jsonl'));
-  auditRequire(!opts.transcriptPath || fs.existsSync(transcriptPath), 'transcript does not exist');
+  auditRequire(!opts.transcriptPath || (fs.statSync(transcriptPath,{throwIfNoEntry:false})?.isFile() && !nodePath.basename(fs.realpathSync(transcriptPath)).startsWith('.env')), 'transcript does not exist or is not a permitted file');
   return withChangeLock(repoRoot, changeId, () => {
     const bytes = fs.readFileSync(ledger);
     const lines = bytes.toString('utf8').split('\n');
@@ -857,7 +938,9 @@ export function runKetchup(repoRoot: string, changeId: string, opts: { reviewerM
       const reviewer = modelFamily(review?.reviewer_model);
       const author = modelFamily(review?.implementation_model);
       if (!reviewer || !author) flag('missing model attribution bound to the audited decision digest');
-      else if (author === reviewer) {
+      else if (!corroboratesReview(repoRoot,review,rows.map(row => row.phase === 'arena' ? 'arena:'+sha256Hex(row.evidence) : row.evidence))) {
+        flag('reviewer session does not corroborate a passing review of all decision evidence');
+      } else if (author === reviewer) {
         let allowSingle = false;
         const manifest = auditLocal(repoRoot, 'forge-manifest.json');
         if (fs.existsSync(manifest)) allowSingle = JSON.parse(fs.readFileSync(manifest, 'utf8')).runtime?.allowSingleVendorFallback === true;
@@ -866,9 +949,29 @@ export function runKetchup(repoRoot: string, changeId: string, opts: { reviewerM
       } else receipt.audit_status = 'VERIFIED';
       if (receipt.audit_status !== 'UNAUDITED') receipt.audited_run_ids = ids;
     }
-    writeReplacement(auditLocal(repoRoot, nodePath.join(dir, 'trail-audit.json')), JSON.stringify(receipt, null, 2) + '\n');
+    if (persist) {
+      const location = auditLocal(repoRoot, nodePath.join(dir,'trail-audit-input.json'));
+      const binding = {transcript:rel(fs.realpathSync(repoRoot),transcriptPath),decisions_tsv_sha256:receipt.decisions_tsv_sha256};
+      writeReplacement(location,JSON.stringify(binding)+'\n');
+      writeReplacement(auditLocal(repoRoot, nodePath.join(dir, 'trail-audit.json')), JSON.stringify(receipt, null, 2) + '\n');
+    }
     return receipt;
   });
+}
+
+export function validateDeliveryAudit(root: string, run: WorkflowRun) {
+  const file = auditLocal(root, nodePath.join('changes', checkedId(run.change_id), 'trail-audit.json'));
+  const reject = (): never => { throw new ForgeError('TRAIL_AUDIT_REQUIRED', 2, 'Refresh ketchup for this decision trail before delivery'); };
+  if (!fs.existsSync(file)) return reject();
+  const recorded: TrailAuditReceipt = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const pointer = auditLocal(root,nodePath.join('changes',run.change_id,'trail-audit-input.json'));
+  const binding = fs.existsSync(pointer) ? JSON.parse(fs.readFileSync(pointer,'utf8')) : undefined;
+  if (binding && (typeof binding.transcript !== 'string' || binding.decisions_tsv_sha256 !== recorded.decisions_tsv_sha256)) return reject();
+  const fresh = auditTrail(root, run.change_id, {reviewerModel: recorded.reviewed_by_model,transcriptPath:binding?.transcript}, false);
+  if (!['VERIFIED', 'DEGRADED_SINGLE_VENDOR'].includes(fresh.audit_status) || !fresh.audited_run_ids.includes(run.run_id) ||
+      !fresh.verified_rows || !fresh.transcript_sha256 ||
+      jcsSha256({...fresh, audited_at: recorded.audited_at}) !== jcsSha256(recorded)) return reject();
+  return recorded;
 }
 
 const wfiBodyKeys = ['category', 'promotion_tier', 'recurrence_evidence', 'proposal', 'rollback_plan'];

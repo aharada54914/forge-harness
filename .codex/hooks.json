@@ -6,8 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node --disallow-code-generation-from-strings /Users/jrmag/forge-harness/.forge/hooks/entry.mjs --host codex --cwd /Users/jrmag/forge-harness",
-            "commandWindows": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JgAgACcALwBVAHMAZQByAHMALwBqAHIAbQBhAGcALwAuAG4AdgBtAC8AdgBlAHIAcwBpAG8AbgBzAC8AbgBvAGQAZQAvAHYAMgA2AC4AMQAzAC4AMQAvAGIAaQBuAC8AbgBvAGQAZQAnACAAJwAtAC0AZABpAHMAYQBsAGwAbwB3AC0AYwBvAGQAZQAtAGcAZQBuAGUAcgBhAHQAaQBvAG4ALQBmAHIAbwBtAC0AcwB0AHIAaQBuAGcAcwAnACAAJwAvAFUAcwBlAHIAcwAvAGoAcgBtAGEAZwAvAGYAbwByAGcAZQAtAGgAYQByAG4AZQBzAHMALwAuAGYAbwByAGcAZQAvAGgAbwBvAGsAcwAvAGUAbgB0AHIAeQAuAG0AagBzACcAIAAnAC0ALQBoAG8AcwB0ACcAIAAnAGMAbwBkAGUAeAAnACAAJwAtAC0AYwB3AGQAJwAgACcALwBVAHMAZQByAHMALwBqAHIAbQBhAGcALwBmAG8AcgBnAGUALQBoAGEAcgBuAGUAcwBzACcAOwAgAGUAeABpAHQAIAAkAEwAQQBTAFQARQBYAEkAVABDAE8ARABFAA==",
+            "command": "/Users/jrmag/forge-harness/.forge/bin/forge-fast hook --host codex --cwd /Users/jrmag/forge-harness",
+            "commandWindows": "powershell.exe -NoProfile -NonInteractive -Command \"& node '.forge/hooks/entry.mjs' --host codex --cwd .; exit $LASTEXITCODE\"",
             "onFailure": "block",
             "timeout": 10,
             "_forgeManaged": true

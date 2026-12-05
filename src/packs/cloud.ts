@@ -1,6 +1,6 @@
 // pack-cloud: cloud-intent validation, IaC / OIDC trust-policy lint, local synth, schema-valid
 // forge-cloud-receipt/v1 emission and the 4-job (synth / attest / preview / apply) CI workflow.
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -13,6 +13,7 @@ import {
   nowIso,
   rel,
   runCommand,
+  runSandboxedCommand,
   scrubReceipt,
   writeAtomic,
   schemaErrors,
@@ -310,12 +311,14 @@ const atLeast = (v: readonly number[], min: readonly number[]): boolean => {
 const azCliFinding = async (opts: CloudOptions): Promise<Finding | null> => {
   let version = opts.azCliVersion;
   if (!version && which('az')) {
-    const r = await runCommand(['az', 'version', '--output', 'json'], { cwd: tmpdir(), timeoutMs: 30_000 });
+    const temp = mkdtempSync(join(tmpdir(), 'forge-az-version-'));
     try {
-      version = (JSON.parse(r.stdout) as Record<string, string>)['azure-cli'];
-    } catch {
-      version = undefined;
-    }
+      const r = await runSandboxedCommand(['az', 'version', '--output', 'json'], { cwd: temp, isolatedInputs: true, timeoutMs: 30_000 });
+      if (r.exitCode === 0) {
+        try { version = (JSON.parse(r.stdout) as Record<string, string>)['azure-cli']; }
+        catch { version = undefined; }
+      }
+    } finally { rmSync(temp, { recursive: true, force: true }); }
   }
   if (!version)
     return cf(
@@ -343,6 +346,7 @@ const sourceFiles = (root: string): string[] => {
     .split('\0')
     .filter(Boolean)
     .map((f) => {
+      if (f.split('/').some(part => part.startsWith('.env'))) throw new Error('Tracked environment paths cannot be cloud inputs.');
       const path = resolve(root, f);
       if (!lstatSync(path).isFile() || realpathSync(path) !== path) throw new Error('Unsupported non-regular cloud input: ' + f);
       return path;
@@ -365,52 +369,33 @@ const evidenceDirectory = (root: string, directory: string): void => {
 };
 
 const synth = async (repoRoot: string, intent: CloudIntent): Promise<SynthOutcome> => {
-  if (process.platform !== 'linux' || !existsSync('/usr/bin/bwrap'))
-    return { state: 'tool-absent', detail: 'Linux bubblewrap with private networking is required for local synthesis', outputs: [] };
   const stack = join(repoRoot, intent.stack_path);
-  const temp = mkdtempSync(join(tmpdir(), 'forge-synth-'));
+  const staging = realpathSync(mkdtempSync(join(tmpdir(), 'forge-cloud-inputs-')));
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), 'forge-synth-')));
   try {
-    const mounts = ['/usr', '/lib', '/lib64', '/bin'].filter(existsSync).flatMap((p) => ['--ro-bind', p, p]);
-    const inputs = sourceFiles(repoRoot).flatMap((p) => ['--ro-bind', p, join('/workspace', rel(repoRoot, p))]);
+    // Synthesize from the same tracked inventory recorded by the receipt. Never expose the original checkout.
+    for (const source of sourceFiles(repoRoot)) {
+      const dest = join(staging, rel(repoRoot, source));
+      mkdirSync(dirname(dest), { recursive: true });
+      copyFileSync(source, dest);
+    }
     const deps = [...new Set([join(stack, 'node_modules'), join(repoRoot, 'node_modules')])].filter(existsSync);
-    if (deps.some((p) => realpathSync(p) !== p)) throw new Error('External node_modules directory.');
-    for (const p of deps) inputs.push('--ro-bind', p, join('/workspace', rel(repoRoot, p)));
-    const cmd = (args: string[]) =>
-      runCommand(
-        [
-          '/usr/bin/bwrap',
-          '--unshare-all',
-          '--die-with-parent',
-          '--new-session',
-          ...mounts,
-          '--dev',
-          '/dev',
-          '--proc',
-          '/proc',
-          '--tmpfs',
-          '/tmp',
-          ...inputs,
-          '--bind',
-          temp,
-          '/out',
-          '--chdir',
-          join('/workspace', intent.stack_path),
-          '--',
-          ...args,
-        ],
-        { cwd: temp, env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C', CDK_DISABLE_VERSION_CHECK: '1' }, timeoutMs: 300000 },
-      );
-    const cdk = deps.map((p) => join(p, 'aws-cdk/bin/cdk')).find(existsSync);
+    for (const source of deps) {
+      if (realpathSync(source) !== source) throw new Error('External node_modules directory.');
+      cpSync(source, join(staging, rel(repoRoot, source)), {
+        recursive: true, verbatimSymlinks: true, filter: path => !basename(path).startsWith('.env'),
+      });
+    }
+    const cwd = join(staging, intent.stack_path);
+    const cdk = deps.map(p => join(staging, rel(repoRoot, p), 'aws-cdk/bin/cdk')).find(existsSync);
     if (intent.iac_owner === 'cdk' && !cdk) return { state: 'tool-absent', detail: 'aws-cdk is not installed', outputs: [] };
-    const commands =
-      intent.iac_owner === 'bicep'
-        ? [
-            ['bicep', 'build', 'main.bicep', '--no-restore', '--outfile', '/out/main.json'],
-            ['bicep', 'lint', 'main.bicep', '--no-restore'],
-          ]
-        : [['node', join('/workspace', rel(repoRoot, cdk!)), 'synth', '--quiet', '--output', '/out']];
-    for (const args of commands) {
-      const r = await cmd(args);
+    if (intent.iac_owner === 'bicep' && !which('bicep')) return { state: 'tool-absent', detail: 'bicep is not installed', outputs: [] };
+    const commands = intent.iac_owner === 'bicep' ? [
+      ['bicep', 'build', 'main.bicep', '--no-restore', '--outfile', join(temp, 'main.json')],
+      ['bicep', 'lint', 'main.bicep', '--no-restore'],
+    ] : [[process.execPath, cdk!, 'synth', '--quiet', '--output', temp]];
+    for (const argv of commands) {
+      const r = await runSandboxedCommand(argv, { cwd, isolatedInputs: true, allowedReadDirs: [staging], allowedWriteDir: temp, timeoutMs: 300_000 });
       if (r.exitCode || r.timedOut || r.truncated)
         return { state: 'failed', detail: 'Isolated synth/lint failed: ' + r.stderr.slice(-400), outputs: [] };
     }
@@ -428,6 +413,7 @@ const synth = async (repoRoot: string, intent: CloudIntent): Promise<SynthOutcom
   } catch (e) {
     return { state: 'failed', detail: String(e), outputs: [] };
   } finally {
+    rmSync(staging, { recursive: true, force: true });
     rmSync(temp, { recursive: true, force: true });
   }
 };

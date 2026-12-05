@@ -3,6 +3,7 @@
 // Verify the installed hook digest before running the CLI in this repository.
 // Any failure denies the tool call (fail-closed); Antigravity always exits 0 with a JSON decision.
 import { readFileSync, writeSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -29,10 +30,17 @@ try {
   const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
   const root = resolve(repo, HARNESS_REL);
   const hook = join(root, 'bin', 'forge-hook.mjs');
-  if (createHash('sha256').update(readFileSync(hook)).digest('hex') !== "27e895a64ed5fc09e6de017d04a7ef958293466e573ed743967fe0564892d3a3") deny('hook script digest mismatch');
+  if (createHash('sha256').update(readFileSync(hook)).digest('hex') !== "90477e42c5f7515112fc69de27662b2eae68778bd4f2aeca910ed4a867e960da") deny('hook script digest mismatch');
   if (args.length !== 4 || args[0] !== '--host' || args[2] !== '--cwd' || resolve(args[3]) !== repo)
     deny('invalid launcher arguments');
   process.chdir(repo);
+  const native = {"path":"/Users/jrmag/forge-harness/.forge/bin/forge-fast","sha":"0b760ef753607cff495dda6b20d1b5b691d0fe475cc95a5d31440c7c03565886"};
+  if (native && process.platform !== 'win32') {
+    if (createHash('sha256').update(readFileSync(native.path)).digest('hex') !== native.sha) deny('native digest mismatch');
+    const child = spawnSync(native.path, ['hook', ...args], { stdio: 'inherit' });
+    if (child.error || child.status === null) deny('native launcher failed');
+    process.exit(child.status);
+  }
   process.argv = [process.execPath, hook, '--host', host];
   await import(pathToFileURL(hook).href);
 } catch (err) {

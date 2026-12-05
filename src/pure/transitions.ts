@@ -50,6 +50,15 @@ const COVERAGE_REQUIRED_STATES: ReadonlySet<WorkflowState> = new Set<WorkflowSta
   'READY_TO_SHIP', 'DELIVERED', 'RECONCILED',
 ]);
 
+/** Named command receipts required by each quality gate. */
+export function requiredGateReceipts(from: WorkflowState, to: WorkflowState, tier: WorkflowRun['risk_tier']): string[] {
+  if (from === 'SPEC_EVALUATING' && to === 'SPEC_APPROVED' && tier !== 'tier-0') return ['eval-spec'];
+  if ((from === 'SELF_CHECKING' && ['EVALUATING', 'READY_TO_SHIP'].includes(to)) ||
+      (from === 'RECONCILING' && to === 'RECONCILED')) return ['verify'];
+  if (from === 'EVALUATING' && to === 'READY_TO_SHIP') return ['verify', 'eval-gate', 'interrogate'];
+  return [];
+}
+
 const SHA1_RE = /^[a-f0-9]{40}$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 

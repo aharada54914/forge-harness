@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { renderStatechart } from '../../src/packs/ddd.ts';
-import { isAuthorizedToProceed, validateExitPredicate } from '../../src/pure/transitions.ts';
+import { isAuthorizedToProceed, requiredGateReceipts, validateExitPredicate } from '../../src/pure/transitions.ts';
 import { evaluatePreToolHook, scanAntiAlibi } from '../../src/security/hook-guard.ts';
 import type { WorkflowRun } from '../../src/contracts.ts';
 
@@ -49,4 +51,79 @@ test('order safety detects each invalid state-machine step', async () => {
 test('order-service source has no unapproved suppression', () => {
   const file = join(fixtures, 'order-service.ts');
   assert.deepEqual(scanAntiAlibi(file, readFileSync(file, 'utf8')), []);
+});
+
+test('native cold fallback rejects malformed Antigravity replies', { skip: process.platform === 'win32' }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-cold-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const binary = join(root, 'forge-fast');
+  const build = spawnSync('cc', ['-std=c11', '-Wall', '-Wextra', '-Werror',
+    '-DFORGE_HARNESS_ROOT=' + JSON.stringify(root), resolve(import.meta.dirname, '../../native/forge-fast.c'), '-o', binary], { encoding: 'utf8' });
+  assert.equal(build.status, 0, build.stderr);
+  mkdirSync(join(root, 'bin'));
+  const script = join(root, 'bin/forge-hook.mjs');
+  const expected = '{"decision":"deny","reason":"hook_fallback_error"}\n';
+  for (const body of [`process.stdout.write('{"decision":"allow"} trailing')`, 'process.exit(1)', 'process.kill(process.pid, "SIGTERM")']) {
+    writeFileSync(script, body);
+    const result = spawnSync(binary, ['hook', '--host', 'antigravity'], { cwd: root, input: '{}', encoding: 'utf8' });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, expected);
+  }
+  cpSync(resolve(import.meta.dirname, '../../bin/forge-hook.mjs'), script);
+  const missingImport = spawnSync(process.execPath, [script, '--host', 'antigravity'], { cwd: root, input: '{}', encoding: 'utf8' });
+  assert.equal(missingImport.status, 0);
+  assert.equal(missingImport.stdout, expected);
+});
+
+test('a type escape in executable TypeScript is reported', () => {
+  assert.ok(scanAntiAlibi('example.ts', 'const value = input as any;')
+    .some(hit => hit.line === 1 && hit.rule === 'ALIBI_SUPPRESSION'));
+});
+
+test('the Tier 2 shipping gate consumes independent interrogation evidence', () => {
+  assert.deepEqual(requiredGateReceipts('EVALUATING', 'READY_TO_SHIP', 'tier-2'), ['verify', 'eval-gate', 'interrogate']);
+});
+
+test('Overdrive retains SPEC_EVALUATING when the review receipt is absent', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'forge-spec-gate-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const command = (executable: string, args: string[]) => spawnSync(executable, args, {
+    cwd, encoding: 'utf8', timeout: 30_000,
+    env: { PATH: process.env.PATH, HOME: cwd, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: '1' },
+  });
+  const forge = (...args: string[]) => command(process.execPath, [resolve(import.meta.dirname, '../../bin/forge.mjs'), ...args, '--json']);
+  assert.equal(command('git', ['init', '--quiet', '-b', 'main']).status, 0);
+  writeFileSync(join(cwd, 'review.mjs'), `
+    console.log(JSON.stringify({
+      role: process.env.FORGE_EVALUATOR_ROLE,
+      review_inputs_sha256: process.env.FORGE_REVIEW_INPUTS_SHA256,
+      verdict: 'PASS',
+      perspectives: Object.fromEntries(['P1','P2','P3','P4','P5','P6'].map(key => [key,'PASS'])),
+    }));
+  `);
+  assert.equal(command('git', ['add', 'review.mjs']).status, 0);
+  assert.equal(command('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    'commit', '-qm', 'baseline', '--allow-empty']).status, 0);
+  const init = forge('init', cwd);
+  assert.equal(init.status, 0, init.stdout + init.stderr);
+  // This fixture runs without a host-owned Codex profile. The three other installed hosts remain active.
+  rmSync(join(cwd, '.codex'), { recursive: true });
+  const result = forge('overdrive', 'Validate review receipt', '--risk-tier', 'tier-2', '--check', 'node --test');
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.equal(JSON.parse(result.stdout).code, 'GATE_EVIDENCE_REQUIRED');
+  const state = JSON.parse(readFileSync(join(cwd, 'changes/CHG-001/state.json'), 'utf8'));
+  assert.equal(state.state, 'SPEC_EVALUATING');
+  const changes = 'changes/CHG-001/';
+  for (const trackedInput of ['change.yaml', 'exit-predicate.json']) {
+    assert.equal(command('git', ['check-ignore', '--quiet', changes + trackedInput]).status, 1);
+  }
+  for (const output of ['state.json', 'decisions.tsv', 'evidence/verify.json']) {
+    assert.equal(command('git', ['check-ignore', '--quiet', changes + output]).status, 0);
+  }
+  const evaluate = forge('eval', '--change', 'CHG-001', '--phase', 'spec',
+    '--evaluator-command', 'node review.mjs a', '--evaluator-command', 'node review.mjs b');
+  assert.equal(evaluate.status, 0, evaluate.stdout + evaluate.stderr);
+  const resumed = forge('overdrive', '--resume', 'CHG-001');
+  assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
+  assert.equal(JSON.parse(resumed.stdout).state, 'IMPLEMENTING');
 });

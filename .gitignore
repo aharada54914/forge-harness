@@ -7,3 +7,4 @@ node_modules/
 changes/**/.epochs/
 changes/**/state.lock/
 .DS_Store
+.forge/evidence/

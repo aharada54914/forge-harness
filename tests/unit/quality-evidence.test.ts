@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { chmodSync, symlinkSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import test from 'node:test';
+import { validPerspectiveReview, inCheckCheckout } from '../../src/ledger/quality-evidence.ts';
+import { initChangeLedger, readState } from '../../src/ledger/epoch-store.ts';
+import { computeWorktreeStateDigest } from '../../src/ledger/worktree-digest.ts';
+import { verifyDeliveryTree } from '../../src/overdrive/engine.ts';
+import { requiredGateReceipts } from '../../src/pure/transitions.ts';
+import { sha256Hex } from '../../src/pure/jcs.ts';
+import { date, put, runFixture, sha, tempRepo } from './fixtures.ts';
+
+test('Tier 2 shipping requires verification, gate review and interrogation', () => {
+  assert.deepEqual(requiredGateReceipts('EVALUATING','READY_TO_SHIP','tier-2'),['verify','eval-gate','interrogate']);
+  assert.deepEqual(requiredGateReceipts('SELF_CHECKING','READY_TO_SHIP','tier-0'),['verify']);
+});
+
+test('each evaluator must pass every required perspective against current inputs', () => {
+  for (const [phase, prefix, count] of [['spec','P',6],['gate','G',5]] as const) {
+    const perspectives = Object.fromEntries(Array.from({length:count},(_,i) => [prefix+(i+1),'PASS']));
+    const row = {role:'reviewer-b',review_inputs_sha256:'current',verdict:'PASS',digest_before:'a'.repeat(64),digest_after:'a'.repeat(64),perspectives};
+    assert.ok(validPerspectiveReview(row,row.role,phase,'current'));
+    assert.equal(validPerspectiveReview(row,row.role,phase,'stale'),false);
+    perspectives[prefix+1] = 'FAIL';
+    assert.equal(validPerspectiveReview(row,row.role,phase,'current'),false);
+    delete perspectives[prefix+1];
+    assert.equal(validPerspectiveReview(row,row.role,phase,'current'),false);
+  }
+});
+
+test('reading a committed epoch detects deleted or changed evidence', t => {
+  const root = tempRepo(t);
+  const run = runFixture({state:'SCOPING'});
+  const proof = JSON.stringify({run_id:run.run_id,change_id:run.change_id,head_sha:sha,from:'INIT',phase:'SCOPING'});
+  const digest = sha256Hex(proof);
+  const file = put(root,'changes/CHG-001/evidence/'+digest+'.json',proof);
+  run.history = [{from:'INIT',to:'SCOPING',timestamp:date,actor:'kernel',git_sha:sha,evidence_sha256:digest}];
+  initChangeLedger(root,run);
+  assert.equal(readState(root,run.change_id).state,'SCOPING');
+  writeFileSync(file,proof+' ');
+  assert.throws(()=>readState(root,run.change_id),{code:'EPOCH_CHAIN_BROKEN'});
+  rmSync(file);
+  assert.throws(()=>readState(root,run.change_id),{code:'EPOCH_CHAIN_BROKEN'});
+});
+
+test('each failed verify counts once and retry requires an executed premise probe', t => {
+  const root = tempRepo(t);
+  const git = (...args: string[]) => execFileSync('git', ['-C',root,...args]);
+  const forge = (args: string[], expected = 0) => {
+    const result = spawnSync(process.execPath, [join(import.meta.dirname,'../../bin/forge.mjs'),...args,'--json'], {
+      cwd:root, encoding:'utf8', timeout:30000,
+    });
+    assert.equal(result.status, expected, result.stdout + result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  git('init','-qb','main');
+  git('config','user.name','Fixture');
+  git('config','user.email','test@localhost');
+  put(root,'application.test.js', "require('node:test')('application', () => {});\n");
+  forge(['init',root]);
+  git('add','-A');
+  git('commit','-qm','Fixture');
+  forge(['plan','Execute the project tests','--check','node application.test.js']);
+  git('add','-A');
+  git('commit','-qm','Track the change declaration');
+  const verify = ['verify','--change','CHG-001'];
+  for (const count of [1,2]) {
+    const receipt = forge(verify,2);
+    assert.equal(receipt.failed_gate_id,'gate-calibration');
+    assert.equal(readState(root,'CHG-001').consecutive_same_gate_failures,count);
+  }
+  assert.equal(forge(verify,2).code,'PREMISE_ATTACK_REQUIRED');
+  assert.equal(readState(root,'CHG-001').consecutive_same_gate_failures,2);
+  forge(['diagnose','Recheck gate availability','--attack-premise','--change','CHG-001',
+    '--gate','gate-calibration','--premise','Node can run locally','--probe','node --version']);
+  assert.equal(readState(root,'CHG-001').consecutive_same_gate_failures,0);
+  assert.equal(forge(verify,2).failed_gate_id,'gate-calibration');
+  assert.equal(readState(root,'CHG-001').consecutive_same_gate_failures,1);
+});
+
+test('delivery requires target ancestry, verified tree and clean checkout', async t => {
+  const root = tempRepo(t);
+  const git = (...args: string[]) => execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim();
+  git('init','-qb','main'); git('config','user.name','Test'); git('config','user.email','test@localhost');
+  const file = put(root,'orders','accepted');
+  git('add','.'); git('commit','-qm','verified');
+  const verified = git('rev-parse','HEAD');
+  verifyDeliveryTree(root,verified,'refs/heads/main',verified);
+  assert.throws(()=>verifyDeliveryTree(root,verified,'refs/heads/missing',verified),{code:'UNVERIFIED_MERGE'});
+  await inCheckCheckout(root,verified,new Set(), async cwd => {
+    const before = computeWorktreeStateDigest(cwd);
+    writeFileSync(join(cwd,'orders'),'changed in evaluation');
+    assert.notEqual(computeWorktreeStateDigest(cwd),before);
+    assert.equal(readFileSync(file,'utf8'),'accepted');
+  });
+  writeFileSync(file,'different');
+  assert.throws(()=>verifyDeliveryTree(root,verified,'refs/heads/main',verified),{code:'VERIFY_INCOMPLETE'});
+  git('commit','-qam','different tree');
+  assert.throws(()=>verifyDeliveryTree(root,git('rev-parse','HEAD'),'refs/heads/main',verified),{code:'UNVERIFIED_MERGE'});
+});
+
+
+test('CLI evaluation refuses changed checkouts, stale inputs and split perspectives', t => {
+  const root = tempRepo(t);
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args]);
+  git('init', '-qb', 'main');
+  put(root, 'review.mjs', `
+    import { writeFileSync } from 'node:fs';
+    const mode = process.argv[2];
+    const role = process.env.FORGE_EVALUATOR_ROLE;
+    const keys = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'];
+    if (mode === 'mutate') writeFileSync('review.mjs', 'altered');
+    const assessed = mode === 'half' ? keys.slice(role.endsWith('-a') ? 0 : 3, role.endsWith('-a') ? 3 : 6) : keys;
+    console.log(JSON.stringify({
+      role, verdict: 'PASS',
+      review_inputs_sha256: mode === 'stale' ? 'stale' : process.env.FORGE_REVIEW_INPUTS_SHA256,
+      perspectives: Object.fromEntries(assessed.map(key => [key, 'PASS'])),
+    }));
+  `);
+  git('add', 'review.mjs');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'review fixture');
+  const forge = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, '../../bin/forge.mjs'), ...args, '--json'],
+    { cwd: root, encoding: 'utf8' });
+  const plan = forge('plan', 'Review the order specification', '--change', 'CHG-001', '--risk-tier', 'tier-2', '--check', 'node --test');
+  assert.equal(plan.status, 0, plan.stdout + plan.stderr);
+  const original = readFileSync(join(root, 'review.mjs'));
+  for (const [mode, expected] of [['mutate', 'EVALUATOR_MUTATED_WORKTREE'], ['stale', 'PERSPECTIVE_INCOMPLETE'], ['half', 'PERSPECTIVE_INCOMPLETE']]) {
+    const result = forge('eval', '--phase', 'spec', '--change', 'CHG-001',
+      '--evaluator-command', 'node review.mjs ' + mode + ' a', '--evaluator-command', 'node review.mjs ' + mode + ' b');
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.equal(JSON.parse(result.stdout).code, expected);
+    assert.deepEqual(readFileSync(join(root, 'review.mjs')), original);
+    assert.equal(JSON.parse(readFileSync(join(root, 'changes/CHG-001/evidence/eval-spec.json'), 'utf8')).status, 'BLOCKED');
+  }
+});
+
+test('worktree fingerprint uses file content, executable mode, symlink text and Git metadata without Git on PATH', t => {
+  const root = tempRepo(t);
+  const git = (...args: string[]) => execFileSync('git', ['-C',root,...args]);
+  git('init','-qb','main');
+  const file = put(root,'src/order','1');
+  git('add','.');
+  git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','order');
+  git('pack-refs','--all');
+  const before = computeWorktreeStateDigest(root);
+  const script = "import {computeWorktreeStateDigest as digest} from " +
+    JSON.stringify(new URL('../../src/ledger/worktree-digest.ts',import.meta.url).href) + ";console.log(digest(process.cwd()))";
+  const child = spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:root,env:{...process.env,PATH:''},encoding:'utf8'});
+  assert.equal(child.stdout.trim(),before,child.stderr);
+  assert.equal(computeWorktreeStateDigest(join(root,'src')),before);
+  writeFileSync(file,'2');
+  assert.notEqual(computeWorktreeStateDigest(root),before);
+  writeFileSync(file,'1');
+  const added = put(root,'new','1');
+  assert.notEqual(computeWorktreeStateDigest(root),before);
+  rmSync(added);
+  assert.equal(computeWorktreeStateDigest(root),before);
+  if (process.platform !== 'win32') {
+    chmodSync(file,0o755);
+    assert.notEqual(computeWorktreeStateDigest(root),before);
+    chmodSync(file,0o644);
+    symlinkSync('src/order',added);
+    const linked = computeWorktreeStateDigest(root);
+    rmSync(added);
+    symlinkSync('missing',added);
+    assert.notEqual(computeWorktreeStateDigest(root),linked);
+    rmSync(added);
+  }
+  rmSync(file);
+  assert.notEqual(computeWorktreeStateDigest(root),before);
+});

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -77,5 +77,34 @@ test('PreToolUse decision matrix, 20 policy denials and 20 allowed controls acro
   }
   if (process.platform !== 'win32') {
     assert.equal(command('daemon', 'status').requests - start, HOSTS.length * samples.length + 1, 'every native decision reached the server');
+  }
+});
+
+test('the commands registered by init enforce all four host protocols', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'forge registered hooks '));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const init = spawnSync(process.execPath, [cli, 'init', cwd, '--json'], { cwd, encoding: 'utf8' });
+  assert.equal(init.status, 0, init.stdout + init.stderr);
+  const config = (path: string) => JSON.parse(readFileSync(join(cwd, path), 'utf8'));
+  const codex = config('.codex/hooks.json').hooks.PreToolUse[0].hooks[0];
+  const copilot = config('.github/hooks/forge-hooks.json').hooks.preToolUse[0];
+  const windows = process.platform === 'win32';
+  assert.match(codex.commandWindows, /powershell\.exe -NoProfile -NonInteractive -Command .*entry\.mjs.*exit \$LASTEXITCODE/);
+  const commands = {
+    'claude-code': config('.claude/settings.json').hooks.PreToolUse[0].hooks[0].command,
+    codex: windows ? codex.commandWindows : codex.command,
+    copilot: windows ? copilot.powershell : copilot.bash,
+    antigravity: config('.agents/hooks.json')['forge-guard'].PreToolUse[0].command,
+  };
+  for (const host of HOSTS) {
+    const command = commands[host];
+    if (!windows) assert.match(command, /\.forge\/bin\/forge-fast/);
+    for (const sample of [ALLOW_CASES[0], DENY_CASES[0]]) {
+      const shell = windows ? (host === 'copilot' ? 'powershell.exe' : 'cmd.exe') : '/bin/sh';
+      const args = windows ? (host === 'copilot' ? ['-NoProfile', '-Command', command] : ['/d', '/s', '/c', command]) : ['-c', command];
+      const child = spawnSync(shell, args, { cwd, input: encodePolicyCase(host, sample), encoding: 'utf8', timeout: 15000 });
+      assert.equal(child.error, undefined);
+      assert.equal(parseHostDecision(host, child.status, child.stdout), sample.code === 'ALLOW' ? 'allow' : 'deny');
+    }
   }
 });

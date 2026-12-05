@@ -2,6 +2,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { GUARDED_TOOLS, verifyHookRegistration } from '../hostgen/sync.ts';
+import { activeWaiver, isScannableSource, scanAntiAlibi } from './anti-alibi.ts';
+export { scanAntiAlibi } from './anti-alibi.ts';
 import { parseYaml } from '../packs/yaml.ts';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -306,45 +308,18 @@ const testDeletion = (target: string): Violation => ({
 // Anti-Alibi (specs/05 §6, specs/01 §5.2)
 // ---------------------------------------------------------------------------------------------------
 
-const SOURCE_EXT =
-  /\.(?:[cm]?[jt]sx?|py|go|rs|java|kts?|cs|rb|php|swift|c|cc|cpp|cxx|h|hpp|m|mm|scala|vue|svelte|sh|bash|zsh|ps1|psm1|sql|lua|dart)$/i;
-const SUPPRESSIONS: readonly RegExp[] = [
-  /@ts-(?:ignore|expect-error|nocheck)\b/,
-  /\beslint-disable(?:-next-line|-line)?\b/,
-  /\bbiome-ignore\b/,
-  /#\s*noqa\b/i,
-  /#\s*type:\s*ignore\b/,
-];
-const ALIBI_WORDS =
-  /\b(?:hack|hacky|workaround|work-around|kludge|quick[- ]?fix|temp(?:orary)?\s+(?:fix|hack|workaround|patch))\b|一時的|とりあえず|暫定対応|テストが通らない/i;
-const COMMENT_TAIL = /(?:^|\s)(?:\/\/+|\/\*+|\*|#|--|<!--)\s*(.*)$/;
-
-export function scanAntiAlibi(filePath: string, content: string): Array<{ line: number; rule: string; excerpt: string }> {
-  if (!SOURCE_EXT.test(filePath)) return [];
-  const findings: Array<{ line: number; rule: string; excerpt: string }> = [];
-  content.split(/\r?\n/).forEach((text, i) => {
-    const excerpt = text.trim().slice(0, 160);
-    if (SUPPRESSIONS.some((re) => re.test(text))) {
-      findings.push({ line: i + 1, rule: 'ALIBI_SUPPRESSION', excerpt });
-      return;
-    }
-    const comment = COMMENT_TAIL.exec(text);
-    if (comment && ALIBI_WORDS.test(comment[1])) findings.push({ line: i + 1, rule: 'ALIBI_COMMENT', excerpt });
+/** Existing violations are matched once each. A waiver must identify a location in the complete file. */
+function alibiViolation(rel: string, added: string, preexisting: string, ctx: GuardContext, fullFile = false): Violation | undefined {
+  const pending = scanAntiAlibi(rel, added);
+  if (!pending.length) return undefined;
+  const old = scanAntiAlibi(rel, preexisting);
+  const waivers = fullFile ? JSON.parse(readFileCached(path.join(ctx.cwd, '.forge', 'waivers.json')) ?? '[]') : [];
+  const finding = pending.find(f => {
+    const i = old.findIndex(prior => prior.rule === f.rule && prior.excerpt === f.excerpt);
+    if (i < 0) return !activeWaiver(waivers, rel, f);
+    old.splice(i, 1);
+    return false;
   });
-  return findings;
-}
-
-/** Flags only lines that are new relative to `preexisting` and not in .forge/approved-suppressions.json. */
-function alibiViolation(rel: string, added: string, preexisting: string, ctx: GuardContext): Violation | undefined {
-  const old = new Set(preexisting.split(/\r?\n/).map((l) => l.trim().slice(0, 160)));
-  const approved = approvedEntries(ctx, 'approved-suppressions.json');
-  const finding = scanAntiAlibi(rel, added).find(
-    (f) =>
-      !old.has(f.excerpt) &&
-      !approved.some(
-        (e) => typeof e.path === 'string' && normalizePath(e.path, { ...ctx, toolCwd: ctx.cwd }) === rel && (e.rule === undefined || e.rule === f.rule),
-      ),
-  );
   if (!finding) return undefined;
   const suppression = finding.rule === 'ALIBI_SUPPRESSION';
   return {
@@ -398,7 +373,7 @@ function checkPatch(text: string, ctx: GuardContext): Violation | undefined {
     if (label) return tamper(label, rel);
     if ((f.op !== 'add' || fs.existsSync(targetPath(f.file, ctx))) && TEST_FILE.test(rel) && !testDeletionApproved(rel, ctx)) return testDeletion(rel);
     if (f.added.length) {
-      const v = alibiViolation(rel, f.added.join('\n'), f.removed.join('\n'), ctx);
+      const v = alibiViolation(rel, f.added.join('\n'), f.removed.join('\n'), ctx, f.op === 'add');
       if (v) return v;
     }
   }
@@ -829,7 +804,7 @@ function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation 
     }
     const sourceTarget = redirectTargets(variant)
       .map((t) => normalizePath(t, ctx))
-      .find((t) => SOURCE_EXT.test(t));
+      .find((t) => isScannableSource(t));
     if (sourceTarget) {
       const v = alibiViolation(sourceTarget, variant, '', ctx);
       if (v) return v;
@@ -924,8 +899,10 @@ function checkFileTool(call: NormalizedCall, ctx: GuardContext): Violation | und
   const added = contents.join('\n');
   if (!added || paths.length === 0) return undefined;
   let previous = [...stringsAt(call.args, OLD_CONTENT_KEYS), ...edits.flatMap((e) => stringsAt(e, OLD_CONTENT_KEYS))].join('\n');
-  if (!previous) previous = readFileCached(targetPath(paths[0], ctx)) ?? '';
-  return alibiViolation(normalizePath(paths[0], ctx), added, previous, ctx);
+  if (!isScannableSource(normalizePath(paths[0], ctx))) return undefined;
+  const fullFile = !previous && !edits.length;
+  if (fullFile) previous = readFileCached(targetPath(paths[0], ctx)) ?? '';
+  return alibiViolation(normalizePath(paths[0], ctx), added, previous, ctx, fullFile);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1153,15 +1130,6 @@ const CREDENTIAL_CHECKS: ReadonlyArray<[string, (v: string) => boolean]> = [
   ['AWS_PROFILE', (v) => v.trim() !== '' && v.trim() !== 'forge-ro'],
 ];
 
-function parseDotEnv(text: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
-    if (m) out.set(m[1], m[2].replace(/^(["'])(.*)\1$/, '$2'));
-  }
-  return out;
-}
-
 export function runIsolationPreflight(
   cwd: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -1181,18 +1149,19 @@ export function runIsolationPreflight(
     const v = env[name];
     if (v !== undefined && live(v)) issues.push(`UNISOLATED_LIVE_CREDENTIALS: ${name} in process environment`);
   }
-  let envFiles: string[] = [];
-  try {
-    envFiles = fs.readdirSync(cwd).filter((n) => /^\.env(\..+)?$/.test(n) && !/\.(example|sample|template|dist)$/.test(n));
-  } catch {
-    envFiles = [];
+  // ls-files reads Git's index. It does not open the working files, even for symbolic links.
+  const tracked = spawnSync('git', ['ls-files', '-z', '--', '.env*', ':(glob)**/.env*'], {
+    cwd, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (tracked.status === 0) {
+    for (const file of tracked.stdout.split('\0').filter(Boolean))
+      issues.push('UNISOLATED_LIVE_CREDENTIALS: tracked environment file ' + file);
+  } else if (fs.existsSync(path.join(cwd, '.git')) || tracked.error) {
+    issues.push('ISOLATION_CHECK_INCOMPLETE: cannot inspect the Git index');
   }
-  for (const file of envFiles.sort()) {
-    const vars = parseDotEnv(fs.readFileSync(path.join(cwd, file), 'utf8'));
-    for (const [name, live] of CREDENTIAL_CHECKS) {
-      const v = vars.get(name);
-      if (v !== undefined && live(v)) issues.push(`UNISOLATED_LIVE_CREDENTIALS: ${name} in ${file}`);
-    }
+  if (issues.some(i => i.includes('in process environment'))) {
+    for (const file of fs.readdirSync(cwd).filter(name => name.startsWith('.env')))
+      issues.push('UNISOLATED_LIVE_CREDENTIALS: environment file present with active credentials: ' + file);
   }
 
   return { ok: issues.length === 0, code: issues[0]?.split(':')[0], issues };

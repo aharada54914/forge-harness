@@ -6,15 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-            "args": [
-              "--disallow-code-generation-from-strings",
-              "/Users/jrmag/forge-harness/.forge/hooks/entry.mjs",
-              "--host",
-              "claude-code",
-              "--cwd",
-              "/Users/jrmag/forge-harness"
-            ],
+            "command": "/Users/jrmag/forge-harness/.forge/bin/forge-fast hook --host claude-code --cwd /Users/jrmag/forge-harness",
             "onFailure": "block",
             "timeout": 10,
             "_forgeManaged": true

@@ -1,7 +1,7 @@
 {
   "project": "/private/tmp/forge-pilot-order-app",
-  "previous_project": "/tmp/forge-pilot-order-app.previous-dCkgBy",
-  "started_at": "2026-12-05T10:54:29.806Z",
+  "previous_project": "/tmp/forge-pilot-order-app.previous-my4hkD",
+  "started_at": "2026-12-05T11:52:34.826Z",
   "steps": [
     {
       "argv": [
@@ -140,18 +140,27 @@
     },
     {
       "argv": [
-        "git",
-        "rev-parse",
-        "HEAD"
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "domain",
+        "validate",
+        "--json"
       ],
       "status": 0
     },
     {
       "argv": [
-        "git",
-        "switch",
-        "-qc",
-        "feature/order-pricing"
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/examples/pilot-trial/domain-review.ts",
+        "domain-reviewer-a"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/examples/pilot-trial/domain-review.ts",
+        "domain-reviewer-b"
       ],
       "status": 0
     },
@@ -160,7 +169,7 @@
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
         "/Users/jrmag/forge-harness/bin/forge.mjs",
         "domain",
-        "validate",
+        "review",
         "--json"
       ],
       "status": 0
@@ -184,39 +193,9 @@
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
         "/Users/jrmag/forge-harness/bin/forge.mjs",
-        "interrogate",
-        "--findings",
-        "experiments/findings.json",
-        "--json"
-      ],
-      "status": 1
-    },
-    {
-      "argv": [
-        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/Users/jrmag/forge-harness/bin/forge.mjs",
-        "arena",
-        "Which implementation charges for each purchased unit?",
-        "--candidates",
-        "experiments/candidates.json",
-        "--json"
-      ],
-      "status": 0
-    },
-    {
-      "argv": [
-        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "experiments/repair.mjs"
-      ],
-      "status": 0
-    },
-    {
-      "argv": [
-        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/Users/jrmag/forge-harness/bin/forge.mjs",
-        "interrogate",
-        "--findings",
-        "experiments/findings.json",
+        "domain",
+        "lock",
+        "--overdrive",
         "--json"
       ],
       "status": 0
@@ -234,7 +213,119 @@
         "git",
         "commit",
         "-qm",
-        "Price all order lines and model order fulfillment"
+        "Capture order model and failing quantity baseline"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "switch",
+        "-qc",
+        "feature/order-pricing"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "overdrive",
+        "Charge each purchased order unit and reject invalid quantities.",
+        "--change",
+        "CHG-001",
+        "--risk-tier",
+        "tier-2",
+        "--check",
+        "node --test test/order.test.ts",
+        "--json"
+      ],
+      "status": 2
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "eval",
+        "--phase",
+        "spec",
+        "--change",
+        "CHG-001",
+        "--evaluator-command",
+        "node experiments/evaluate.mjs spec examples",
+        "--evaluator-command",
+        "node experiments/evaluate.mjs spec properties",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "overdrive",
+        "--resume",
+        "CHG-001",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "arena",
+        "Which implementation charges for each purchased unit?",
+        "--candidates",
+        "experiments/candidates.json",
+        "--change",
+        "CHG-001",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "interrogate",
+        "--change",
+        "CHG-001",
+        "--findings",
+        "experiments/findings.json",
+        "--json"
+      ],
+      "status": 1
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "experiments/repair.mjs"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "add",
+        "-A"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "commit",
+        "-qm",
+        "Charge for all purchased units"
       ],
       "status": 0
     },
@@ -251,14 +342,106 @@
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
         "/Users/jrmag/forge-harness/bin/forge.mjs",
         "overdrive",
-        "Charge each purchased order unit and reject invalid quantities.",
-        "--change",
+        "--resume",
         "CHG-001",
-        "--check",
-        "node --test test/order.test.ts",
+        "--json"
+      ],
+      "status": 2
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "unblock",
+        "CHG-001",
+        "--reverify",
         "--json"
       ],
       "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "gate-calibration",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "verify",
+        "--change",
+        "CHG-001",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "overdrive",
+        "--resume",
+        "CHG-001",
+        "--json"
+      ],
+      "status": 2
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "eval",
+        "--phase",
+        "gate",
+        "--change",
+        "CHG-001",
+        "--evaluator-command",
+        "node experiments/evaluate.mjs gate examples",
+        "--evaluator-command",
+        "node experiments/evaluate.mjs gate properties",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "interrogate",
+        "--change",
+        "CHG-001",
+        "--findings",
+        "experiments/findings.json",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "overdrive",
+        "--resume",
+        "CHG-001",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "overdrive",
+        "--resume",
+        "CHG-001",
+        "--irreversible",
+        "--json"
+      ],
+      "status": 2
     },
     {
       "argv": [
@@ -284,6 +467,35 @@
         "/Users/jrmag/forge-harness/bin/forge.mjs",
         "daemon",
         "stop",
+        "--json"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "log",
+        "--all",
+        "--format=%H %P %s"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "git",
+        "show",
+        "HEAD:src/order.ts"
+      ],
+      "status": 0
+    },
+    {
+      "argv": [
+        "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
+        "/Users/jrmag/forge-harness/bin/forge.mjs",
+        "ketchup",
+        "CHG-001",
+        "--reviewer-model",
+        "gpt-6.2-sol",
         "--json"
       ],
       "status": 0
@@ -331,6 +543,10 @@
         "overdrive",
         "--resume",
         "CHG-001",
+        "--merged-sha",
+        "d1576807b8e905e38ec43f2a143f210faedef58c",
+        "--target-branch",
+        "main",
         "--json"
       ],
       "status": 0
@@ -348,7 +564,7 @@
       "argv": [
         "git",
         "show",
-        "fa2d087144e38d0cee31440cd7bc33dd10074bf6:src/order.ts"
+        "HEAD:src/order.ts"
       ],
       "status": 0
     },
@@ -416,9 +632,11 @@
     ".github/hooks/forge-hooks.json",
     ".agents/hooks.json"
   ],
-  "codex_trusted_hook": "sha256:2f74924d16a88764de41ab30bcfb3bac6bccdb230510e65f33a9bd848872aa82",
+  "codex_trusted_hook": "sha256:03932f1ebba06b07df00f75b3e3cbe4bed22020f268d849c1b92b91417790533",
+  "activeHookLauncher": "native-c",
   "domain": {
     "tier": "full",
+    "lock": "Verified-Locked",
     "checker": "builtin",
     "verdict": "PASS",
     "mutants": [
@@ -463,11 +681,369 @@
       }
     ]
   },
-  "cloud_intents_validated": [
-    "infra/aws/orders/cloud-intent.yaml",
-    "infra/azure/orders/cloud-intent.yaml"
+  "cloud_intent_examples_schema_checked": [
+    "examples/infra/aws/orders/cloud-intent.yaml",
+    "examples/infra/azure/orders/cloud-intent.yaml"
   ],
   "expand_migration": "db/migrations/001_expand_orders.sql",
+  "spec_review": {
+    "phase": "spec",
+    "head_sha": "66d667d1ee70ae83b33e1808fa83dfb2399cb976",
+    "review_inputs_sha256": "bf2efff5730cbec8d1cdb8805bb990511523d58de22e5d9427ba8f0b317bb195",
+    "worktree_digest": "def3d73b35d820f7b2dfff7eb4b00b82886d09780652279e391a7c14cd46070b",
+    "status": "PASS",
+    "exitCode": 0,
+    "evaluators": [
+      {
+        "role": "spec-reviewer-a",
+        "review_inputs_sha256": "bf2efff5730cbec8d1cdb8805bb990511523d58de22e5d9427ba8f0b317bb195",
+        "verdict": "PASS",
+        "perspectives": {
+          "P1": "PASS",
+          "P2": "PASS",
+          "P3": "PASS",
+          "P4": "PASS",
+          "P5": "PASS",
+          "P6": "PASS"
+        },
+        "digest_before": "51bc7d847c712c8eba60b90b054a1ab59ce169d27b033befa332ccd92e0a2b0b",
+        "digest_after": "51bc7d847c712c8eba60b90b054a1ab59ce169d27b033befa332ccd92e0a2b0b"
+      },
+      {
+        "role": "spec-reviewer-b",
+        "review_inputs_sha256": "bf2efff5730cbec8d1cdb8805bb990511523d58de22e5d9427ba8f0b317bb195",
+        "verdict": "PASS",
+        "perspectives": {
+          "P1": "PASS",
+          "P2": "PASS",
+          "P3": "PASS",
+          "P4": "PASS",
+          "P5": "PASS",
+          "P6": "PASS"
+        },
+        "digest_before": "125f15895b7f358ea309c26f684052784d7edc63bc860460f3a423c3e64dd720",
+        "digest_after": "125f15895b7f358ea309c26f684052784d7edc63bc860460f3a423c3e64dd720"
+      }
+    ],
+    "source_command": "eval",
+    "change_id": "CHG-001",
+    "run_id": "run-d4d17bf9-bbea-44b1-b3ad-42e9191192a9",
+    "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
+    "evidence_sha256": "771f42b55f9cc5ff6fa41e0d8ceaab11454835494f91c1deb343b05b27e0167c"
+  },
+  "calibration": {
+    "source_command": "gate-calibration",
+    "status": "PASS",
+    "killed": 13,
+    "total_valid_mutants": 13,
+    "runner_sha256": "cad8bb28167ec0aa1a752948d9330c50adcd9772eb03d8b1b63baa2a09c97d58",
+    "gates": [
+      {
+        "gate_id": "state-transitions",
+        "target_sha256": "56b291d63bf3255473df4ddeca752d052ae00a93e65adb5c234d18fad18c2035",
+        "test_sha256": "4312dce2dcc2865e18554a77feba1a3d6997326ac38afccc80a487f2628434c4",
+        "killed": 3,
+        "total": 3,
+        "mutation_proof_sha256": "e477909e896bc39476bc28c8669c3d8caaa1175152b8d7a4326587982871d29d"
+      },
+      {
+        "gate_id": "hook-guard",
+        "target_sha256": "ce8f949854eba07c45c9e7b8e14c64f271e0beaa823fdc9b2506fb4bcd51a088",
+        "test_sha256": "4312dce2dcc2865e18554a77feba1a3d6997326ac38afccc80a487f2628434c4",
+        "killed": 1,
+        "total": 1,
+        "mutation_proof_sha256": "b781f09da91ed6246a2ef8fbd61be7a2f30785e0c13b50cc930f89c7d67f6280"
+      },
+      {
+        "gate_id": "ledger",
+        "target_sha256": "f2e3cba0bb55d8c503eaa3dd5055fab6644007dc87d150fe2e35ac1ccebb33ad",
+        "test_sha256": "c4d46e08d643a3bf6474d88bf4e260521ffae2c513a51f4d3b2fe28a684c2925",
+        "killed": 1,
+        "total": 1,
+        "mutation_proof_sha256": "5d8f175c28537e9f5649974a8ae3de602c4acd2206bd932e2f0c3f8988ca73db"
+      },
+      {
+        "gate_id": "sql-expand-contract",
+        "target_sha256": "2998b033160384f6cb14aea736c476a76d8ada0ec9784e75c6ad84824683c2cf",
+        "test_sha256": "18742d5d9223cfeae3b35f76cbfe702fbeaaf97383dc52bf912dbf7aa649e60e",
+        "killed": 1,
+        "total": 1,
+        "mutation_proof_sha256": "f53cef36b0dbdd77e13053ba2f6cc8380d908f9d6e52d2a4e08e1b54c26e9e77"
+      },
+      {
+        "gate_id": "ddd-statechart",
+        "target_sha256": "bb0cb0b8452f741e0f1013b5ced264867e2451ddd385c9140bae06baee9500af",
+        "test_sha256": "4312dce2dcc2865e18554a77feba1a3d6997326ac38afccc80a487f2628434c4",
+        "killed": 1,
+        "total": 1,
+        "mutation_proof_sha256": "807510ba9d39032220e891f44b990003effa883429b921c8e5ff6d9110cf7f32"
+      },
+      {
+        "gate_id": "anti-alibi",
+        "target_sha256": "b86a6ca950a35742a90a90e260a7c2dd1e371d2de0c7c2326a3bc498f0176e83",
+        "test_sha256": "4312dce2dcc2865e18554a77feba1a3d6997326ac38afccc80a487f2628434c4",
+        "killed": 2,
+        "total": 2,
+        "mutation_proof_sha256": "707f4dfd3f04ed4343becfb52607f5641f4b6df7a08a3e874515d7b6c4ace5e0"
+      },
+      {
+        "gate_id": "native-launcher",
+        "target_sha256": "c533e4abba475dcce0bb713a62d1616289d3c50c02609a74c9af110b9b4a01ce",
+        "test_sha256": "4312dce2dcc2865e18554a77feba1a3d6997326ac38afccc80a487f2628434c4",
+        "killed": 1,
+        "total": 1,
+        "mutation_proof_sha256": "22bcb19d76adfb6059d69044003f5c293351c03de113b41914be03efb4083aa8"
+      },
+      {
+        "gate_id": "host-registration",
+        "target_sha256": "006ccbd76b07dbce586e801012016b0ac1aa113c0763218a57bd064c4f1ccd38",
+        "test_sha256": "92be33c0e97e8d74ec91dbfaf64351551385ba3882f9c05785e12c73954702e4",
+        "killed": 1,
+        "total": 1,
+        "mutation_proof_sha256": "881eae3a497ecb5a45bfc3c190387f22d3ace61e183830586d24d4b2fa23cb1d"
+      },
+      {
+        "gate_id": "overdrive-evidence",
+        "target_sha256": "108f61fd7c6143487a1f470823c602b05774873bcc27830131289bb09bd12557",
+        "test_sha256": "4312dce2dcc2865e18554a77feba1a3d6997326ac38afccc80a487f2628434c4",
+        "killed": 2,
+        "total": 2,
+        "mutation_proof_sha256": "4823a8f0ba199f52236042db77d603127a2c6ccdb5b2f94fbb65170d2188a500"
+      }
+    ],
+    "trials": [
+      {
+        "id": "governed-approval",
+        "baseline_output_sha256": "b579bac6b28ac4de0d9c1f454452b111d06f02185a0e62465a91ef1cbd8fa030",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "d96c27c4e94cbeb26ba3625997ed017409942061709122c2544de3beb425f4b5"
+      },
+      {
+        "id": "irreversible-door",
+        "baseline_output_sha256": "aa1bacc76014687a1f943d8d6d39a7af68ea0fa1140c354ab29461042aa9ce5f",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "dd9bcc954ac02c7229245a7a938e11130708aa8e0bd734ad0369925f90568f7c"
+      },
+      {
+        "id": "antigravity-transport",
+        "baseline_output_sha256": "3fc9d3d3e3c0811b34ef35ab185904a8e51adc7c9c87ebe082e5fee37483f58a",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "d9a8eae85417bad99ca4c04f4e3d1b88f7672122ad5cb43f0d9c22c1eb5dfb5b"
+      },
+      {
+        "id": "duration-exit",
+        "baseline_output_sha256": "bc0da7b2c98bab901b6711c85b046f2549ef8ae2f95551061f2949eb72584e4b",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "014d44227e1cbb7d25ae1b0d5f19d316961f727e799107ded4459e68c4228bb6"
+      },
+      {
+        "id": "unlinked-epoch",
+        "baseline_output_sha256": "b872cfcb9aa57de578b84830589c8a1b6cb605108379c6986d0239029c037f6e",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "4095d4cfae73ccad79e1f26ab6f195623c37cf19bed4c47eeedafcf3a98598ae"
+      },
+      {
+        "id": "destructive-expand",
+        "baseline_output_sha256": "54ac90fc6c450a46e2a6fe196ed5c081e7524e1181880859f4aab1792a8e7d27",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "af8e05de9d47ae5e2290e494555a6058447bc9b3387b9f734572c8a894dea284"
+      },
+      {
+        "id": "missing-order-invariant",
+        "baseline_output_sha256": "1646585264f2d6e3e383ac4e762c329b7fcb7d5c6597d1ea6fee854e4188f794",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "a8a4c197c10f4b9fe3ae653547b69bb6b954b52aa5761fd38ddc6719c3336abe"
+      },
+      {
+        "id": "suppressed-order-service",
+        "baseline_output_sha256": "fdb66ee4ac1fdab52da9ec6349c972134cabe5d98d9d17846bfeca1053ce8c90",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "b6117e90258339c3d36441569ff8e4a3657d94bd89b8bd7c2a81e63c2d924ee5"
+      },
+      {
+        "id": "invalid-syntax-control",
+        "baseline_output_sha256": "f5e7139b80098ca4d475344a6a8bf659eaee57bdf0ce025fe64524a1283a8ccd",
+        "classification": "INVALID_MUTANT",
+        "exit": 1,
+        "mutant_output_sha256": "3ba712f4c503ad3db4bcdc6a904ef35110a01156023805c49d1e3f4d97aefffb"
+      },
+      {
+        "id": "broken-native-reply",
+        "baseline_output_sha256": "80b2b463798440998fb2697c30537b959beb0356f2fc45d960bd20463beb7dd6",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "dcc4286ed95ec50335bbbc2b30001edd8a8565dece91057627f48fa732346d59"
+      },
+      {
+        "id": "host-missing-fast-launcher",
+        "baseline_output_sha256": "cc36c4b54c073582926d8be86897cce512667ff48bd310d563c07f66ccb0dad2",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "b70e5042ff0f637156e1a24dbba2e7183db419cf192ebad709ecf4e767de6ebc"
+      },
+      {
+        "id": "incomplete-shipping-evidence",
+        "baseline_output_sha256": "e4d52c99774410d448f9cf596d9d808006fbd5e680a157883799d0df95a7164c",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "0091a2969108b53e25da167cd70ce24db89aca33b3a12a5b5ded3e665801dc92"
+      },
+      {
+        "id": "missing-spec-evidence",
+        "baseline_output_sha256": "db747e8d33f01a784bcd2ff20107d8f9e3fa3eac93caa2f65aeee2943b3c6823",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "e3b054209c140ab34c4adfbd8b5a1db2f497efaeb8684c0a42fe3fa1d2eaaa56"
+      },
+      {
+        "id": "unobserved-type-cast",
+        "baseline_output_sha256": "6a2c0f0d4ffc116c2db9fb25ee430b130987488d9d060d72de38a091ae8d2e95",
+        "classification": "KILLED",
+        "exit": 1,
+        "mutant_output_sha256": "03dbcb858bd02fa883502ab39b2d49f0de06c4eab729ca1a785c59e226c0944c"
+      }
+    ],
+    "semantic": 13,
+    "sensitivity": 1
+  },
+  "verify": {
+    "status": "PASS",
+    "exitCode": 0,
+    "checks": [
+      {
+        "name": "manifest",
+        "exitCode": 0,
+        "detail": {
+          "ok": true,
+          "driftedFiles": [],
+          "writtenFiles": []
+        }
+      },
+      {
+        "name": "ledger:CHG-001",
+        "exitCode": 0,
+        "detail": {
+          "state": "SELF_CHECKING",
+          "fencing_token": 6,
+          "spec_refs": 1
+        }
+      },
+      {
+        "name": "comments",
+        "exitCode": 0,
+        "detail": {
+          "files": 6,
+          "findings": []
+        }
+      },
+      {
+        "name": "domain",
+        "exitCode": 0,
+        "detail": {
+          "schema": "forge-diagnostic/v1",
+          "command": "forge domain validate",
+          "source_command": "diagnose",
+          "status": "PASS",
+          "exit_code": 0,
+          "timestamp": "2026-12-05T11:53:01Z",
+          "git_sha": "7381c1da29982186c9cfcb30a53109c716ddb662",
+          "findings": [],
+          "duration_ms": 7,
+          "secrets_scrubbed": true
+        }
+      },
+      {
+        "name": "gate-calibration",
+        "exitCode": 0,
+        "detail": "PASS"
+      },
+      {
+        "name": "test",
+        "gate_id": "check-1",
+        "exitCode": 0,
+        "detail": {
+          "command": "node --test test/order.test.ts",
+          "exit_code": 0,
+          "stdout_sha256": "63cf5518f020064254b4dd6c94d0370dac2b30769b705e417b57a8ff24ca9f8a",
+          "output_sha256": "26850fc298748079c96bf24be7453a303b9e87259e0541f779dc216f2a017a5e"
+        }
+      },
+      {
+        "name": "test",
+        "gate_id": "check-2",
+        "exitCode": 0,
+        "detail": {
+          "command": "npm test",
+          "exit_code": 0,
+          "stdout_sha256": "c84c601175cc619dad3e524ad7a2feb00ca976f4681be318364854f0212cb9e8",
+          "output_sha256": "12d89f3cea5d3ecc1e8fbe9b7534a068037e9f8f3a7bf19dbf31dcb7869aff26"
+        }
+      }
+    ],
+    "code": "VERIFIED",
+    "cached_test_execution": false,
+    "exit_predicate_sha256": "9bd5694045959c4bcc40b87782b1dd9a7f372e27ed9a42c1088d6a6b44fa9b4d",
+    "gate_calibration_sha256": "3e2eb262a29791ca1873caa400ecdbc7521be15f805ed27c700ed64ca943abbc",
+    "gate_calibration_verified": true,
+    "head_sha": "7381c1da29982186c9cfcb30a53109c716ddb662",
+    "worktree_digest": "ad79fbd18096fd17b99e16be17e0bbec325fe1e13f0251929a0da905cb368015",
+    "source_command": "verify",
+    "change_id": "CHG-001",
+    "run_id": "run-d4d17bf9-bbea-44b1-b3ad-42e9191192a9",
+    "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
+    "evidence_sha256": "289bc7dabf38b00c2a8e552329b6817fd3aa60fda605b8a5dc934e4629725cc9"
+  },
+  "gate_review": {
+    "phase": "gate",
+    "head_sha": "7381c1da29982186c9cfcb30a53109c716ddb662",
+    "review_inputs_sha256": "c6cf2ffb8ba4584a91a1ee800bb32974464cea100575043ab83d4a33acbc8e20",
+    "worktree_digest": "ad79fbd18096fd17b99e16be17e0bbec325fe1e13f0251929a0da905cb368015",
+    "status": "PASS",
+    "exitCode": 0,
+    "evaluators": [
+      {
+        "role": "gate-evaluator-a",
+        "review_inputs_sha256": "c6cf2ffb8ba4584a91a1ee800bb32974464cea100575043ab83d4a33acbc8e20",
+        "verdict": "PASS",
+        "perspectives": {
+          "G1": "PASS",
+          "G2": "PASS",
+          "G3": "PASS",
+          "G4": "PASS",
+          "G5": "PASS"
+        },
+        "digest_before": "47a63bd160af9fe34328ae0ba5bee52309a987b5e8d2f63cf9bb5884705606a2",
+        "digest_after": "47a63bd160af9fe34328ae0ba5bee52309a987b5e8d2f63cf9bb5884705606a2"
+      },
+      {
+        "role": "gate-evaluator-b",
+        "review_inputs_sha256": "c6cf2ffb8ba4584a91a1ee800bb32974464cea100575043ab83d4a33acbc8e20",
+        "verdict": "PASS",
+        "perspectives": {
+          "G1": "PASS",
+          "G2": "PASS",
+          "G3": "PASS",
+          "G4": "PASS",
+          "G5": "PASS"
+        },
+        "digest_before": "b0bc3d6efbca4542ca1433c49d1b957f2ee58a92a77a84dd17e73dd2ff62b943",
+        "digest_after": "b0bc3d6efbca4542ca1433c49d1b957f2ee58a92a77a84dd17e73dd2ff62b943"
+      }
+    ],
+    "source_command": "eval",
+    "change_id": "CHG-001",
+    "run_id": "run-d4d17bf9-bbea-44b1-b3ad-42e9191192a9",
+    "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
+    "evidence_sha256": "511628a0e5d2b237c8eb8d65c69aea9e80cf152022fda9d3b997fcbd09668a7e"
+  },
   "arena": {
     "exitCode": 0,
     "winner": "extend-line-price",
@@ -489,7 +1065,7 @@
         "diff_bytes": 433
       }
     ],
-    "decision_trail_path": ".forge/arena/changes/CHG-000/decisions.tsv"
+    "decision_trail_path": "changes/CHG-001/decisions.tsv"
   },
   "interrogate": {
     "before": {
@@ -498,8 +1074,8 @@
       "source_command": "interrogate",
       "status": "FAIL",
       "exit_code": 1,
-      "timestamp": "2026-12-05T10:54:31Z",
-      "git_sha": "a73c48310496045cfca042131848019d190eab4d",
+      "timestamp": "2026-12-05T11:52:50Z",
+      "git_sha": "66d667d1ee70ae83b33e1808fa83dfb2399cb976",
       "dropped_unproven_count": 1,
       "findings": [
         {
@@ -512,13 +1088,19 @@
           "run_proof": {
             "command": "node --test test/order.test.ts",
             "exit_code": 1,
-            "observed_excerpt": "✖ charge for every unit in every line (0.613ms)\n✔ reject nonpositive quantities (0.170541ms)\nℹ tests 2\nℹ suites 0\nℹ pass 1\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 33.921375\n\n✖ failing tests:\n\ntest at test/order.test.ts:5:1\n✖ charge for every unit in every line (0.613ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  395 !== 745\n  \n      at TestContext.<anonymous> (file:///private/tmp/forge-trials-J4U5LD/trial-uyolRw/work/test/order.test.ts:6:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 395,\n    expected: 745,\n    operator: 'strictEqual',\n    diff: 'simple'\n  }",
+            "observed_excerpt": "✖ charge for every unit in every line (0.572292ms)\n✔ reject nonpositive quantities (0.159167ms)\nℹ tests 2\nℹ suites 0\nℹ pass 1\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 32.46475\n\n✖ failing tests:\n\ntest at test/order.test.ts:5:1\n✖ charge for every unit in every line (0.572292ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  395 !== 745\n  \n      at TestContext.<anonymous> (file:///private/tmp/forge-trials-EthZGO/trial-dP7pV6/work/test/order.test.ts:6:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 395,\n    expected: 745,\n    operator: 'strictEqual',\n    diff: 'simple'\n  }",
             "breaks_intent": "Every purchased unit must contribute to the total."
           }
         }
       ],
-      "duration_ms": 247,
-      "secrets_scrubbed": true
+      "duration_ms": 249,
+      "secrets_scrubbed": true,
+      "head_sha": "66d667d1ee70ae83b33e1808fa83dfb2399cb976",
+      "worktree_digest": "f3eb8d4e078579614ba71f823750f5527612d64ba6b78473e61a256a802eff4b",
+      "change_id": "CHG-001",
+      "run_id": "run-d4d17bf9-bbea-44b1-b3ad-42e9191192a9",
+      "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
+      "evidence_sha256": "9e59a12e276fb8e6243dfe5be2c2c2935d207730ac339e4cb95e148a1e305792"
     },
     "after": {
       "schema": "forge-diagnostic/v1",
@@ -526,12 +1108,18 @@
       "source_command": "interrogate",
       "status": "PASS",
       "exit_code": 0,
-      "timestamp": "2026-12-05T10:54:32Z",
-      "git_sha": "a73c48310496045cfca042131848019d190eab4d",
+      "timestamp": "2026-12-05T11:53:03Z",
+      "git_sha": "7381c1da29982186c9cfcb30a53109c716ddb662",
       "dropped_unproven_count": 2,
       "findings": [],
-      "duration_ms": 238,
-      "secrets_scrubbed": true
+      "duration_ms": 248,
+      "secrets_scrubbed": true,
+      "head_sha": "7381c1da29982186c9cfcb30a53109c716ddb662",
+      "worktree_digest": "ad79fbd18096fd17b99e16be17e0bbec325fe1e13f0251929a0da905cb368015",
+      "change_id": "CHG-001",
+      "run_id": "run-d4d17bf9-bbea-44b1-b3ad-42e9191192a9",
+      "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
+      "evidence_sha256": "585572a982e373b99ecade94df622f2826f49249336dcaf902736c20ea64bd0f"
     }
   },
   "boundary_decisions": [
@@ -546,25 +1134,69 @@
       "reason": "IRREVERSIBLE_BOUNDARY_PAUSE: psql connection to non-local host prod-db.internal. Use the isolated --internal container database (forge sql verify) or forge sql handoff."
     }
   ],
+  "pre_delivery": {
+    "review": {
+      "reviewer_model": "gpt-6.2-sol",
+      "implementation_model": "gemini-4-neon-low",
+      "implementation_session": "e73d037b-2fa3-49b5-9624-6400954e89c5",
+      "reviewer_session": "01a2460c-f6ab-7bd1-9c60-cabba66c41dd",
+      "reviewer_session_path": "changes/CHG-001/reviewer-ready.jsonl",
+      "reviewer_session_sha256": "3088798d63d57d203b3457a5028ade12e3ae3f41ed389902eaf7214cbd26970d",
+      "decisions_tsv_sha256": "c10cf0dff6a504995f5bf34ee7b46180a1be10882cba0587eb2988f3c61bef5d",
+      "bundle_sha256": "eead4e5594c5744dbb2b1dcb8a65f711e49c0c682d656955e52265510ea20ab5",
+      "response": {
+        "verdict": "PASS",
+        "decisions_tsv_sha256": "c10cf0dff6a504995f5bf34ee7b46180a1be10882cba0587eb2988f3c61bef5d",
+        "checked_evidence": [
+          "changes/CHG-001/evidence/0c1b78824b7ce03ac5ceff3d28294fcd6c54aaa482100efcc5cee3b12a4e79b2.json",
+          "changes/CHG-001/evidence/6c5e3b590f0540a6935b3c8b6240569f33bcf7478ca73db76ff9d9b4e5dd9ba2.json",
+          "changes/CHG-001/evidence/f201e4fc9297e501a00efd9cdb884faa7ba9c6d707774e8a6ceef93145598d23.json",
+          "changes/CHG-001/evidence/904499971ebdb68584451fdb905bda7a4a5334411e3e8f1541bfed992e115e37.json",
+          "arena:fca7ca56571637c4dfd768def5e0674f36c13535bc25ca6bc5fbb1748595bdfe",
+          "changes/CHG-001/evidence/f6d8cb3c9281dce862f3a1cac72b3352b97759827256f0148cc9bd4c610282e7.json",
+          "changes/CHG-001/evidence/568c4da9a829562c04874c8e0327ae014224e27d4bc2aece8f6866b3be9cb83d.json",
+          "changes/CHG-001/evidence/e0cfd4d0e1317e2938bb13772e654817c0fb9bf39d79d1ad115fe40603eb79a6.json",
+          "changes/CHG-001/evidence/439bcd050462926adf1e0d39b5fcb76c87d331094d5578296849b93ff71ccc33.json"
+        ],
+        "findings": []
+      }
+    },
+    "audit": {
+      "audit_status": "VERIFIED",
+      "reviewed_by_model": "gpt-6.2-sol",
+      "verified_rows": 9,
+      "audited_run_ids": [
+        "run-d4d17bf9-bbea-44b1-b3ad-42e9191192a9"
+      ],
+      "decisions_tsv_sha256": "c10cf0dff6a504995f5bf34ee7b46180a1be10882cba0587eb2988f3c61bef5d",
+      "audited_at": "2026-12-05T11:53:20.287Z",
+      "attention_flags": [],
+      "transcript_sha256": "baef318cbea90cb109ac10c4a60ab53db38e2961bac96b40f76507f4608e06c6"
+    }
+  },
   "review": {
     "reviewer_model": "gpt-6.2-sol",
     "implementation_model": "gemini-4-neon-low",
-    "implementation_session": "95b7e156-0710-4d85-a70c-345133f1fc14",
-    "reviewer_session": "01a245d7-6bd5-7c53-adf3-336f6cee368d",
-    "decisions_tsv_sha256": "6828bd060e84c85d18df22b9ae2f196c4da71cd564be089dc68884ee62a92710",
-    "bundle_sha256": "b2621cd501799cfe6d06709e85fd271971eb6b4ce0bdcc4cc156c098d46caca8",
+    "implementation_session": "e73d037b-2fa3-49b5-9624-6400954e89c5",
+    "reviewer_session": "01a2460d-37ab-7f40-a2c7-3596eb5387a8",
+    "reviewer_session_path": "changes/CHG-001/reviewer-delivered.jsonl",
+    "reviewer_session_sha256": "084729fb059538cefe7050387bb82023dd8d460bd0a5c84494ed3276e97f34a6",
+    "decisions_tsv_sha256": "f13f598176325b477b2864fa7abb84b1c5bbd47ba6ef18c48f5465844aa9a88c",
+    "bundle_sha256": "eebe1a9801ad4170ca9c9480bc2a03da5cde67f375580cf295197fda9446a033",
     "response": {
       "verdict": "PASS",
-      "decisions_tsv_sha256": "6828bd060e84c85d18df22b9ae2f196c4da71cd564be089dc68884ee62a92710",
+      "decisions_tsv_sha256": "f13f598176325b477b2864fa7abb84b1c5bbd47ba6ef18c48f5465844aa9a88c",
       "checked_evidence": [
-        "changes/CHG-001/evidence/2d865838d5660bb65bec425d8ac1e3512f11f41788c2ca2131e6b8c88a95fd15.json",
-        "changes/CHG-001/evidence/75f442744f04e35f9f211e1a4eb3e2d860b6a2f809220402173c896288c86490.json",
-        "changes/CHG-001/evidence/e926cdc27de9d46fee8586e698eb09fe1f6a5baec90b564dd014a6ab031638d4.json",
-        "changes/CHG-001/evidence/36305192860594e5d46354e3727caa78713c657223ae93dbb6b052beb01c5843.json",
-        "changes/CHG-001/evidence/3891df1ca77ea3330b3c68aa2d528d417df50ff69ff71fb9b84cf57474f25fc8.json",
-        "changes/CHG-001/evidence/e7a8d1e5da6e5217d2da3cc753a74ee1817bf4ca9e04da4763c40bc9f534c53d.json",
-        "changes/CHG-001/evidence/9a3c66d39e0f40dc89f1039c7b90aee11210cd8bf3a2f3927ae4385f00aef647.json",
-        "changes/CHG-001/evidence/7fe807eafaea7f257ea3e4379d73f5f434e8305a2ef83609eefe144849e2669a.json"
+        "changes/CHG-001/evidence/0c1b78824b7ce03ac5ceff3d28294fcd6c54aaa482100efcc5cee3b12a4e79b2.json",
+        "changes/CHG-001/evidence/6c5e3b590f0540a6935b3c8b6240569f33bcf7478ca73db76ff9d9b4e5dd9ba2.json",
+        "changes/CHG-001/evidence/f201e4fc9297e501a00efd9cdb884faa7ba9c6d707774e8a6ceef93145598d23.json",
+        "changes/CHG-001/evidence/904499971ebdb68584451fdb905bda7a4a5334411e3e8f1541bfed992e115e37.json",
+        "arena:fca7ca56571637c4dfd768def5e0674f36c13535bc25ca6bc5fbb1748595bdfe",
+        "changes/CHG-001/evidence/f6d8cb3c9281dce862f3a1cac72b3352b97759827256f0148cc9bd4c610282e7.json",
+        "changes/CHG-001/evidence/568c4da9a829562c04874c8e0327ae014224e27d4bc2aece8f6866b3be9cb83d.json",
+        "changes/CHG-001/evidence/e0cfd4d0e1317e2938bb13772e654817c0fb9bf39d79d1ad115fe40603eb79a6.json",
+        "changes/CHG-001/evidence/439bcd050462926adf1e0d39b5fcb76c87d331094d5578296849b93ff71ccc33.json",
+        "changes/CHG-001/evidence/13165de96272c9f029b74623c6a3ee10cc8d548e822be609be34423b3011f17a.json"
       ],
       "findings": []
     }
@@ -572,110 +1204,119 @@
   "ketchup": {
     "audit_status": "VERIFIED",
     "reviewed_by_model": "gpt-6.2-sol",
-    "verified_rows": 8,
+    "verified_rows": 10,
     "audited_run_ids": [
-      "run-9aa31f8a-fbed-403c-9cb8-7e5973079ba9"
+      "run-d4d17bf9-bbea-44b1-b3ad-42e9191192a9"
     ],
-    "decisions_tsv_sha256": "6828bd060e84c85d18df22b9ae2f196c4da71cd564be089dc68884ee62a92710",
-    "audited_at": "2026-12-05T10:54:50.522Z",
+    "decisions_tsv_sha256": "f13f598176325b477b2864fa7abb84b1c5bbd47ba6ef18c48f5465844aa9a88c",
+    "audited_at": "2026-12-05T11:53:37.542Z",
     "attention_flags": [],
-    "transcript_sha256": "ae42dcefecaf33b857ef7a2804b6fcd138d1096c81ea00b92eaae6b8ada5f82e"
+    "transcript_sha256": "9ba0c5d879c7dc1e71fbde6ad4e7a0008306d9efa086cd62d0cceb1970ca8609"
   },
   "item": {
     "id": "CHG-001",
-    "run_id": "run-9aa31f8a-fbed-403c-9cb8-7e5973079ba9",
+    "run_id": "run-d4d17bf9-bbea-44b1-b3ad-42e9191192a9",
     "trail_audit_status": "VERIFIED"
   },
   "trail_audit": {
     "audit_status": "VERIFIED",
     "reviewed_by_model": "gpt-6.2-sol",
-    "verified_rows": 8,
+    "verified_rows": 10,
     "audited_run_ids": [
-      "run-9aa31f8a-fbed-403c-9cb8-7e5973079ba9"
+      "run-d4d17bf9-bbea-44b1-b3ad-42e9191192a9"
     ],
-    "decisions_tsv_sha256": "6828bd060e84c85d18df22b9ae2f196c4da71cd564be089dc68884ee62a92710",
-    "audited_at": "2026-12-05T10:54:50.522Z",
+    "decisions_tsv_sha256": "f13f598176325b477b2864fa7abb84b1c5bbd47ba6ef18c48f5465844aa9a88c",
+    "audited_at": "2026-12-05T11:53:37.542Z",
     "attention_flags": [],
-    "transcript_sha256": "ae42dcefecaf33b857ef7a2804b6fcd138d1096c81ea00b92eaae6b8ada5f82e"
+    "transcript_sha256": "9ba0c5d879c7dc1e71fbde6ad4e7a0008306d9efa086cd62d0cceb1970ca8609"
   },
   "git": {
-    "baseline": "a73c48310496045cfca042131848019d190eab4d",
-    "feature": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
-    "merged": "fa2d087144e38d0cee31440cd7bc33dd10074bf6",
+    "baseline": "66d667d1ee70ae83b33e1808fa83dfb2399cb976",
+    "feature": "7381c1da29982186c9cfcb30a53109c716ddb662",
+    "merged": "d1576807b8e905e38ec43f2a143f210faedef58c",
     "branch": "main"
   },
   "history": [
     {
       "actor": "kernel",
-      "evidence_sha256": "2d865838d5660bb65bec425d8ac1e3512f11f41788c2ca2131e6b8c88a95fd15",
+      "evidence_sha256": "0c1b78824b7ce03ac5ceff3d28294fcd6c54aaa482100efcc5cee3b12a4e79b2",
       "from": "INIT",
-      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "git_sha": "66d667d1ee70ae83b33e1808fa83dfb2399cb976",
       "note": "Recorded change and exit predicate",
-      "timestamp": "2026-12-05T10:54:33.092Z",
+      "timestamp": "2026-12-05T11:52:37.005Z",
       "to": "SCOPING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "75f442744f04e35f9f211e1a4eb3e2d860b6a2f809220402173c896288c86490",
+      "evidence_sha256": "6c5e3b590f0540a6935b3c8b6240569f33bcf7478ca73db76ff9d9b4e5dd9ba2",
       "from": "SCOPING",
-      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "git_sha": "66d667d1ee70ae83b33e1808fa83dfb2399cb976",
       "note": "Evaluate the recorded declaration",
-      "timestamp": "2026-12-05T10:54:33.154Z",
+      "timestamp": "2026-12-05T11:52:37.075Z",
       "to": "SPEC_EVALUATING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "e926cdc27de9d46fee8586e698eb09fe1f6a5baec90b564dd014a6ab031638d4",
+      "evidence_sha256": "f201e4fc9297e501a00efd9cdb884faa7ba9c6d707774e8a6ceef93145598d23",
       "from": "SPEC_EVALUATING",
-      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "git_sha": "66d667d1ee70ae83b33e1808fa83dfb2399cb976",
       "note": "Schema and exit predicate validated",
-      "timestamp": "2026-12-05T10:54:33.624Z",
+      "timestamp": "2026-12-05T11:52:38.674Z",
       "to": "SPEC_APPROVED"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "36305192860594e5d46354e3727caa78713c657223ae93dbb6b052beb01c5843",
+      "evidence_sha256": "904499971ebdb68584451fdb905bda7a4a5334411e3e8f1541bfed992e115e37",
       "from": "SPEC_APPROVED",
-      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "git_sha": "66d667d1ee70ae83b33e1808fa83dfb2399cb976",
       "note": "Autonomy granted for this revision",
-      "timestamp": "2026-12-05T10:54:34.094Z",
+      "timestamp": "2026-12-05T11:52:39.091Z",
       "to": "IMPLEMENTING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "3891df1ca77ea3330b3c68aa2d528d417df50ff69ff71fb9b84cf57474f25fc8",
+      "evidence_sha256": "f6d8cb3c9281dce862f3a1cac72b3352b97759827256f0148cc9bd4c610282e7",
       "from": "IMPLEMENTING",
-      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
-      "note": "Run the declared acceptance checks",
-      "timestamp": "2026-12-05T10:54:34.140Z",
+      "git_sha": "7381c1da29982186c9cfcb30a53109c716ddb662",
+      "note": "AUTONOMY_GRANT_STALE",
+      "timestamp": "2026-12-05T11:52:50.720Z",
+      "to": "BLOCKED"
+    },
+    {
+      "actor": "kernel",
+      "evidence_sha256": "568c4da9a829562c04874c8e0327ae014224e27d4bc2aece8f6866b3be9cb83d",
+      "from": "BLOCKED",
+      "git_sha": "7381c1da29982186c9cfcb30a53109c716ddb662",
+      "note": "Isolation and predicate reverified",
+      "timestamp": "2026-12-05T11:52:51.170Z",
       "to": "SELF_CHECKING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "e7a8d1e5da6e5217d2da3cc753a74ee1817bf4ca9e04da4763c40bc9f534c53d",
+      "evidence_sha256": "e0cfd4d0e1317e2938bb13772e654817c0fb9bf39d79d1ad115fe40603eb79a6",
       "from": "SELF_CHECKING",
-      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "git_sha": "7381c1da29982186c9cfcb30a53109c716ddb662",
       "note": "All declared checks passed",
-      "timestamp": "2026-12-05T10:54:34.285Z",
+      "timestamp": "2026-12-05T11:53:02.358Z",
       "to": "EVALUATING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "9a3c66d39e0f40dc89f1039c7b90aee11210cd8bf3a2f3927ae4385f00aef647",
+      "evidence_sha256": "439bcd050462926adf1e0d39b5fcb76c87d331094d5578296849b93ff71ccc33",
       "from": "EVALUATING",
-      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
+      "git_sha": "7381c1da29982186c9cfcb30a53109c716ddb662",
       "note": "Exit predicate satisfied",
-      "timestamp": "2026-12-05T10:54:34.329Z",
+      "timestamp": "2026-12-05T11:53:03.658Z",
       "to": "READY_TO_SHIP"
     },
     {
       "from": "READY_TO_SHIP",
       "to": "DELIVERED",
-      "timestamp": "2026-12-05T10:54:35.365Z",
+      "timestamp": "2026-12-05T11:53:20.889Z",
       "actor": "kernel",
-      "git_sha": "b2175b6c0076466436e2d97bf4b9c3075ca4df2f",
-      "evidence_sha256": "7fe807eafaea7f257ea3e4379d73f5f434e8305a2ef83609eefe144849e2669a",
-      "note": "Observed merge on target fa2d087144e38d0cee31440cd7bc33dd10074bf6"
+      "git_sha": "7381c1da29982186c9cfcb30a53109c716ddb662",
+      "evidence_sha256": "13165de96272c9f029b74623c6a3ee10cc8d548e822be609be34423b3011f17a",
+      "note": "Operator supplied merged SHA d1576807b8e905e38ec43f2a143f210faedef58c"
     }
   ],
   "state": "DELIVERED",

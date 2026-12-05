@@ -1,5 +1,7 @@
 {
   "harness": "/Users/jrmag/forge-harness",
-  "hookSha": "27e895a64ed5fc09e6de017d04a7ef958293466e573ed743967fe0564892d3a3",
-  "entrySha": "3643941752ba0552add41b2653825f52e28e22adde6dad60a3f8147ffb2dfa38"
+  "hookSha": "90477e42c5f7515112fc69de27662b2eae68778bd4f2aeca910ed4a867e960da",
+  "entrySha": "39bf26c72d9a39214eee4b0d2cff0a43f4f93ee87d71bf65b3b98c3f61df3432",
+  "fastBin": "/Users/jrmag/forge-harness/.forge/bin/forge-fast",
+  "fastSha": "0b760ef753607cff495dda6b20d1b5b691d0fe475cc95a5d31440c7c03565886"
 }

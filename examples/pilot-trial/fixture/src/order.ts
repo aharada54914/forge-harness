@@ -9,6 +9,6 @@ export function totalCents(lines: readonly Line[]): number {
         !Number.isSafeInteger(line.unitPriceCents) || line.unitPriceCents < 0) {
       throw new RangeError('Invalid order line');
     }
-    return sum + line.unitPriceCents * line.quantity;
+    return sum + line.unitPriceCents;
   }, 0);
 }

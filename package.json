@@ -14,6 +14,8 @@
     "bin/",
     "src/",
     "native/",
+    ".mutations",
+    "tests/",
     "schemas/",
     "skills/",
     "agents/",
@@ -25,9 +27,10 @@
     "build:native": "node ./src/daemon/kernel-daemon.ts --build-native",
     "test": "node --test \"tests/unit/*.test.ts\" \"tests/adversarial/*.test.ts\" tests/mutations/contracts.test.ts && node tests/mutations/run-mutations.ts"
   },
-  "dependencies": {},
-  "devDependencies": {
-    "@types/node": "24.12.4",
+  "dependencies": {
     "typescript": "5.9.3"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.4"
   }
 }

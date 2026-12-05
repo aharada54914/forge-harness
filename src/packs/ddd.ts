@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, realpathSync, mkdirSync, mkdtempSync, readFil
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
-import { authenticatedReceipt, finding, makeDiagnostic, nowIso, readText, runCommand, schemaErrors, which, writeAtomic, type Diagnostic, type Finding } from './support.ts';
+import { authenticatedReceipt, finding, makeDiagnostic, nowIso, readText, runSandboxedCommand, schemaErrors, which, writeAtomic, type Diagnostic, type Finding } from './support.ts';
 import { parseYaml, toYaml } from './yaml.ts';
 
 // ============================================================ domain graph model
@@ -932,7 +932,9 @@ const runTlc = async (specPath: string, cfgPath: string | null, source: string):
     const cfg = join(tmp, 'model.cfg');
     writeFileSync(cfg, config);
     const dot = join(tmp, 'states.dot');
-    const r = await runCommand([...cmd, '-workers', '1', '-noGenerateSpecTE', '-metadir', join(tmp, 'meta'), '-dump', 'dot,actionlabels', dot, '-config', cfg, resolve(specPath)], { cwd: dirname(resolve(specPath)), timeoutMs: 600_000 });
+    const r = await runSandboxedCommand([...cmd, '-workers', '1', '-noGenerateSpecTE', '-metadir', join(tmp, 'meta'), '-dump', 'dot,actionlabels', dot, '-config', cfg, resolve(specPath)], {
+      cwd: dirname(resolve(specPath)), allowedWriteDir: tmp, allowedReadFiles: jar ? [resolve(jar)] : [], timeoutMs: 600_000,
+    });
     const output = r.stdout + r.stderr;
     const violated = [...output.matchAll(/^Error: Invariant (\w+) is violated\b/gm)].map(m => m[1]);
     if (/^Error: Deadlock reached\b/m.test(output)) violated.push('Deadlock');
@@ -1125,7 +1127,7 @@ const parseLean = (src: string): LeanDecl[] => {
 const leanCheck = async (file: string): Promise<{ output: string; exitCode: number } | null> => {
   const argv = which('lake') ? ['lake', 'env', 'lean', file] : which('lean') ? ['lean', file] : null;
   if (!argv) return null;
-  const r = await runCommand(argv, { cwd: dirname(file), timeoutMs: 600_000 });
+  const r = await runSandboxedCommand(argv, { cwd: dirname(file), timeoutMs: 600_000 });
   return { output: r.stdout + r.stderr, exitCode: r.truncated || r.timedOut ? 2 : r.exitCode };
 };
 

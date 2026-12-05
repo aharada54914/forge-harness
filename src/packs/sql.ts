@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { jcsSha256 } from '../pure/jcs.ts';
 import { computeDomainContentSha256, type DomainGraph } from './ddd.ts';
-import { finding, git, gitHead, makeDiagnostic, nowIso, readText, rel, sha256, sha256File, schemaErrors, runCommand, safeEnv, scrubReceipt, tokenize, walk, writeAtomic, type Diagnostic, type Finding } from './support.ts';
+import { finding, git, gitHead, makeDiagnostic, nowIso, readText, rel, sha256, sha256File, schemaErrors, runSandboxedCommand, safeEnv, scrubReceipt, tokenize, walk, writeAtomic, type Diagnostic, type Finding } from './support.ts';
 import { parseYaml } from './yaml.ts';
 
 export type MutationCategory = 'role' | 'constraint' | 'rls' | 'pii' | 'execution-limits';
@@ -537,7 +537,10 @@ const verifierIdentity = (argv: string[]) => {
     const path = resolve(a);
     return !a.startsWith('-') && existsSync(path) && statSync(path).isFile() ? realpathSync(path) : a;
   })];
-  const files = command.filter(p => isAbsolute(p) && existsSync(p) && statSync(p).isFile()).map(path => ({ path, sha256: sha256File(path) }));
+  const files = command.filter(p => isAbsolute(p) && existsSync(p) && statSync(p).isFile()).map(path => {
+    if (path.split(sep).some(part => part.startsWith('.env'))) throw new Error('Environment files cannot be SQL verifier inputs.');
+    return { path, sha256: sha256File(path) };
+  });
   return { command, files };
 };
 
@@ -545,7 +548,8 @@ const verificationInputs = (v: SqlValidation, contractPath: string, harnessRoot:
   const c = v.contract!;
   const artifact = (path: string) => {
     const real = realpathSync(path);
-    if (!real.startsWith(realpathSync(v.repoRoot) + sep) || !statSync(real).isFile()) throw new Error('verification input must be a file within the repository');
+    if (!real.startsWith(realpathSync(v.repoRoot) + sep) || real.split(sep).some(part => part.startsWith('.env')) || !statSync(real).isFile())
+      throw new Error('verification input must be a regular non-environment file within the repository');
     const bytes = readFileSync(real);
     return { path: rel(v.repoRoot, path), sha256: sha256(bytes), text: bytes.toString('utf8') };
   };
@@ -633,7 +637,8 @@ export const verifySqlMigrations = async (contractPath: string, migrationsDir: s
         const payload = { schema: 'forge-sql-verifier/v1', binding_sha256: inputs.digest, engine: c.engine, sandbox: c.sandbox,
           migrations, mutation, tests: inputs.tests, execution_limits: c.execution_limits };
         const input_sha256 = jcsSha256(payload);
-        const result = await runCommand(argv, { cwd: home, env: safeEnv(home), input: JSON.stringify({ ...payload, input_sha256 }), timeoutMs: Math.min(c.execution_limits.statement_timeout_ms, 300000) });
+        const result = await runSandboxedCommand(argv, { cwd: home, env: safeEnv(home), allowedReadFiles: inputs.verifier?.files.map(f => f.path),
+          input: JSON.stringify({ ...payload, input_sha256 }), timeoutMs: Math.min(c.execution_limits.statement_timeout_ms, 300000) });
         if (result.exitCode !== 0 || result.truncated || result.timedOut) throw new Error(`verifier exit ${result.exitCode}, truncated=${result.truncated}, timeout=${result.timedOut}: ${result.stderr.slice(-300)}`);
         const r = JSON.parse(result.stdout);
         if (r?.input_sha256 !== input_sha256 || r.applied !== true || typeof r.instance_id !== 'string' || !r.instance_id.trim() ||
