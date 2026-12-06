@@ -14,169 +14,169 @@
     "operational_errors_zero": true
   },
   "measuredFloors": {
-    "sandbox_exec_true_ms": 7.884707999997772,
-    "posix_spawn_28_true_ms": 19.60866399999577
+    "sandbox_exec_true_ms": 8.034750000002532,
+    "posix_spawn_28_true_ms": 20.24083800000517
   },
   "pureHarnessEngineBatch": {
     "sdd": {
-      "median_ms": 799.3455840000001,
-      "min_ms": 784.8500839999997,
-      "max_ms": 863.9067919999998
+      "median_ms": 807.0466669999996,
+      "min_ms": 799.4088750000001,
+      "max_ms": 810.239458
     },
     "forge": {
-      "median_ms": 19.038249999999607,
-      "min_ms": 18.18920800000069,
-      "max_ms": 23.130750000000262
+      "median_ms": 19.894333000000188,
+      "min_ms": 19.371250000000146,
+      "max_ms": 22.131708999999773
     },
-    "speedup": 41.9862951689371,
+    "speedup": 40.56666121955393,
     "raw_ms": {
       "forge": [
-        21.370167000000038,
-        18.776209000000108,
-        19.360625000000255,
-        19.006124999999884,
-        19.038249999999607,
-        18.18920800000069,
-        23.130750000000262
+        22.131708999999773,
+        19.762374999999793,
+        19.65179199999966,
+        20.5122080000001,
+        19.371250000000146,
+        21.882708000000093,
+        19.894333000000188
       ],
       "sdd": [
-        784.8500839999997,
-        796.7825829999997,
-        799.3455840000001,
-        863.9067919999998,
-        792.6440830000001,
-        811.0715840000003,
-        839.7994159999998
+        810.1979590000001,
+        807.0466669999996,
+        808.0520830000005,
+        804.4809999999998,
+        799.4088750000001,
+        800.5260830000007,
+        810.239458
       ]
     }
   },
   "pureHarnessEnginePerSpawn": {
     "sdd": {
-      "median_ms": 801.1781250000004,
-      "min_ms": 795.9903750000012,
-      "max_ms": 845.0483750000003
+      "median_ms": 803.4951660000006,
+      "min_ms": 801.4145419999986,
+      "max_ms": 810.3920000000016
     },
     "forge": {
-      "median_ms": 53.56962500000009,
-      "min_ms": 52.31891700000051,
-      "max_ms": 55.167083000000275
+      "median_ms": 54.833833000000595,
+      "min_ms": 52.97016600000097,
+      "max_ms": 55.57454200000029
     },
-    "speedup": 14.95582851289325,
+    "speedup": 14.653273755274265,
     "raw_ms": {
       "forge": [
-        55.167083000000275,
-        53.543792000000394,
-        54.25316699999894,
-        52.31891700000051,
-        53.56962500000009,
-        53.091999999998734,
-        54.88091600000007
+        54.71966599999905,
+        52.97016600000097,
+        55.57454200000029,
+        54.802583000000595,
+        55.06037500000093,
+        54.833833000000595,
+        54.88579099999879
       ],
       "sdd": [
-        845.0483750000003,
-        799.2682079999995,
-        805.4821250000005,
-        795.9903750000012,
-        800.8544590000001,
-        803.8651250000003,
-        801.1781250000004
+        802.3482500000009,
+        805.7818749999988,
+        810.3920000000016,
+        809.1836669999993,
+        801.4145419999986,
+        802.7145839999994,
+        803.4951660000006
       ]
     }
   },
   "incrementalVerifiedBatch": {
     "sdd": {
-      "median_ms": 823.8037920000024,
-      "min_ms": 818.2439999999988,
-      "max_ms": 832.5960000000014
+      "median_ms": 828.3981669999994,
+      "min_ms": 822.7179999999971,
+      "max_ms": 832.5997500000012
     },
     "forge": {
-      "median_ms": 7.755250000001979,
-      "min_ms": 6.836666999999579,
-      "max_ms": 16.640290999999706
+      "median_ms": 7.591874999998254,
+      "min_ms": 6.6490000000012515,
+      "max_ms": 16.85333299999911
     },
-    "speedup": 106.22530440666544,
+    "speedup": 109.11641287563216,
     "raw_ms": {
       "forge": [
-        16.640290999999706,
-        7.4473330000000715,
-        7.755250000001979,
-        7.016749999998865,
-        8.353541000000405,
-        6.836666999999579,
-        8.145250000001397
+        16.85333299999911,
+        7.531291999999667,
+        7.962250000000495,
+        6.866500000000087,
+        7.591874999998254,
+        6.6490000000012515,
+        8.507958000001963
       ],
       "sdd": [
-        818.3415829999976,
-        823.8037920000024,
-        825.3742089999978,
-        818.2439999999988,
-        829.2663339999999,
-        832.5960000000014,
-        823.0921659999985
+        832.5997500000012,
+        825.4992090000014,
+        831.3803329999973,
+        829.4594159999979,
+        827.5016670000005,
+        822.7179999999971,
+        828.3981669999994
       ]
     }
   },
   "coldMutatedSandboxedCycle": {
     "sdd": {
-      "median_ms": 825.017791000002,
-      "min_ms": 818.6750000000029,
-      "max_ms": 829.8036250000005
+      "median_ms": 830.213917000001,
+      "min_ms": 824.3735840000008,
+      "max_ms": 837.872416000002
     },
     "forge": {
-      "median_ms": 49.71862500000134,
-      "min_ms": 47.214584000001196,
-      "max_ms": 50.84112499999901
+      "median_ms": 49.23979200000031,
+      "min_ms": 47.85399999999936,
+      "max_ms": 50.62658299999748
     },
-    "speedup": 16.59373707539136,
+    "speedup": 16.860630057088702,
     "raw_ms": {
       "forge": [
-        49.87383300000147,
-        49.71862500000134,
-        48.00395800000115,
-        47.214584000001196,
-        49.281041000002006,
-        50.22958299999664,
-        50.84112499999901
+        47.85399999999936,
+        48.69658400000117,
+        49.46929100000125,
+        49.23979200000031,
+        48.907333000002836,
+        50.19804099999965,
+        50.62658299999748
       ],
       "sdd": [
-        826.7492089999978,
-        829.8036250000005,
-        827.676792000002,
-        823.5541250000024,
-        825.017791000002,
-        818.6750000000029,
-        822.4144579999993
+        837.872416000002,
+        824.3735840000008,
+        830.213917000001,
+        827.544417000001,
+        827.5829999999987,
+        837.6264999999985,
+        833.9215419999964
       ]
     }
   },
-  "generated_at": "2026-12-06T09:36:10.735Z",
+  "generated_at": "2026-12-06T09:54:35.721Z",
   "node": "v26.13.1",
   "platform": "darwin",
   "arch": "arm64",
   "controls": {
     "isolated_true_process": {
-      "median_ms": 7.884707999997772,
-      "min_ms": 7.778458000000683,
-      "max_ms": 37.135582999999315
+      "median_ms": 8.034750000002532,
+      "min_ms": 7.833125000001019,
+      "max_ms": 37.24145799999678
     },
     "isolated_acceptance_process": {
-      "median_ms": 31.82445899999948,
-      "min_ms": 31.109709000000294,
-      "max_ms": 32.02145900000323
+      "median_ms": 32.153542000000016,
+      "min_ms": 31.213917000000947,
+      "max_ms": 33.46583399999872
     },
     "isolated_acceptance_raw_ms": [
-      31.82445899999948,
-      31.851167000000714,
-      32.02145900000323,
-      31.109709000000294,
-      31.92674999999872,
-      31.416791999999987,
-      31.213165999997727
+      32.4229579999992,
+      32.326249999998254,
+      32.153542000000016,
+      31.828624999998283,
+      33.46583399999872,
+      31.213917000000947,
+      31.99158400000306
     ],
     "direct_acceptance_process": {
-      "median_ms": 23.318999999999505,
-      "min_ms": 22.780957999999373,
-      "max_ms": 24.416290999999546
+      "median_ms": 23.933875000002445,
+      "min_ms": 23.316208000000188,
+      "max_ms": 25.19154200000048
     },
     "profiled_hook_resource_usage": {
       "sdd": [
@@ -187,8 +187,8 @@
         "0  block input operations",
         "0  block output operations",
         "0  voluntary context switches",
-        "67  involuntary context switches",
-        "362433228  instructions retired"
+        "62  involuntary context switches",
+        "369183588  instructions retired"
       ],
       "forge": [
         "real 0.00",
@@ -198,34 +198,44 @@
         "0  block input operations",
         "0  block output operations",
         "0  voluntary context switches",
-        "6  involuntary context switches",
-        "14513971  instructions retired"
+        "9  involuntary context switches",
+        "14603670  instructions retired"
       ]
     },
     "true_spawn": {
-      "median_ms": 1.1005420000001322,
-      "min_ms": 1.0795409999991534,
-      "max_ms": 1.1797920000026352
+      "median_ms": 1.1000829999975394,
+      "min_ms": 1.0447500000009313,
+      "max_ms": 1.172500000000582
     },
     "node_start_and_print": {
-      "median_ms": 22.574125000001004,
-      "min_ms": 21.749917000001005,
-      "max_ms": 22.9597079999985
+      "median_ms": 23.045624999998836,
+      "min_ms": 22.53545799999847,
+      "max_ms": 23.79754200000025
     },
     "native_ping": {
-      "median_ms": 1.8779999999969732,
-      "min_ms": 1.7855000000017753,
-      "max_ms": 1.9352920000019367
+      "median_ms": 1.825749999999971,
+      "min_ms": 1.7886249999974098,
+      "max_ms": 1.885459000000992
     },
     "sdd_hook_cpu_samples": [
       {
         "function": "compileForInternalLoader",
         "source": "node:internal/bootstrap/realm",
-        "samples": 4
+        "samples": 2
+      },
+      {
+        "function": "open",
+        "source": "",
+        "samples": 2
       },
       {
         "function": "compileForInternalLoader",
         "source": "node:internal/bootstrap/realm",
+        "samples": 2
+      },
+      {
+        "function": "(garbage collector)",
+        "source": "",
         "samples": 2
       },
       {
@@ -234,8 +244,8 @@
         "samples": 1
       },
       {
-        "function": "",
-        "source": "node:internal/main/run_main_module",
+        "function": "getCLIOptionsFromBinding",
+        "source": "node:internal/options",
         "samples": 1
       },
       {
@@ -244,57 +254,47 @@
         "samples": 1
       },
       {
-        "function": "allowRequireByUsers",
-        "source": "node:internal/bootstrap/realm",
-        "samples": 1
-      },
-      {
-        "function": "resolve",
-        "source": "node:path",
-        "samples": 1
-      },
-      {
-        "function": "set search",
-        "source": "node:internal/url",
+        "function": "initializeCjsConditions",
+        "source": "node:internal/modules/helpers",
         "samples": 1
       }
     ],
     "private_checkout_create_validate_remove_ms": {
-      "median_ms": 34.32491700000173,
-      "min_ms": 34.25745900000038,
-      "max_ms": 37.66729199999827
+      "median_ms": 34.814291999995476,
+      "min_ms": 34.062291000002006,
+      "max_ms": 35.69341700000223
     },
     "cached_verify_in_process_ms": {
-      "median_ms": 3.647083999996539,
-      "min_ms": 3.488083000003826,
-      "max_ms": 4.621333000002778
+      "median_ms": 3.6953750000029686,
+      "min_ms": 3.460624999999709,
+      "max_ms": 4.7025830000056885
     },
     "worktree_digest_ms": {
-      "median_ms": 1.6003339999988384,
-      "min_ms": 1.5042500000017753,
-      "max_ms": 1.6852079999953276
+      "median_ms": 1.6204999999972642,
+      "min_ms": 1.5842919999995502,
+      "max_ms": 1.742459000000963
     },
     "spawn_28": {
-      "median_ms": 19.60866399999577,
-      "min_ms": 19.431209000009403,
-      "max_ms": 20.602540000010777
+      "median_ms": 20.24083800000517,
+      "min_ms": 19.936331999953836,
+      "max_ms": 20.771203999996942
     },
     "raw_spawn_28_ms": [
-      19.86862700000347,
-      20.602540000010777,
-      19.602708999987954,
-      19.60866399999577,
-      19.663290999997116,
-      19.460252000018954,
-      19.431209000009403
+      20.24083800000517,
+      20.771203999996942,
+      20.177873000000545,
+      20.37524800000392,
+      19.936331999953836,
+      20.599916000006488,
+      20.157665999977326
     ]
   },
   "bounds": {
-    "cold_max_speedup_at_measured_sandbox_cost": 25.924016210299616,
-    "cold_sandbox_share": 0.6400912937555819,
-    "cold_other_ms": 17.89416600000186,
-    "uncached_max_speedup_at_measured_floor": 101.3792246967454,
-    "per_spawn_max_speedup_at_measured_floor": 29.140773456242055
+    "cold_max_speedup_at_measured_sandbox_cost": 25.82029429292737,
+    "cold_sandbox_share": 0.6529991434569792,
+    "cold_other_ms": 17.08625000000029,
+    "uncached_max_speedup_at_measured_floor": 100.44452745881891,
+    "per_spawn_max_speedup_at_measured_floor": 28.416567888872258
   },
   "methodology": {
     "limiter": "Separate controls measure 28 OS spawns, Node startup, native RPC, unsandboxed and sandboxed acceptance. Amdahl bounds hold the measured component constant and remove all other Forge costs.",
@@ -308,23 +308,23 @@
   "datasets": [
     {
       "identical_initial_files": 220,
-      "runtime_input_sha256": "d82dbd4f9c59f053c53e3bc3dc5054eb4da5e0a44f11d80f76cde8bd97577ad6",
+      "runtime_input_sha256": "9f19d1b5e721ef99ff3887e70f602118728d4f567f5988799b89a56563412c7e",
       "benchmark_sha256": "e51dead407f9916975efed0d4f4339e8e06dd592f64908453d420af3827d5b9c",
       "policy_fixtures_sha256": "c2133fa2d22c4f80b7f76bec95488f48b9e78843ad68dee2a0ca23120973f899",
       "tracked_app_files": 78,
       "forge_generated_files": 58,
       "sdd_sha": "76949c2df2680c4750be38560dd0b43f91133cda",
-      "native_sha256": "74469bc1bbcf6dc209ab670dd4d536bf1ed4c01919f02e434882430698099a2b"
+      "native_sha256": "bd15e44ca35bd48aace1dff21b8a73f69345e90d403cb7f69c69476866388b95"
     },
     {
       "identical_initial_files": 220,
-      "runtime_input_sha256": "d82dbd4f9c59f053c53e3bc3dc5054eb4da5e0a44f11d80f76cde8bd97577ad6",
+      "runtime_input_sha256": "9f19d1b5e721ef99ff3887e70f602118728d4f567f5988799b89a56563412c7e",
       "benchmark_sha256": "e51dead407f9916975efed0d4f4339e8e06dd592f64908453d420af3827d5b9c",
       "policy_fixtures_sha256": "c2133fa2d22c4f80b7f76bec95488f48b9e78843ad68dee2a0ca23120973f899",
       "tracked_app_files": 78,
       "forge_generated_files": 58,
       "sdd_sha": "76949c2df2680c4750be38560dd0b43f91133cda",
-      "native_sha256": "74469bc1bbcf6dc209ab670dd4d536bf1ed4c01919f02e434882430698099a2b"
+      "native_sha256": "bd15e44ca35bd48aace1dff21b8a73f69345e90d403cb7f69c69476866388b95"
     }
   ],
   "policy": [
@@ -368,72 +368,72 @@
   "validated_responses": 1680,
   "sdd_distinct_receipts": 30,
   "load_before": {
-    "uptime": "18:35  up 15 days, 19:02, 3 users, load averages: 2.23 2.43 2.63",
+    "uptime": "18:53  up 15 days, 19:21, 3 users, load averages: 4.29 3.07 2.68",
     "load": [
-      2.234375,
-      2.42578125,
-      2.634765625
+      4.2890625,
+      3.07470703125,
+      2.677734375
     ],
     "cores": 10,
     "top": [
       {
-        "cpu_pct": 45,
+        "cpu_pct": 47.7,
         "program": "node"
       },
       {
-        "cpu_pct": 21.9,
+        "cpu_pct": 12.1,
+        "program": "zsh"
+      },
+      {
+        "cpu_pct": 3.8,
+        "program": "analyticsd"
+      },
+      {
+        "cpu_pct": 2.4,
         "program": "Antigravity IDE Helper (Renderer)"
       },
       {
-        "cpu_pct": 3.5,
-        "program": "cfprefsd"
+        "cpu_pct": 1.2,
+        "program": "signpost_reporter"
       },
       {
-        "cpu_pct": 2.2,
+        "cpu_pct": 1.2,
         "program": "Activity Monitor"
-      },
-      {
-        "cpu_pct": 1.9,
-        "program": "bluetoothd"
-      },
-      {
-        "cpu_pct": 1.7,
-        "program": "codex"
       }
     ]
   },
   "load_after": {
-    "uptime": "18:36  up 15 days, 19:03, 3 users, load averages: 2.14 2.37 2.60",
+    "uptime": "18:54  up 15 days, 19:21, 3 users, load averages: 3.15 2.94 2.64",
     "load": [
-      2.13525390625,
-      2.37158203125,
-      2.603515625
+      3.14990234375,
+      2.93701171875,
+      2.64453125
     ],
     "cores": 10,
     "top": [
       {
-        "cpu_pct": 2.1,
-        "program": "Activity Monitor"
+        "cpu_pct": 5.1,
+        "program": "signpost_reporter"
       },
       {
         "cpu_pct": 1.9,
         "program": "node"
+      },
+      {
+        "cpu_pct": 1.2,
+        "program": "Activity Monitor"
       },
       {
         "cpu_pct": 0.9,
         "program": "Google Chrome Helper (Aperitif Renderer)"
       },
       {
-        "cpu_pct": 0.7,
-        "program": "bluetoothd"
-      },
-      {
-        "cpu_pct": 0.7,
-        "program": "Grok Bot Helper"
-      },
-      {
         "cpu_pct": 0.6,
-        "program": "sysmond"
+        "program": "analyticsd"
+      },
+      {
+        "cpu_pct": 0.5,
+        "program": "com.apple.DriverKit-AppleBCMWLAN"
       }
     ]
   }

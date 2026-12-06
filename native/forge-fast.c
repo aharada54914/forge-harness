@@ -21,6 +21,8 @@
 #ifndef FORGE_HARNESS_ROOT
 #define FORGE_HARNESS_ROOT ""
 #endif
+#define ANTIGRAVITY_MAX_BYTES 512
+_Static_assert(ANTIGRAVITY_MAX_BYTES <= PIPE_BUF, "Antigravity envelopes must fit one atomic pipe write");
 #define MAX_FRAME (512 * 1024)
 static const char *hook_host;
 typedef struct { char *p; size_t n, cap; } buf_t;
@@ -96,7 +98,7 @@ static _Noreturn void fail(void) {
 static int valid_antigravity(const buf_t *out) {
   const char *p = out->p;
   size_t len = out->n;
-  if (!p || len > PIPE_BUF || memchr(p, 0, len)) return 0;
+  if (!p || len > ANTIGRAVITY_MAX_BYTES || len > PIPE_BUF || memchr(p, 0, len)) return 0;
   if (len && p[len - 1] == '\n') len--;
   const char allow[] = "{\"decision\":\"allow\"}";
   const char deny[] = "{\"decision\":\"deny\",\"reason\":\"";
@@ -126,6 +128,7 @@ static int fallback_deny(const char *reason) {
   else json = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"%s\"}}\n";
   char out[256];
   int n = snprintf(out, sizeof out, json, reason);
+  _Static_assert(sizeof out <= ANTIGRAVITY_MAX_BYTES, "Fallback verdicts must fit one envelope");
   if (n < 0 || (size_t)n >= sizeof out || write_all_deadline(STDOUT_FILENO, out, (size_t)n, deadline_ns)) return 2;
   if (!antigravity) {
     n = snprintf(out, sizeof out, "HOOK_FAIL_CLOSED: %s\n", reason);

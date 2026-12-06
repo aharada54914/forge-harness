@@ -1,7 +1,7 @@
 {
   "project": "/private/tmp/forge-pilot-order-app",
-  "previous_project": "/tmp/forge-pilot-order-app.previous-abzYXs",
-  "started_at": "2026-12-06T09:37:00.946Z",
+  "previous_project": "/tmp/forge-pilot-order-app.previous-U8aTVq",
+  "started_at": "2026-12-06T09:54:41.172Z",
   "steps": [
     {
       "argv": [
@@ -12,14 +12,14 @@
         "--no-checkout",
         "--",
         "/Users/jrmag/forge-harness/",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5"
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz"
       ],
       "status": 0
     },
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "plugin",
         "install",
         "--only",
@@ -32,7 +32,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "plugin",
         "install",
         "--only",
@@ -45,7 +45,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/.forge/staged-plugins/claude-code/forge-harness/entry.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/.forge/staged-plugins/claude-code/forge-harness/entry.mjs",
         "--host",
         "claude-code",
         "--cwd",
@@ -56,7 +56,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/.forge/staged-plugins/codex/forge-harness/entry.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/.forge/staged-plugins/codex/forge-harness/entry.mjs",
         "--host",
         "codex",
         "--cwd",
@@ -67,7 +67,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/.forge/staged-plugins/copilot/forge-harness/entry.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/.forge/staged-plugins/copilot/forge-harness/entry.mjs",
         "--host",
         "copilot",
         "--cwd",
@@ -78,7 +78,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/.forge/staged-plugins/antigravity/forge-harness/entry.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/.forge/staged-plugins/antigravity/forge-harness/entry.mjs",
         "--host",
         "antigravity",
         "--cwd",
@@ -107,7 +107,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "init",
         "--json"
       ],
@@ -116,7 +116,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "manifest",
         "sync",
         "--check",
@@ -127,7 +127,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "doctor",
         "--isolation-preflight",
         "--json"
@@ -154,7 +154,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "domain",
         "validate",
         "--json"
@@ -164,7 +164,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "domain",
         "review",
         "--json"
@@ -174,7 +174,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "domain",
         "statechart",
         "domain/Order.tla",
@@ -189,7 +189,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "domain",
         "lock",
         "--overdrive",
@@ -234,7 +234,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "overdrive",
         "Charge each purchased order unit and reject invalid quantities.",
         "--change",
@@ -252,7 +252,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "eval",
         "--phase",
         "spec",
@@ -274,7 +274,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "overdrive",
         "--resume",
         "CHG-001",
@@ -285,7 +285,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "arena",
         "Which implementation charges for each purchased unit?",
         "--candidates",
@@ -299,7 +299,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "interrogate",
         "--change",
         "CHG-001",
@@ -344,7 +344,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "overdrive",
         "--resume",
         "CHG-001",
@@ -355,7 +355,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "unblock",
         "CHG-001",
         "--reverify",
@@ -366,7 +366,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "gate-calibration",
         "--json"
       ],
@@ -375,7 +375,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "verify",
         "--change",
         "CHG-001",
@@ -386,7 +386,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "overdrive",
         "--resume",
         "CHG-001",
@@ -397,7 +397,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "eval",
         "--phase",
         "gate",
@@ -419,7 +419,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "interrogate",
         "--change",
         "CHG-001",
@@ -432,7 +432,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "reconcile",
         "CHG-001",
         "--prepare",
@@ -443,7 +443,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "overdrive",
         "--resume",
         "CHG-001",
@@ -454,7 +454,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "overdrive",
         "--resume",
         "CHG-001",
@@ -466,7 +466,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "daemon",
         "start",
         "--json"
@@ -484,7 +484,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "daemon",
         "stop",
         "--json"
@@ -511,7 +511,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "ketchup",
         "CHG-001",
         "--reviewer-model",
@@ -554,19 +554,19 @@
         "show",
         "-s",
         "--format=%P",
-        "1af7261d671cdf4dbe1088af0ebcc933e1429056"
+        "e187de15cbc7beed499ebf99350e8ab2e8f36d42"
       ],
       "status": 0
     },
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "overdrive",
         "--resume",
         "CHG-001",
         "--merged-sha",
-        "1af7261d671cdf4dbe1088af0ebcc933e1429056",
+        "e187de15cbc7beed499ebf99350e8ab2e8f36d42",
         "--target-branch",
         "main",
         "--json"
@@ -593,7 +593,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "ketchup",
         "CHG-001",
         "--reviewer-model",
@@ -605,7 +605,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "status",
         "--json"
       ],
@@ -614,7 +614,7 @@
     {
       "argv": [
         "/Users/jrmag/.nvm/versions/node/v26.13.1/bin/node",
-        "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/bin/forge.mjs",
+        "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/bin/forge.mjs",
         "dashboard",
         "--export",
         "status.html",
@@ -642,10 +642,10 @@
   "plugins": {
     "dry_run": true,
     "staged": [
-      "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/.forge/staged-plugins/claude-code/forge-harness",
-      "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/.forge/staged-plugins/codex/forge-harness",
-      "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/.forge/staged-plugins/copilot/forge-harness",
-      "/private/tmp/forge-pilot-order-app.runtime-wrMCD5/.forge/staged-plugins/antigravity/forge-harness"
+      "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/.forge/staged-plugins/claude-code/forge-harness",
+      "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/.forge/staged-plugins/codex/forge-harness",
+      "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/.forge/staged-plugins/copilot/forge-harness",
+      "/private/tmp/forge-pilot-order-app.runtime-vi3mEz/.forge/staged-plugins/antigravity/forge-harness"
     ]
   },
   "host_adapters": [
@@ -721,14 +721,14 @@
   "author": {
     "model": "gemini-4-neon-high",
     "family": "google",
-    "session": "4689b1ff-fa75-4d29-9077-91bdf7e90595",
+    "session": "89ca87b1-cbf7-4265-86cd-dd84e6e29e12",
     "workspace_entries": []
   },
   "spec_review": {
     "phase": "spec",
-    "head_sha": "28c5850bef73faf3f25d2ebc3be18e0b5c4510fd",
-    "review_inputs_sha256": "aab5b2ca946b6db18c88dbda9d6abed03f6ac8e45134d6a4c14a433ca6e83e99",
-    "worktree_digest": "86b5beff5c946d7ac00f996da55a8182587689df34f4d2266b2c4b513c4f4b5e",
+    "head_sha": "a373a4ea2f938292a95844cad19a57a28eb21132",
+    "review_inputs_sha256": "cc03f578f8d981cd196c4bf03b1121c24dfb3ccd8f92ea91e031b5de0ff65d1e",
+    "worktree_digest": "f858e6d40fc115f6325865c2b8aa34c90023937c08f1423978918f0f60e9847c",
     "author_model_id": "gemini-4-neon-high",
     "author_model_family": "google",
     "sandbox": {
@@ -750,17 +750,17 @@
           "P5": "PASS",
           "P6": "PASS"
         },
-        "rationale": "P1: pricing-spec.json が計算要件、入力制約、数値範囲、互換性および対象範囲を明示している。P2: 公開APIを維持した修正が既存設計と整合する。P3: order.test.ts が複数明細、複数数量、不正入力、互換性、整数オーバーフローを検証する。P4: src/order.ts の加算処理を修正することで実現可能であり、終了判定コマンドも定義済み。P5: 影響範囲は限定され、change.yaml にロールバック手順がある。P6: Verified-Locked の domain.yaml に定義された数量の不変条件と整合し、実装を妨げる未解決事項はない。仕様段階であるため、ベースラインの過少請求および修正差分の未存在は不合格理由としない。",
-        "review_inputs_sha256": "aab5b2ca946b6db18c88dbda9d6abed03f6ac8e45134d6a4c14a433ca6e83e99",
-        "evaluator_id": "01a24ab7-0e5b-7651-8dd9-aa1c2044ccfa",
+        "rationale": "pricing-spec.json defines pricing, validation, numeric limits, compatibility and scope unambiguously. The intentional defect in src/order.ts is consistent with the proposed change. test/order.test.ts covers multi-unit pricing, invalid inputs, overflow and compatible behavior, with an explicit executable exit predicate. The repair is feasible without changing the public API. change.yaml identifies the blast radius and rollback strategy. domain/domain.yaml confirms the quantity invariant and ordering context. No unresolved implementation-blocking questions are evident. Test execution and mutation calibration remain gate-phase obligations.",
+        "review_inputs_sha256": "cc03f578f8d981cd196c4bf03b1121c24dfb3ccd8f92ea91e031b5de0ff65d1e",
+        "evaluator_id": "01a24ac7-353e-7f53-a1a9-b360b2b7ee82",
         "model_id": "gpt-6.2-sol",
         "model_family": "openai",
         "author_model_family": "google",
         "provider_cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-        "request_sha256": "0ba6be3b777d7b0d68bedab511899088eca41795520f763d24c91e7c5682f9fb",
-        "session_sha256": "135e560d96e06d63b676b7e48f1033f0834c33b471b47f53e5936aeabe0b6223",
-        "digest_before": "860e2096d7945318dda3357c3799c8ba0990d41a264616afcd1c2ec5dffa15bd",
-        "digest_after": "860e2096d7945318dda3357c3799c8ba0990d41a264616afcd1c2ec5dffa15bd"
+        "request_sha256": "6bd2754ac4018d45c7a144fcb06beeba1440f56f72e35da9030f364e3b9b1173",
+        "session_sha256": "7e50d980e3fc6cc69495ea7d7f1e31818c7edcf6ac66cef891caa42f8163d734",
+        "digest_before": "2731fb6d773cde6f409fc9e3240687b01285bc366b091c9040b1db04b96a4b0e",
+        "digest_after": "2731fb6d773cde6f409fc9e3240687b01285bc366b091c9040b1db04b96a4b0e"
       },
       {
         "role": "spec-reviewer-b",
@@ -773,24 +773,24 @@
           "P5": "PASS",
           "P6": "PASS"
         },
-        "rationale": "P1: pricing-spec.json defines pricing, validation, numeric limits, compatibility and scope. P2: The existing totalCents API supports the specified correction without architectural changes. P3: test/order.test.ts covers multi-unit pricing, invalid inputs, compatibility and overflow; exit-predicate.json specifies an executable test command. P4: The baseline defect in src/order.ts is localized and directly repairable. P5: change.yaml identifies affected layers, risk tier and rollback procedure; numeric overflow risks are explicitly addressed. P6: The specification aligns with the Verified-Locked ordering domain and its positive-integer quantity invariant, with no material unresolved questions. The baseline defect and absent implementation diff are expected at spec phase.",
-        "review_inputs_sha256": "aab5b2ca946b6db18c88dbda9d6abed03f6ac8e45134d6a4c14a433ca6e83e99",
-        "evaluator_id": "01a24ab7-3abd-7202-9b7e-43b39f2feaf1",
+        "rationale": "change.yaml と pricing-spec.json は要件、変更範囲、数値制約、互換性を明確に定義している。既存APIを維持した修正が可能であり、src/order.ts の数量未乗算は仕様フェーズで意図された既存不具合である。test/order.test.ts は複数明細、不正入力、空注文、互換性、乗算および加算のオーバーフローを検証する。exit-predicate.json に検証コマンドがあり、change.yaml にロールバック手順がある。Verified-Locked の domain.yaml に定義された数量不変条件とも整合し、実装開始を妨げる未解決事項はない。",
+        "review_inputs_sha256": "cc03f578f8d981cd196c4bf03b1121c24dfb3ccd8f92ea91e031b5de0ff65d1e",
+        "evaluator_id": "01a24ac7-51f9-7002-9421-8147d62fc4f4",
         "model_id": "gpt-6.2-sol",
         "model_family": "openai",
         "author_model_family": "google",
         "provider_cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-        "request_sha256": "e59ce4e11acddec1ce67754f7d1c6baf5f574a0f5e76729c8598bdb74b545fd5",
-        "session_sha256": "405c6212aac7b530f3b5bb1141e8b69419a809514609e525363bd0996dd2c037",
-        "digest_before": "f40895bb0a5b649fb12f153fd1808631ff40261401ed53fc8238206bd37b7fd2",
-        "digest_after": "f40895bb0a5b649fb12f153fd1808631ff40261401ed53fc8238206bd37b7fd2"
+        "request_sha256": "f77a0023cc91f24ed741f6b608bde1779b9170e08f0889c7ffbb543349926307",
+        "session_sha256": "c1ee6d3dc0f445c6161f04492560b1e2595a60e551949a45bc20b1672e01e584",
+        "digest_before": "f82bbbd4981ba70633ab6d6f60ea9efffa457e3ff22fababa5c4358894e9ad97",
+        "digest_after": "f82bbbd4981ba70633ab6d6f60ea9efffa457e3ff22fababa5c4358894e9ad97"
       }
     ],
     "source_command": "eval",
     "change_id": "CHG-001",
-    "run_id": "run-04941da7-a031-4380-b68f-51ccf6a67a41",
+    "run_id": "run-187ea1ee-ea90-4bf5-987c-07bf73b1745e",
     "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-    "evidence_sha256": "24818aa5d2c329c199b0feae865d69300e1e4eb404939d5d1e0a9e702eded034"
+    "evidence_sha256": "9b3c6f2c536fd461292cc50054e39c745ac48207e3dfe91396c8b0fe2fb0e46b"
   },
   "calibration": {
     "source_command": "gate-calibration",
@@ -808,44 +808,44 @@
         "test_sha256": "0ccf94a6a67af11a0cd795c422629e173acf11dda6052bc3f1345e6266aa0142",
         "killed": 2,
         "total": 2,
-        "mutation_proof_sha256": "70bf7586808045f0ddeccb5a444014b37479a01ac0a2959084bf953353078677"
+        "mutation_proof_sha256": "309d8abdca4692db44a260e25b5cba34f0eecbe03fcbf40fd787f7d3e18dfa09"
       }
     ],
     "trials": [
       {
         "id": "accept-zero-quantity",
-        "baseline_output_sha256": "aa88f94cd030af5b8bf1627372f6258bd262c0e763aaafdbf156206e9f727c5f",
+        "baseline_output_sha256": "687280b1b2fab1e789bcf0b37e5f368896c358550d0409acc3423f6e7d3d3a35",
         "executed_command": "npm test",
         "classification": "KILLED",
         "exit": 1,
-        "mutant_output_sha256": "e33958757d9a3956c55543b0a567892eea7fbd7a56a1c74d51873837ef914d92"
+        "mutant_output_sha256": "769d00dcc5a7048f2b5c1c1047685211431b2c19e9d829e24cbb7230663babef"
       },
       {
         "id": "seeded-order-total",
-        "baseline_output_sha256": "c48c9b44bc798e4098599b35bb2e3d552d59a749e5ffc0eab741b8b799a6e9d0",
+        "baseline_output_sha256": "5f9e9a7dd65499bcc27774b7e071d73f14899518cd056e286abaf19f8242df2e",
         "executed_command": "node --test test/order.test.ts",
         "classification": "KILLED",
         "exit": 1,
-        "mutant_output_sha256": "b4d83fc42c759826e781ecc6c88bc2103f1ca907ad5093cd1590a976ba2d4a7a"
+        "mutant_output_sha256": "4731083940a9320470eb7d7bd7b02cdf859796f274a67d2c3264bea078275fb7"
       },
       {
         "id": "order-syntax-control",
-        "baseline_output_sha256": "d34b7df030c068aa9fef3567f4365787fe3d80ac1471602c0b8f89a7b869a399",
+        "baseline_output_sha256": "01ea07de0d88ba547ddc3d0987eebe754367837b731cf9160eb9d439d7418b7a",
         "classification": "INVALID_MUTANT",
         "exit": 1,
-        "mutant_output_sha256": "ea5e9c476c4c85880ef634c66e7191fff38fcf3468924eb60d834a8fad51e991"
+        "mutant_output_sha256": "902b887a6c76fbd3ea346e0d6fda3b905e7a0671fba9d789e3edaccd5a1dfff8"
       }
     ],
     "mutations_sha256": "11ce2e5b8aa1aba5d597d1ddc64128923cfc211c8a6b76f2f571a2ac5fe017d8",
-    "worktree_digest": "d60a9bf7407bfcc113b0faefa01547d1dfd92a9238a79a5adda4b43520466b6f",
+    "worktree_digest": "35d0362a859f2ae2e643e7fa6aefce2d97327d7cd109b83e4eda3216236d5d75",
     "dependency_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "harness_worktree_digest": "eef6a931b78cdd6e33df7f9b695c8fb192bbcab0cc6e02b83e87996f62aaf198",
+    "harness_worktree_digest": "4bedbe1525fb06bef44a5cfa578871d8e9fb06af208bf6ad03bc1c0de8f82511",
     "harness_dependency_digest": "4c3eee182ff8798d76a28d4681d1e2d744a02779a6dea7de23a199e0d52d74e8",
-    "harness_bin_digest": "81c51136a3b0ecb539feb23de10f5da2c8272a79e970155bd2c74917603b2bfe",
+    "harness_bin_digest": "a86855ce21fa9448bd3b47e7e32d83f125293a86211430ee010920d6451ee40f",
     "node_version": "v26.13.1",
     "platform": "darwin",
     "arch": "arm64",
-    "runner_sha256": "1c36f11d751583adcbe1e9583504adc0410e922358b5468d2a3c5a5b22c7164d",
+    "runner_sha256": "5f1e00822aa37ffd089bb1ca76c06ee214a87a6416629da1ef976656a2c2f76a",
     "semantic": 2,
     "sensitivity": 1
   },
@@ -888,8 +888,8 @@
           "source_command": "diagnose",
           "status": "PASS",
           "exit_code": 0,
-          "timestamp": "2026-12-06T09:37:45Z",
-          "git_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
+          "timestamp": "2026-12-06T09:55:22Z",
+          "git_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
           "findings": [],
           "duration_ms": 5,
           "secrets_scrubbed": true
@@ -907,8 +907,8 @@
         "detail": {
           "command": "node --test test/order.test.ts",
           "exit_code": 0,
-          "stdout_sha256": "5bbf0c6f2710d7a2f565a39ff669a64885d6ccc02c134c2bf9015c29f7ebfd4e",
-          "output_sha256": "bd5fd2520f735249d687d474e3d4b7a46f307091199a965f5c893b337a23eec6"
+          "stdout_sha256": "73e33dc95dcee10194f4f5459b57aae88faf3b4ebec70100960b902da2705fca",
+          "output_sha256": "520b91d8b7aa1d3f0bcb63291660aa3070fafbb6506daff6d200a6439d244d24"
         }
       },
       {
@@ -918,30 +918,30 @@
         "detail": {
           "command": "npm test",
           "exit_code": 0,
-          "stdout_sha256": "ea6e5078e8112c0e4910eb93000ee7530bdd067da148b82d2263d9377b7ec2f6",
-          "output_sha256": "bb93be22aa7bec5b2f92db239870b516bb460ba9c3bbe170f7ee66d63cc622c2"
+          "stdout_sha256": "0e09add155773222ec6a5db3d00e8d05653bc80b67b58f7b7b5834b35c76fd9c",
+          "output_sha256": "d11cbc0b5252388325beab351fed28f1a28ad52e13bcd5f9a506cb3e4c997a2c"
         }
       }
     ],
     "code": "VERIFIED",
     "cached_test_execution": false,
     "exit_predicate_sha256": "9bd5694045959c4bcc40b87782b1dd9a7f372e27ed9a42c1088d6a6b44fa9b4d",
-    "gate_calibration_sha256": "e19a9cfc6dac4e20b39be062e974290f9a6514e215724ac625b20a3c099770cb",
+    "gate_calibration_sha256": "9c5cfd0579505fe73156696e00110d0f9298ac371962090df68a0c9de32de425",
     "gate_calibration_verified": true,
-    "head_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
-    "worktree_digest": "d60a9bf7407bfcc113b0faefa01547d1dfd92a9238a79a5adda4b43520466b6f",
+    "head_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
+    "worktree_digest": "35d0362a859f2ae2e643e7fa6aefce2d97327d7cd109b83e4eda3216236d5d75",
     "dependency_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "source_command": "verify",
     "change_id": "CHG-001",
-    "run_id": "run-04941da7-a031-4380-b68f-51ccf6a67a41",
+    "run_id": "run-187ea1ee-ea90-4bf5-987c-07bf73b1745e",
     "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-    "evidence_sha256": "9b3b8a5cb2e20ef55d9708a53c5911d9beedc506ee57b33c13ab14b591d7e352"
+    "evidence_sha256": "c5436906177899c3fd9799f97148a1081520f0f927a9b556af52e0bce9c282ed"
   },
   "gate_review": {
     "phase": "gate",
-    "head_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
-    "review_inputs_sha256": "a076aa377f9273a3de430311d29e45e9c1a4e0296bb4e3d7db3f4a5dfdac5089",
-    "worktree_digest": "d60a9bf7407bfcc113b0faefa01547d1dfd92a9238a79a5adda4b43520466b6f",
+    "head_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
+    "review_inputs_sha256": "caac4b8b0ab05a61518ce42e27a1ebe369b5efc6c5232f04245355d2d536eb3e",
+    "worktree_digest": "35d0362a859f2ae2e643e7fa6aefce2d97327d7cd109b83e4eda3216236d5d75",
     "author_model_id": "gemini-4-neon-high",
     "author_model_family": "google",
     "sandbox": {
@@ -962,17 +962,17 @@
           "G4": "PASS",
           "G5": "PASS"
         },
-        "rationale": "G1: キャッシュ未使用で受入テストとnpm testが終了コード0、ゲート校正も検証済み。G2: 実差分はsrc/order.tsの数量乗算のみで変更範囲内。G3: 空注文・単価0・数量1の互換性をテストで確認済み。G4: 不正入力および安全整数範囲を超える乗算・累積結果の拒否を確認済み。G5: 公開APIを維持した最小限かつ明瞭な修正であり、既存の入力検証も保持されている。",
-        "review_inputs_sha256": "a076aa377f9273a3de430311d29e45e9c1a4e0296bb4e3d7db3f4a5dfdac5089",
-        "evaluator_id": "01a24ab7-767c-7791-ad89-b36742dbdf6b",
+        "rationale": "G1: 指定の受入テストとnpm testがキャッシュなしで実行され、終了コード0およびゲート校正済みを確認。G2: diffはsrc/order.tsの数量乗算追加のみで、変更要求の範囲内。G3: 空注文、ゼロ価格、数量1の互換性がテストで確認されている。G4: 不正な入力値および安全整数範囲を超える合計に対するRangeErrorが実装・検証されている。G5: 公開APIを維持した最小限かつ明瞭な修正であり、既存の入力検証も保持されている。",
+        "review_inputs_sha256": "caac4b8b0ab05a61518ce42e27a1ebe369b5efc6c5232f04245355d2d536eb3e",
+        "evaluator_id": "01a24ac7-9535-7782-921f-149959407759",
         "model_id": "gpt-6.2-sol",
         "model_family": "openai",
         "author_model_family": "google",
         "provider_cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-        "request_sha256": "c9de5cc80237177e6eaca3830ac9e864c92e8ff3f898bfbace4213e21ac677d2",
-        "session_sha256": "020494d556b4feb9334f61176fea913fbbb6b68e2dfd04afcba152d42e188ab6",
-        "digest_before": "784b1735ce28e03e2205e8e248e9086d738397dd13c880a281abaea33cee359b",
-        "digest_after": "784b1735ce28e03e2205e8e248e9086d738397dd13c880a281abaea33cee359b"
+        "request_sha256": "ebb99b3281e72ecbefe98451f83eba9fa9ce63eec4df16565bebafd2e7203c66",
+        "session_sha256": "b685020901a9f75dca8a092a722a3130a4c7db3cc026570c30e92fbca8196a1c",
+        "digest_before": "081fc9987e9223f6cb5a4448dcc87099917396c502ae0ddc19fc23e8f8d013e1",
+        "digest_after": "081fc9987e9223f6cb5a4448dcc87099917396c502ae0ddc19fc23e8f8d013e1"
       },
       {
         "role": "gate-evaluator-b",
@@ -984,24 +984,24 @@
           "G4": "PASS",
           "G5": "PASS"
         },
-        "rationale": "G1: 指定の受入テストとnpm testがキャッシュなしで実行され、終了コード0およびゲート校正済みが記録されている。G2: 実際の差分はsrc/order.tsの数量乗算のみで、変更仕様の範囲内。G3: 空注文、価格0、数量1の互換性がテストで確認されている。G4: 不正な数量・価格の拒否と安全整数範囲を超える積・合計の拒否が実装され、テストされている。G5: 公開APIを維持した最小限かつ明瞭な修正であり、manifest・domain・commentsの検証も成功している。",
-        "review_inputs_sha256": "a076aa377f9273a3de430311d29e45e9c1a4e0296bb4e3d7db3f4a5dfdac5089",
-        "evaluator_id": "01a24ab7-962b-7632-a170-19ed034b12b7",
+        "rationale": "G1: 指定の受入テストとnpm testが非キャッシュ実行で成功し、ゲート校正も検証済み。G2: 実際の差分はsrc/order.tsの数量乗算追加のみで、変更範囲内。G3: 空注文、ゼロ価格、数量1の互換性をテストで確認済み。G4: 不正な入力値および安全整数範囲を超える積・合計についてRangeErrorを検証済み。G5: 公開APIと既存の入力検証を維持した最小限かつ明瞭な修正であり、保守性に問題なし。",
+        "review_inputs_sha256": "caac4b8b0ab05a61518ce42e27a1ebe369b5efc6c5232f04245355d2d536eb3e",
+        "evaluator_id": "01a24ac7-b540-7902-845d-51fb4a573da7",
         "model_id": "gpt-6.2-sol",
         "model_family": "openai",
         "author_model_family": "google",
         "provider_cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-        "request_sha256": "b1109e77a8fd24f8c5c53edd5217ef8c3cc87072415141ed48f499de7131a3d1",
-        "session_sha256": "66af8015853f1446b88ec4a8b8cf77ce210e255807f793cd1254264dc9e63ef3",
-        "digest_before": "0cee4057c39f5dd6240c75875af6407b281242bbf28f42317cd4d5bc0f8127d1",
-        "digest_after": "0cee4057c39f5dd6240c75875af6407b281242bbf28f42317cd4d5bc0f8127d1"
+        "request_sha256": "3115646fba41c802372a02e3fec7543e0510a8af08cf2c5e1bf7344d85276fe8",
+        "session_sha256": "0acd26c1d348586b30a786505c7cd3f0e2e56e3516e4724613f806f30b094943",
+        "digest_before": "eefd71ed9ca4a15d31fd486aaa098f554f80d189e80eb611367484116ecaa2f3",
+        "digest_after": "eefd71ed9ca4a15d31fd486aaa098f554f80d189e80eb611367484116ecaa2f3"
       }
     ],
     "source_command": "eval",
     "change_id": "CHG-001",
-    "run_id": "run-04941da7-a031-4380-b68f-51ccf6a67a41",
+    "run_id": "run-187ea1ee-ea90-4bf5-987c-07bf73b1745e",
     "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-    "evidence_sha256": "b29f2262b99bb5c698d6ef798be0d8e8452ea75745f5fa8e39d642abe07595d8"
+    "evidence_sha256": "8749c22dc6c4dd4c3395e3f845e44064fe6d199b8573725cefcac7bab7139533"
   },
   "arena": {
     "exitCode": 0,
@@ -1033,8 +1033,8 @@
       "source_command": "interrogate",
       "status": "FAIL",
       "exit_code": 1,
-      "timestamp": "2026-12-06T09:37:42Z",
-      "git_sha": "28c5850bef73faf3f25d2ebc3be18e0b5c4510fd",
+      "timestamp": "2026-12-06T09:55:19Z",
+      "git_sha": "a373a4ea2f938292a95844cad19a57a28eb21132",
       "dropped_unproven_count": 1,
       "findings": [
         {
@@ -1047,19 +1047,19 @@
           "run_proof": {
             "command": "node --test test/order.test.ts",
             "exit_code": 1,
-            "observed_excerpt": "✖ charge for every unit in every line (0.573917ms)\n✔ reject nonpositive quantities (0.160792ms)\n✔ accept an empty order, zero prices and a single item (0.044875ms)\n✔ reject invalid unit prices and quantities (0.083542ms)\n✖ reject extended prices and sums outside safe integer cents (0.069833ms)\nℹ tests 5\nℹ suites 0\nℹ pass 3\nℹ fail 2\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 33.069417\n\n✖ failing tests:\n\ntest at test/order.test.ts:5:1\n✖ charge for every unit in every line (0.573917ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  395 !== 745\n  \n      at TestContext.<anonymous> (file:///private/tmp/forge-trials-XVGYQr/trial-lgvdTf/work/test/order.test.ts:6:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actu…",
+            "observed_excerpt": "✖ charge for every unit in every line (0.597583ms)\n✔ reject nonpositive quantities (0.165875ms)\n✔ accept an empty order, zero prices and a single item (0.044625ms)\n✔ reject invalid unit prices and quantities (0.09ms)\n✖ reject extended prices and sums outside safe integer cents (0.075042ms)\nℹ tests 5\nℹ suites 0\nℹ pass 3\nℹ fail 2\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 32.417083\n\n✖ failing tests:\n\ntest at test/order.test.ts:5:1\n✖ charge for every unit in every line (0.597583ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  395 !== 745\n  \n      at TestContext.<anonymous> (file:///private/tmp/forge-trials-N6QuU1/trial-CP7qLq/work/test/order.test.ts:6:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: …",
             "breaks_intent": "Every purchased unit must contribute to the total."
           }
         }
       ],
-      "duration_ms": 257,
+      "duration_ms": 258,
       "secrets_scrubbed": true,
-      "head_sha": "28c5850bef73faf3f25d2ebc3be18e0b5c4510fd",
-      "worktree_digest": "395ba4d036176cf90c6ce254d5c6dc447e7f354a703e29ea2fa1c0c1e25f5aa0",
+      "head_sha": "a373a4ea2f938292a95844cad19a57a28eb21132",
+      "worktree_digest": "65fbfc1adf8d4fdd21d4061b93c11fd987f722f27535f3730fabd0ad3f367313",
       "change_id": "CHG-001",
-      "run_id": "run-04941da7-a031-4380-b68f-51ccf6a67a41",
+      "run_id": "run-187ea1ee-ea90-4bf5-987c-07bf73b1745e",
       "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-      "evidence_sha256": "8953cefe05b4f77f4889479408f9f413609dc2cff49d8797da5b38f514d2b2de"
+      "evidence_sha256": "a18050784d86ff71c530a15b37bdfdb3c3854a149fefe74414d22543a3f0deb0"
     },
     "after": {
       "schema": "forge-diagnostic/v1",
@@ -1067,25 +1067,25 @@
       "source_command": "interrogate",
       "status": "PASS",
       "exit_code": 0,
-      "timestamp": "2026-12-06T09:38:03Z",
-      "git_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
+      "timestamp": "2026-12-06T09:55:40Z",
+      "git_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
       "dropped_unproven_count": 2,
       "findings": [],
-      "duration_ms": 250,
+      "duration_ms": 252,
       "secrets_scrubbed": true,
-      "head_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
-      "worktree_digest": "d60a9bf7407bfcc113b0faefa01547d1dfd92a9238a79a5adda4b43520466b6f",
+      "head_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
+      "worktree_digest": "35d0362a859f2ae2e643e7fa6aefce2d97327d7cd109b83e4eda3216236d5d75",
       "change_id": "CHG-001",
-      "run_id": "run-04941da7-a031-4380-b68f-51ccf6a67a41",
+      "run_id": "run-187ea1ee-ea90-4bf5-987c-07bf73b1745e",
       "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-      "evidence_sha256": "db39a73fdbfac337ae1f01b28531836732adbe8f439035031cb4d7d475cc1686"
+      "evidence_sha256": "73538f5dfc0aad565861eabc904b0e0ad7f1aa0e8be5c9d971c5d00cf2981fa9"
     }
   },
   "reconcile_prepare": {
     "status": "PREPARED",
     "proposal": {
       "change_id": "CHG-001",
-      "head_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
+      "head_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
       "living_spec_refs": [
         {
           "layer": "system-spec",
@@ -1108,7 +1108,7 @@
     "path": "/private/tmp/forge-pilot-order-app/changes/CHG-001/evidence/reconcile-prepare.json",
     "receipt": {
       "change_id": "CHG-001",
-      "head_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
+      "head_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
       "living_spec_refs": [
         {
           "layer": "system-spec",
@@ -1125,11 +1125,11 @@
       },
       "status": "PASS",
       "exitCode": 0,
-      "worktree_digest": "d60a9bf7407bfcc113b0faefa01547d1dfd92a9238a79a5adda4b43520466b6f",
+      "worktree_digest": "35d0362a859f2ae2e643e7fa6aefce2d97327d7cd109b83e4eda3216236d5d75",
       "source_command": "reconcile-prepare",
-      "run_id": "run-04941da7-a031-4380-b68f-51ccf6a67a41",
+      "run_id": "run-187ea1ee-ea90-4bf5-987c-07bf73b1745e",
       "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-      "evidence_sha256": "77acbc17e61572a9e6d5183cb0d79298f24c0eec8a5e079872d341220cdd17a7"
+      "evidence_sha256": "1ff064b18f07d7bc8977b54b56eaed3a41deaa918feeaa3ac71e6eef493dd40f"
     }
   },
   "boundary_decisions": [
@@ -1148,25 +1148,25 @@
     "review": {
       "reviewer_model": "gpt-6.2-sol",
       "implementation_model": "gemini-4-neon-high",
-      "implementation_session": "4689b1ff-fa75-4d29-9077-91bdf7e90595",
-      "reviewer_session": "01a24ab7-c048-7391-afc5-c267f9028327",
+      "implementation_session": "89ca87b1-cbf7-4265-86cd-dd84e6e29e12",
+      "reviewer_session": "01a24ac7-e043-71a2-8346-149f179d8a73",
       "reviewer_session_path": "changes/CHG-001/reviewer-ready.jsonl",
-      "reviewer_session_sha256": "7a04d66a998bf98005124a2a48fb3f696ad86af569b16b29147e276e22522c0e",
-      "decisions_tsv_sha256": "8dd97f9c4c99329eaefc5f6b233d2a26ff8244e4af63193685f11e6a0534b074",
-      "bundle_sha256": "bef6af851a2eb8bd7f6d174d5fd91751bb0576d6be1ebd9d754559f8d8e4c089",
+      "reviewer_session_sha256": "c44c9c343823a11da1924029fde27704fd252352e6287155b1579e0c38c1465b",
+      "decisions_tsv_sha256": "48a1b7ea82e7a3facf5f219bbac1e298c21e4619864ff0d5278a2609fbaeca62",
+      "bundle_sha256": "e1a193e3a4bb6e742aa053e04e7372ea338d94ac9f0bfc530eae928f56df40d4",
       "response": {
         "verdict": "PASS",
-        "decisions_tsv_sha256": "8dd97f9c4c99329eaefc5f6b233d2a26ff8244e4af63193685f11e6a0534b074",
+        "decisions_tsv_sha256": "48a1b7ea82e7a3facf5f219bbac1e298c21e4619864ff0d5278a2609fbaeca62",
         "checked_evidence": [
-          "changes/CHG-001/evidence/065e8307d9b3f835939cce733dcbbc38635bbcbcaed824a3b0d542cd2036c376.json",
-          "changes/CHG-001/evidence/7b6e75a9cb2b118f1532a1490e54b966b7ceb4a0a03640b50d98f50c7270a5d6.json",
-          "changes/CHG-001/evidence/258f97ca81e0bcd71faf8f24eb7f4e46619a91000faf17089c3cc8b917287e3e.json",
-          "changes/CHG-001/evidence/c729f6801846a80753b234b98b0270853bd0daa9f6e55f815ebcb25a09046cc9.json",
+          "changes/CHG-001/evidence/69fb6b3fe3680b2ab8773d5f38b46756f4d43018f0ec367cc764f012a079deea.json",
+          "changes/CHG-001/evidence/6445ba90cbed130645d33e45738c704ff998d439cc05b8cd1ccb4772c4d95245.json",
+          "changes/CHG-001/evidence/129481f8fca1cb9295483cc2d5bd6fe5004723471dcbd99800277d9f6bb5c116.json",
+          "changes/CHG-001/evidence/3e9e2d78170e39a34eeeab36f277e928e102f5d3894c14517e138b62a80a12be.json",
           "arena:cee33230a5a9baeafdc52333b40c2c4719975c7ca2a46c30a32db0eb02888616",
-          "changes/CHG-001/evidence/70360634b64485be25fd601304d5b32a56f477bcdf5f610ea5dabdf752d01467.json",
-          "changes/CHG-001/evidence/d1a1c30f6e911b6e76856f827df8baf277f21b3960203eeea6aab5ce49ed5926.json",
-          "changes/CHG-001/evidence/676123bf330cf8ca7b61b7edbc7eca3dc907b63c2fd180cdaa2d98ed24083565.json",
-          "changes/CHG-001/evidence/afd1b044551ae6d1f89d4c23ec70a87cd38e23cbf5da923d68a067d4ad7bab73.json"
+          "changes/CHG-001/evidence/5b25ca31bcb2cb4248e63841edb55026040023c99613c479a0c985853a2cfc3e.json",
+          "changes/CHG-001/evidence/69f29c05cf29805ba99d7cae570ece3c179303996b785445030dd845f5e07584.json",
+          "changes/CHG-001/evidence/d677cfadc6a47cdfcf1d9c2b23172a6bae7300f7c328d9a40e7b913ddc878bbf.json",
+          "changes/CHG-001/evidence/f927571c55c60a2b8d7cb9799bb1a1b2bda05c2220910e1c114910f9a4f06590.json"
         ],
         "findings": []
       }
@@ -1176,37 +1176,37 @@
       "reviewed_by_model": "gpt-6.2-sol",
       "verified_rows": 9,
       "audited_run_ids": [
-        "run-04941da7-a031-4380-b68f-51ccf6a67a41"
+        "run-187ea1ee-ea90-4bf5-987c-07bf73b1745e"
       ],
-      "decisions_tsv_sha256": "8dd97f9c4c99329eaefc5f6b233d2a26ff8244e4af63193685f11e6a0534b074",
-      "audited_at": "2026-12-06T09:38:24.366Z",
+      "decisions_tsv_sha256": "48a1b7ea82e7a3facf5f219bbac1e298c21e4619864ff0d5278a2609fbaeca62",
+      "audited_at": "2026-12-06T09:55:56.803Z",
       "attention_flags": [],
-      "transcript_sha256": "fb05dbc27d8db426daa9a39107557a1604ebfe628bf790c1b62eba84e461b6ac"
+      "transcript_sha256": "5c68f36cf6519a94913eda8c37b087a7f6a0379f0d27e8cd054119b79f041fd3"
     }
   },
   "review": {
     "reviewer_model": "gpt-6.2-sol",
     "implementation_model": "gemini-4-neon-high",
-    "implementation_session": "4689b1ff-fa75-4d29-9077-91bdf7e90595",
-    "reviewer_session": "01a24ab8-0b58-79a3-bdb2-1fb8237f09a4",
+    "implementation_session": "89ca87b1-cbf7-4265-86cd-dd84e6e29e12",
+    "reviewer_session": "01a24ac8-1a80-7940-9cfa-a656f326982b",
     "reviewer_session_path": "changes/CHG-001/reviewer-delivered.jsonl",
-    "reviewer_session_sha256": "0df7e805ba8cacb700baa4bd1b2d34482e83b1de0b73211e3f7c7a6d9f912700",
-    "decisions_tsv_sha256": "04732b1675ca3fa7abcf0cb020e689fa55d2266a5633a2d4ed4cd2acdf5785ee",
-    "bundle_sha256": "c8db73bc3b947c3f38dbbc435d7c7602444845d532de4c4289e456e023c39a9c",
+    "reviewer_session_sha256": "95f69e11268f083b1add4a3d8b18670e0546791dc8d529094c39250f16eb19f7",
+    "decisions_tsv_sha256": "21f5efc32f3325e62066e8c5750e8520538fe3ede541f4a35ac53d66a559f43e",
+    "bundle_sha256": "f66d09c855af761e5d8d39cfdf2a259c8438e1e85a88c89d244592e38644d6fc",
     "response": {
       "verdict": "PASS",
-      "decisions_tsv_sha256": "04732b1675ca3fa7abcf0cb020e689fa55d2266a5633a2d4ed4cd2acdf5785ee",
+      "decisions_tsv_sha256": "21f5efc32f3325e62066e8c5750e8520538fe3ede541f4a35ac53d66a559f43e",
       "checked_evidence": [
-        "changes/CHG-001/evidence/065e8307d9b3f835939cce733dcbbc38635bbcbcaed824a3b0d542cd2036c376.json",
-        "changes/CHG-001/evidence/7b6e75a9cb2b118f1532a1490e54b966b7ceb4a0a03640b50d98f50c7270a5d6.json",
-        "changes/CHG-001/evidence/258f97ca81e0bcd71faf8f24eb7f4e46619a91000faf17089c3cc8b917287e3e.json",
-        "changes/CHG-001/evidence/c729f6801846a80753b234b98b0270853bd0daa9f6e55f815ebcb25a09046cc9.json",
+        "changes/CHG-001/evidence/69fb6b3fe3680b2ab8773d5f38b46756f4d43018f0ec367cc764f012a079deea.json",
+        "changes/CHG-001/evidence/6445ba90cbed130645d33e45738c704ff998d439cc05b8cd1ccb4772c4d95245.json",
+        "changes/CHG-001/evidence/129481f8fca1cb9295483cc2d5bd6fe5004723471dcbd99800277d9f6bb5c116.json",
+        "changes/CHG-001/evidence/3e9e2d78170e39a34eeeab36f277e928e102f5d3894c14517e138b62a80a12be.json",
         "arena:cee33230a5a9baeafdc52333b40c2c4719975c7ca2a46c30a32db0eb02888616",
-        "changes/CHG-001/evidence/70360634b64485be25fd601304d5b32a56f477bcdf5f610ea5dabdf752d01467.json",
-        "changes/CHG-001/evidence/d1a1c30f6e911b6e76856f827df8baf277f21b3960203eeea6aab5ce49ed5926.json",
-        "changes/CHG-001/evidence/676123bf330cf8ca7b61b7edbc7eca3dc907b63c2fd180cdaa2d98ed24083565.json",
-        "changes/CHG-001/evidence/afd1b044551ae6d1f89d4c23ec70a87cd38e23cbf5da923d68a067d4ad7bab73.json",
-        "changes/CHG-001/evidence/4b141e15ddd61c252e716dc483fc37bd703eb6de0af277e2f4124cbf578c2eb4.json"
+        "changes/CHG-001/evidence/5b25ca31bcb2cb4248e63841edb55026040023c99613c479a0c985853a2cfc3e.json",
+        "changes/CHG-001/evidence/69f29c05cf29805ba99d7cae570ece3c179303996b785445030dd845f5e07584.json",
+        "changes/CHG-001/evidence/d677cfadc6a47cdfcf1d9c2b23172a6bae7300f7c328d9a40e7b913ddc878bbf.json",
+        "changes/CHG-001/evidence/f927571c55c60a2b8d7cb9799bb1a1b2bda05c2220910e1c114910f9a4f06590.json",
+        "changes/CHG-001/evidence/d7712796179286d45ed38364c48a99ca69f9807a6f4e78591348439a9cb4dd5a.json"
       ],
       "findings": []
     }
@@ -1216,16 +1216,16 @@
     "reviewed_by_model": "gpt-6.2-sol",
     "verified_rows": 10,
     "audited_run_ids": [
-      "run-04941da7-a031-4380-b68f-51ccf6a67a41"
+      "run-187ea1ee-ea90-4bf5-987c-07bf73b1745e"
     ],
-    "decisions_tsv_sha256": "04732b1675ca3fa7abcf0cb020e689fa55d2266a5633a2d4ed4cd2acdf5785ee",
-    "audited_at": "2026-12-06T09:38:41.882Z",
+    "decisions_tsv_sha256": "21f5efc32f3325e62066e8c5750e8520538fe3ede541f4a35ac53d66a559f43e",
+    "audited_at": "2026-12-06T09:56:13.153Z",
     "attention_flags": [],
-    "transcript_sha256": "f5ed3e595f4c30813416eaeea6825dedc87ef214960c5e9d9a02e8c34cc9866d"
+    "transcript_sha256": "45ddd47e5a27d00fe41ad5d6c9567d7597dd1799593f686e44843d5a7de2c66f"
   },
   "item": {
     "id": "CHG-001",
-    "run_id": "run-04941da7-a031-4380-b68f-51ccf6a67a41",
+    "run_id": "run-187ea1ee-ea90-4bf5-987c-07bf73b1745e",
     "trail_audit_status": "VERIFIED"
   },
   "trail_audit": {
@@ -1233,104 +1233,104 @@
     "reviewed_by_model": "gpt-6.2-sol",
     "verified_rows": 10,
     "audited_run_ids": [
-      "run-04941da7-a031-4380-b68f-51ccf6a67a41"
+      "run-187ea1ee-ea90-4bf5-987c-07bf73b1745e"
     ],
-    "decisions_tsv_sha256": "04732b1675ca3fa7abcf0cb020e689fa55d2266a5633a2d4ed4cd2acdf5785ee",
-    "audited_at": "2026-12-06T09:38:41.882Z",
+    "decisions_tsv_sha256": "21f5efc32f3325e62066e8c5750e8520538fe3ede541f4a35ac53d66a559f43e",
+    "audited_at": "2026-12-06T09:56:13.153Z",
     "attention_flags": [],
-    "transcript_sha256": "f5ed3e595f4c30813416eaeea6825dedc87ef214960c5e9d9a02e8c34cc9866d"
+    "transcript_sha256": "45ddd47e5a27d00fe41ad5d6c9567d7597dd1799593f686e44843d5a7de2c66f"
   },
   "git": {
-    "baseline": "28c5850bef73faf3f25d2ebc3be18e0b5c4510fd",
-    "feature": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
-    "merged": "1af7261d671cdf4dbe1088af0ebcc933e1429056",
+    "baseline": "a373a4ea2f938292a95844cad19a57a28eb21132",
+    "feature": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
+    "merged": "e187de15cbc7beed499ebf99350e8ab2e8f36d42",
     "parents": [
-      "28c5850bef73faf3f25d2ebc3be18e0b5c4510fd",
-      "8da2d61a56eec681a41ac199b2e002b1155f4e59"
+      "a373a4ea2f938292a95844cad19a57a28eb21132",
+      "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22"
     ],
     "branch": "main"
   },
   "history": [
     {
       "actor": "kernel",
-      "evidence_sha256": "065e8307d9b3f835939cce733dcbbc38635bbcbcaed824a3b0d542cd2036c376",
+      "evidence_sha256": "69fb6b3fe3680b2ab8773d5f38b46756f4d43018f0ec367cc764f012a079deea",
       "from": "INIT",
-      "git_sha": "28c5850bef73faf3f25d2ebc3be18e0b5c4510fd",
+      "git_sha": "a373a4ea2f938292a95844cad19a57a28eb21132",
       "note": "Recorded change and exit predicate",
-      "timestamp": "2026-12-06T09:37:03.824Z",
+      "timestamp": "2026-12-06T09:54:44.043Z",
       "to": "SCOPING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "7b6e75a9cb2b118f1532a1490e54b966b7ceb4a0a03640b50d98f50c7270a5d6",
+      "evidence_sha256": "6445ba90cbed130645d33e45738c704ff998d439cc05b8cd1ccb4772c4d95245",
       "from": "SCOPING",
-      "git_sha": "28c5850bef73faf3f25d2ebc3be18e0b5c4510fd",
+      "git_sha": "a373a4ea2f938292a95844cad19a57a28eb21132",
       "note": "Evaluate the recorded declaration",
-      "timestamp": "2026-12-06T09:37:03.916Z",
+      "timestamp": "2026-12-06T09:54:44.137Z",
       "to": "SPEC_EVALUATING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "258f97ca81e0bcd71faf8f24eb7f4e46619a91000faf17089c3cc8b917287e3e",
+      "evidence_sha256": "129481f8fca1cb9295483cc2d5bd6fe5004723471dcbd99800277d9f6bb5c116",
       "from": "SPEC_EVALUATING",
-      "git_sha": "28c5850bef73faf3f25d2ebc3be18e0b5c4510fd",
+      "git_sha": "a373a4ea2f938292a95844cad19a57a28eb21132",
       "note": "Schema and exit predicate validated",
-      "timestamp": "2026-12-06T09:37:41.201Z",
+      "timestamp": "2026-12-06T09:55:17.651Z",
       "to": "SPEC_APPROVED"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "c729f6801846a80753b234b98b0270853bd0daa9f6e55f815ebcb25a09046cc9",
+      "evidence_sha256": "3e9e2d78170e39a34eeeab36f277e928e102f5d3894c14517e138b62a80a12be",
       "from": "SPEC_APPROVED",
-      "git_sha": "28c5850bef73faf3f25d2ebc3be18e0b5c4510fd",
+      "git_sha": "a373a4ea2f938292a95844cad19a57a28eb21132",
       "note": "Autonomy granted for this revision",
-      "timestamp": "2026-12-06T09:37:41.725Z",
+      "timestamp": "2026-12-06T09:55:18.163Z",
       "to": "IMPLEMENTING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "70360634b64485be25fd601304d5b32a56f477bcdf5f610ea5dabdf752d01467",
+      "evidence_sha256": "5b25ca31bcb2cb4248e63841edb55026040023c99613c479a0c985853a2cfc3e",
       "from": "IMPLEMENTING",
-      "git_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
+      "git_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
       "note": "AUTONOMY_GRANT_STALE",
-      "timestamp": "2026-12-06T09:37:43.267Z",
+      "timestamp": "2026-12-06T09:55:19.715Z",
       "to": "BLOCKED"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "d1a1c30f6e911b6e76856f827df8baf277f21b3960203eeea6aab5ce49ed5926",
+      "evidence_sha256": "69f29c05cf29805ba99d7cae570ece3c179303996b785445030dd845f5e07584",
       "from": "BLOCKED",
-      "git_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
+      "git_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
       "note": "Isolation and predicate reverified",
-      "timestamp": "2026-12-06T09:37:43.848Z",
+      "timestamp": "2026-12-06T09:55:20.311Z",
       "to": "SELF_CHECKING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "676123bf330cf8ca7b61b7edbc7eca3dc907b63c2fd180cdaa2d98ed24083565",
+      "evidence_sha256": "d677cfadc6a47cdfcf1d9c2b23172a6bae7300f7c328d9a40e7b913ddc878bbf",
       "from": "SELF_CHECKING",
-      "git_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
+      "git_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
       "note": "All declared checks passed",
-      "timestamp": "2026-12-06T09:37:46.823Z",
+      "timestamp": "2026-12-06T09:55:23.261Z",
       "to": "EVALUATING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "afd1b044551ae6d1f89d4c23ec70a87cd38e23cbf5da923d68a067d4ad7bab73",
+      "evidence_sha256": "f927571c55c60a2b8d7cb9799bb1a1b2bda05c2220910e1c114910f9a4f06590",
       "from": "EVALUATING",
-      "git_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
+      "git_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
       "note": "Exit predicate satisfied",
-      "timestamp": "2026-12-06T09:38:04.671Z",
+      "timestamp": "2026-12-06T09:55:41.507Z",
       "to": "READY_TO_SHIP"
     },
     {
       "from": "READY_TO_SHIP",
       "to": "DELIVERED",
-      "timestamp": "2026-12-06T09:38:25.074Z",
+      "timestamp": "2026-12-06T09:55:57.529Z",
       "actor": "kernel",
-      "git_sha": "8da2d61a56eec681a41ac199b2e002b1155f4e59",
-      "evidence_sha256": "4b141e15ddd61c252e716dc483fc37bd703eb6de0af277e2f4124cbf578c2eb4",
-      "note": "Operator supplied merged SHA 1af7261d671cdf4dbe1088af0ebcc933e1429056"
+      "git_sha": "cf736f5955eacfc7b5b5ac07eaa99d0c4faeef22",
+      "evidence_sha256": "d7712796179286d45ed38364c48a99ca69f9807a6f4e78591348439a9cb4dd5a",
+      "note": "Operator supplied merged SHA e187de15cbc7beed499ebf99350e8ab2e8f36d42"
     }
   ],
   "state": "DELIVERED",

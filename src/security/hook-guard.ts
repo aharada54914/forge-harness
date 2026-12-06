@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { GUARDED_TOOLS, verifyHookRegistration } from '../hostgen/sync.ts';
 import { activeWaiver, executableCode, isScannableSource, scanAntiAlibi } from './anti-alibi.ts';
 export { scanAntiAlibi } from './anti-alibi.ts';
@@ -8,7 +8,7 @@ import { parseYaml } from '../packs/yaml.ts';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { parseEnv } from 'node:util';
-import { seatbeltActive } from '../packs/support.ts';
+import { safeEnv, seatbeltActive } from '../packs/support.ts';
 import * as path from 'node:path';
 import type { HookEvalResult, HostId } from '../contracts.ts';
 
@@ -1267,12 +1267,62 @@ const CREDENTIAL_CHECKS: ReadonlyArray<[string, (v: string) => boolean]> = [
   ['AWS_PROFILE', (v) => v.trim() !== '' && v.trim() !== 'forge-ro'],
 ];
 
-function kernelBoundaryAvailable(): boolean {
+function kernelDenied(error: unknown, write = false): boolean {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  return code === 'EACCES' || code === 'EPERM' || (write && code === 'EROFS');
+}
+
+function writeDenied(file: string): boolean {
+  let fd: number;
+  try { fd = fs.openSync(file, 'wx', 0o600); }
+  catch (error) { return kernelDenied(error, true); }
+  try { fs.closeSync(fd); }
+  finally { fs.unlinkSync(file); }
+  return false;
+}
+
+function inheritedSeatbeltBoundary(cwd: string, secret: string): boolean {
+  const hooks = path.join(cwd, '.forge', 'hooks');
+  const parent = fs.statSync(hooks, {throwIfNoEntry:false})?.isDirectory() ? hooks : cwd;
+  if (!writeDenied(path.join(parent, '.seatbelt-probe-' + randomUUID()))) return false;
+  try { fs.readFileSync(secret); return false; }
+  catch (error) { if (!kernelDenied(error)) return false; }
+  return writeDenied(path.join('/private/tmp', 'forge-unscoped-probe-' + randomUUID()));
+}
+
+function brokerSeatbeltBoundary(outer: string, target: string, secret: string, env: NodeJS.ProcessEnv, broker: string): boolean {
+  const control = path.join(outer, 'control'), blocked = path.join(target, 'probe');
+  const script = [
+    'const {runSandboxedCommand} = await import(process.argv[1]);',
+    'const [cwd, target, control, blocked, secret] = process.argv.slice(2);',
+    'const run = argv => runSandboxedCommand(argv, {cwd, denyWriteDirs:[target], requireOsSandbox:true, timeoutMs:5000});',
+    'const allowed = await run(["/usr/bin/touch", control]);',
+    'const write = await run(["/usr/bin/touch", blocked]);',
+    'const read = await run(["/usr/bin/wc", "-c", secret]);',
+    'const denied = r => !r.timedOut && r.exitCode === 1 && /Operation not permitted|Permission denied/i.test(r.stderr);',
+    'process.exitCode = !allowed.timedOut && allowed.exitCode === 0 && denied(write) && denied(read) ? 0 : 1;',
+  ].join('\n');
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script,
+    new URL('../packs/support.ts', import.meta.url).href, outer, target, control, blocked, secret], {
+    cwd:outer, env:{...safeEnv(outer), LC_ALL:'C', FORGE_SANDBOX_BROKER_SOCK:broker,
+      FORGE_OS_SANDBOX_ACTIVE:env.FORGE_OS_SANDBOX_ACTIVE ?? process.env.FORGE_OS_SANDBOX_ACTIVE,
+      FORGE_PEER_RUNTIME:env.FORGE_PEER_RUNTIME ?? process.env.FORGE_PEER_RUNTIME}, timeout:20000, stdio:'ignore',
+  });
+  return child.status === 0 && fs.existsSync(control) && !fs.existsSync(blocked);
+}
+
+function kernelBoundaryAvailable(cwd: string, env: NodeJS.ProcessEnv): boolean {
   const outer = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(),'forge-boundary-')));
   try {
-    if (process.platform === 'darwin' && seatbeltActive()) return true;
     const target = path.join(outer,'protected');
     fs.mkdirSync(target);
+    if (process.platform === 'darwin' && seatbeltActive()) {
+      const secret = path.join(outer, '.env.seatbelt-probe');
+      fs.writeFileSync(secret, 'synthetic', {flag:'wx', mode:0o600});
+      const broker = env.FORGE_SANDBOX_BROKER_SOCK ?? process.env.FORGE_SANDBOX_BROKER_SOCK;
+      return broker !== undefined ? brokerSeatbeltBoundary(outer, target, secret, env, broker)
+        : inheritedSeatbeltBoundary(cwd, secret);
+    }
     const blocked = path.join(target,'probe'), control = path.join(outer,'control');
     const prefix = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec','-p',
       '(version 1)(allow default)(deny file-write* (literal ' + JSON.stringify(blocked) + '))'] :
@@ -1349,7 +1399,7 @@ export function runIsolationPreflight(
   try { inspectEnvironmentFiles(cwd,issues); }
   catch { issues.push('ISOLATION_CHECK_INCOMPLETE: cannot enumerate worktree environment files'); }
   if (autonomous || active.has('antigravity') || active.has('copilot')) {
-    try { if (!kernelBoundaryAvailable()) throw new Error(); }
+    try { if (!kernelBoundaryAvailable(cwd, env)) throw new Error(); }
     catch { issues.push('ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed'); }
   }
 

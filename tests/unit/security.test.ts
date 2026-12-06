@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { runSandboxedCommand } from '../../src/packs/support.ts';
+import { runSandboxedCommand, seatbeltActive } from '../../src/packs/support.ts';
 import { planAndValidateCloud } from '../../src/packs/cloud.ts';
 import { runIsolationPreflight, scanAntiAlibi } from '../../src/security/hook-guard.ts';
 import { activeWaiver, executableCode, snippetSha256, waiverErrors } from '../../src/security/anti-alibi.ts';
@@ -174,6 +174,44 @@ test('preflight checks tracked environment paths without opening their contents'
     assert.ok(live.issues.some(i => i.includes('AWS_PROFILE in process environment')));
     assert.ok(live.issues.every(i => !i.includes('non-sandbox')));
   } finally { rmSync(cwd, {recursive: true, force: true}); }
+});
+
+test('Antigravity preflight verifies the effective inherited Seatbelt policy', {skip:process.platform !== 'darwin'}, async t => {
+  const cwd = realpathSync(tempRepo(t));
+  const init = spawnSync(process.execPath, [join(harness, 'bin/forge.mjs'), 'init', cwd], {cwd, encoding:'utf8'});
+  assert.equal(init.status, 0, init.stderr);
+  for (const dir of ['.codex', '.claude', '.github/hooks']) rmSync(join(cwd, dir), {recursive:true, force:true});
+  const probe = [
+    'import {seatbeltActive} from ' + JSON.stringify(join(harness, 'src/packs/support.ts')) + ';',
+    'import {runIsolationPreflight} from ' + JSON.stringify(join(harness, 'src/security/hook-guard.ts')) + ';',
+    'console.log(JSON.stringify({active:seatbeltActive(), ...runIsolationPreflight(process.cwd(), {AGY_TEST:"1"})}));',
+  ].join('\n');
+  const argv = [process.execPath, '--input-type=module', '-e', probe];
+  const check = (output: string, ok: boolean) => {
+    const result = JSON.parse(output);
+    assert.equal(result.active, true);
+    assert.deepEqual(result.issues, ok ? [] : ['ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed']);
+    assert.equal(result.ok, ok);
+  };
+  if (!seatbeltActive()) {
+    const hooks = realpathSync(join(cwd, '.forge/hooks'));
+    const control = '(deny file-write* (subpath ' + JSON.stringify(hooks) + '))';
+    const read = '(deny file-read-data (regex #"/[.]env[^/]*$"))';
+    const scratch = realpathSync(tempRepo(t));
+    const outside = '(deny file-write* (require-all (subpath "/private/tmp") (require-not (subpath ' +
+      JSON.stringify(scratch) + '))))';
+    const before = readdirSync(hooks).sort();
+    for (const [rules, ok] of [['', false], [control, false], [control + read, false], [control + read + outside, true]] as const) {
+      const child = spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)' + rules, ...argv],
+        {cwd, env:{PATH:process.env.PATH, TMPDIR:scratch}, encoding:'utf8', timeout:15000});
+      assert.equal(child.status, 0, child.stderr);
+      check(child.stdout, ok);
+      assert.deepEqual(readdirSync(hooks).sort(), before);
+    }
+  }
+  const broker = await runSandboxedCommand(argv, {cwd, allowedReadDirs:[harness], requireOsSandbox:true});
+  assert.equal(broker.exitCode, 0, broker.stderr);
+  check(broker.stdout, true);
 });
 
 test('overdrive checks a registered deny verdict, kernel boundary and untracked credentials before granting autonomy', t => {
