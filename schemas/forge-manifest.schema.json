@@ -72,6 +72,12 @@
             "governed"
           ],
           "description": "Default `execution_mode` stamped into new changes/CHG-NNN/change.yaml and state.json. `overdrive` = autonomous end-to-end run gated by ExitPredicate + AutonomyGrant (pauses only at irreversible one-way doors); `governed` = human PR/signed-tag/Environment approval required. Omitted manifest field resolves to `overdrive`."
+        },
+        "maxReviewWip": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Review queue WIP cap. When this many changes wait in READY_TO_SHIP, `forge overdrive` stops opening new feature/refactor changes and redirects the agent to WFI and hardening work. Hotfixes and resumes are never capped."
         }
       }
     },

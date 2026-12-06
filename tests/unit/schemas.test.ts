@@ -6,7 +6,7 @@ import { validateAgainstSchemaFile } from '../../src/pure/schema-validator.ts';
 import { harness, schema } from './fixtures.ts';
 
 const names = ['change-request', 'cloud-intent', 'cloud-receipt', 'diagnostic-result', 'domain-graph',
-  'forge-manifest', 'improvement-proposal', 'sql-contract', 'status-dashboard', 'workflow-ledger'];
+  'forge-manifest', 'improvement-proposal', 'mini-adr', 'sql-contract', 'status-dashboard', 'workflow-ledger'];
 const validate = (name: string, sample: unknown) => validateAgainstSchemaFile(name + '.schema.json', sample, harness);
 test('all shipped schemas have behavioral coverage', () => {
   assert.deepEqual(readdirSync(join(harness, 'schemas')).sort(), names.map(n => n + '.schema.json'));

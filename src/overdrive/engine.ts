@@ -34,6 +34,50 @@ export interface OverdriveOptions {
   mergedSha?: string;
   targetBranch?: string;
   changeRequest?: Record<string, unknown>;
+  maxReviewWip?: number;
+}
+
+export interface ReviewBackpressure {
+  status: 'BACKPRESSURE';
+  code: 'REVIEW_WIP_CAP_REACHED';
+  exitCode: 0;
+  active_review_wip: number;
+  max_review_wip: number;
+  waiting_changes: string[];
+  redirected_lane: 'wfi-and-hardening';
+  recommended_commands: string[];
+}
+
+/** Intake decision: a new non-hotfix change waits while the human review queue is at its cap. */
+export function reviewIntake(input: { newChange: boolean; kind: string; merging: boolean; waiting: readonly string[]; maxReviewWip: number | undefined }): ReviewBackpressure | null {
+  if (!input.newChange || input.merging || input.kind === 'hotfix' || input.maxReviewWip === undefined || input.waiting.length < input.maxReviewWip) return null;
+  return {
+    status: 'BACKPRESSURE', code: 'REVIEW_WIP_CAP_REACHED', exitCode: 0, active_review_wip: input.waiting.length, max_review_wip: input.maxReviewWip,
+    waiting_changes: [...input.waiting], redirected_lane: 'wfi-and-hardening', recommended_commands: ['forge wfi show', 'forge domain audit-boundary', 'npm test'],
+  };
+}
+
+function reviewWipCap(root: string, harness: string, explicit: number | undefined): number | undefined {
+  const parse = (value: unknown, source: string) => {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 100) {
+      throw new ForgeError('INVALID_REVIEW_WIP', 2, source + ': maxReviewWip must be an integer from 1 to 100');
+    }
+    return value;
+  };
+  if (explicit !== undefined) return parse(explicit, '--max-review-wip');
+  const config = auditLocal(root, '.forge/config.json');
+  const project = fs.existsSync(config) ? parse((JSON.parse(fs.readFileSync(config, 'utf8')) as {maxReviewWip?: unknown}).maxReviewWip, '.forge/config.json') : undefined;
+  if (project !== undefined) return project;
+  const manifest = JSON.parse(fs.readFileSync(nodePath.join(harness, 'forge-manifest.json'), 'utf8')) as {execution?: {maxReviewWip?: unknown}};
+  return parse(manifest.execution?.maxReviewWip, 'forge-manifest.json');
+}
+
+function reviewQueue(root: string) {
+  const parent = auditLocal(root, 'changes');
+  if (!fs.existsSync(parent)) return [];
+  return fs.readdirSync(parent).filter(id => /^CHG-\d{3,}$/.test(id) && fs.existsSync(nodePath.join(parent, id, 'state.json')))
+    .sort().filter(id => readState(root, id).state === 'READY_TO_SHIP');
 }
 
 // Mutable ledger projections and evidence are bound by the ledger itself. Declarations,
@@ -396,6 +440,11 @@ export function proveDelivery(root: string, run: WorkflowRun, merged: string, ta
 }
 
 export async function runOverdrive(root: string, harness: string, opts: OverdriveOptions) {
+  const newChange = opts.changeId === undefined || !fs.existsSync(auditLocal(root, nodePath.join('changes', checkedId(opts.changeId), 'state.json')));
+  const cap = newChange ? reviewWipCap(root, harness, opts.maxReviewWip) : undefined;
+  const backpressure = reviewIntake({ newChange, kind: String(opts.changeKind ?? opts.changeRequest?.change_kind ?? 'feature'),
+    merging: opts.mergedSha !== undefined, waiting: cap === undefined ? [] : reviewQueue(root), maxReviewWip: cap });
+  if (backpressure) return backpressure;
   if (!opts.startOnly) requireIsolation(root);
   const predicate = {
     summary: opts.goal, check_commands: opts.checkCommands ?? ['node --test'],

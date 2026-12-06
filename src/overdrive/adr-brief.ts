@@ -1,0 +1,291 @@
+import { existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { ForgeError, type WorkflowRun } from '../contracts.ts';
+import { readState, withChangeLock, writeStateAtomic } from '../ledger/epoch-store.ts';
+import { appendDecisionRow, readDecisionRows } from '../ledger/worktree-digest.ts';
+import type { DomainGraph, StateMachine } from '../packs/ddd.ts';
+import { nowIso, readText, writeAtomic } from '../packs/support.ts';
+import { parseYaml, toYaml } from '../packs/yaml.ts';
+import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
+
+export type AdrStatus = 'provisional' | 'accepted' | 'overridden' | 'blocked';
+export interface AdrOption {
+  id: string;
+  label: string;
+  summary: string;
+}
+export interface MiniAdr {
+  adr_id: string;
+  question: string;
+  context?: string;
+  options: AdrOption[];
+  provisional_choice: string | null;
+  crosses_irreversible_door: boolean;
+  blast_radius: string[];
+  status: AdrStatus;
+  human_choice?: string;
+  decided_by?: string;
+  decided_at?: string;
+  created_at: string;
+}
+export interface AdrLedger {
+  schema: 'forge-mini-adr/v1';
+  change_id: string;
+  items: MiniAdr[];
+}
+export interface AdrRecordInput {
+  question: string;
+  options: AdrOption[];
+  provisional?: string;
+  context?: string;
+  blastRadius?: string[];
+  irreversible?: boolean;
+}
+
+const CHANGE_ID = /^CHG-\d{3,}$/;
+const ledgerRel = (id: string) => `changes/${id}/assumptions.yaml`;
+
+const checkedChange = (id: string): string => {
+  if (!CHANGE_ID.test(id)) throw new ForgeError('INVALID_CHANGE_ID', 2, 'expected CHG-NNN');
+  return id;
+};
+
+export const parseAdrOption = (raw: string): AdrOption => {
+  const [id = '', label = '', ...rest] = raw.split(':');
+  const summary = rest.join(':').trim() || label.trim();
+  if (!id.trim() || !label.trim()) throw new ForgeError('INVALID_ADR_OPTION', 2, `--option expects ID:LABEL[:SUMMARY], got "${raw}"`);
+  return { id: id.trim(), label: label.trim(), summary };
+};
+
+const validLedger = (value: unknown, harness: string, id: string): AdrLedger => {
+  const checked = validateAgainstSchemaFile('mini-adr.schema.json', value, harness);
+  if (!checked.valid) throw new ForgeError('INVALID_ADR_LEDGER', 2, `${ledgerRel(id)}: ${checked.errors.join('; ')}`);
+  const ledger = value as AdrLedger;
+  if (ledger.change_id !== id) throw new ForgeError('INVALID_ADR_LEDGER', 2, `${ledgerRel(id)} belongs to ${ledger.change_id}`);
+  for (const item of ledger.items) {
+    const ids = new Set(item.options.map((o) => o.id));
+    const choices = [item.provisional_choice, item.human_choice].filter((c): c is string => typeof c === 'string');
+    if (ids.size !== item.options.length || choices.some((c) => !ids.has(c)))
+      throw new ForgeError('INVALID_ADR_LEDGER', 2, `${ledgerRel(id)}: ${item.adr_id} has duplicate options or a choice outside its options`);
+  }
+  return ledger;
+};
+
+export const readAdrLedger = (root: string, harness: string, id: string): AdrLedger => {
+  const text = readText(join(root, ledgerRel(checkedChange(id))));
+  return text === null ? { schema: 'forge-mini-adr/v1', change_id: id, items: [] } : validLedger(parseYaml(text), harness, id);
+};
+
+const saveLedger = (root: string, harness: string, ledger: AdrLedger): void => {
+  const text = toYaml(ledger);
+  validLedger(parseYaml(text), harness, ledger.change_id);
+  writeAtomic(join(root, ledgerRel(ledger.change_id)), text);
+};
+
+const trail = (root: string, run: WorkflowRun, item: MiniAdr, decision: string, why: string) =>
+  appendDecisionRow(root, run.change_id, { run_id: run.run_id, phase: run.state, decision: `${item.adr_id} ${decision}`, why,
+    evidence: `${ledgerRel(run.change_id)}#${item.adr_id}`, result: item.status });
+
+const adjustOpenQuestions = (root: string, id: string, delta: number) =>
+  writeStateAtomic(root, id, (state) => ({ ...state, open_questions_count: Math.max(0, state.open_questions_count + delta) }));
+
+export const recordAdr = (root: string, harness: string, id: string, input: AdrRecordInput) => withChangeLock(root, checkedChange(id), () => {
+  const run = readState(root, id);
+  const ids = new Set(input.options.map((o) => o.id));
+  if (!input.question.trim()) throw new ForgeError('INVALID_ADR_QUESTION', 2, '--question must not be empty');
+  if (input.options.length < 2 || ids.size !== input.options.length) throw new ForgeError('INVALID_ADR_OPTION', 2, 'provide at least two --option values with distinct IDs');
+  if (input.irreversible && input.provisional !== undefined)
+    throw new ForgeError('IRREVERSIBLE_DECISION_REQUIRES_HUMAN', 2, 'An irreversible one-way door cannot continue on a provisional choice; record it without --provisional and wait for `forge adr resolve`.');
+  if (!input.irreversible && (input.provisional === undefined || !ids.has(input.provisional)))
+    throw new ForgeError('INVALID_ADR_CHOICE', 2, '--provisional must name one of the --option IDs');
+  const ledger = readAdrLedger(root, harness, id);
+  const next = ledger.items.reduce((max, item) => Math.max(max, Number(item.adr_id.slice(4))), 0) + 1;
+  const item: MiniAdr = {
+    adr_id: 'ADR-' + String(next).padStart(3, '0'), question: input.question.trim(),
+    ...(input.context?.trim() ? { context: input.context.trim() } : {}),
+    options: input.options, provisional_choice: input.irreversible ? null : input.provisional ?? null,
+    crosses_irreversible_door: input.irreversible === true, blast_radius: input.blastRadius ?? [],
+    status: input.irreversible ? 'blocked' : 'provisional', created_at: nowIso(),
+  };
+  saveLedger(root, harness, { ...ledger, items: [...ledger.items, item] });
+  if (item.status === 'blocked') adjustOpenQuestions(root, id, 1);
+  trail(root, run, item, item.status === 'blocked' ? 'awaits a human decision' : `continues on ${item.provisional_choice}`, item.question);
+  return { status: 'PASS', exitCode: 0, change_id: id, awaiting_human: item.status === 'blocked', adr: item };
+});
+
+const updateAdr = (root: string, harness: string, id: string, adrId: string, change: (item: MiniAdr) => MiniAdr) => {
+  const ledger = readAdrLedger(root, harness, id);
+  const prior = ledger.items.find((item) => item.adr_id === adrId);
+  if (!prior) throw new ForgeError('ADR_NOT_FOUND', 2, `${adrId} is not recorded in ${ledgerRel(id)}`);
+  const item = change(prior);
+  saveLedger(root, harness, { ...ledger, items: ledger.items.map((x) => (x.adr_id === adrId ? item : x)) });
+  return { prior, item };
+};
+
+export const resolveAdr = (root: string, harness: string, id: string, adrId: string, choice: string, actor: string) => withChangeLock(root, checkedChange(id), () => {
+  const run = readState(root, id);
+  if (!actor.trim()) throw new ForgeError('INVALID_ADR_ACTOR', 2, '--by must name the deciding human');
+  const { prior, item } = updateAdr(root, harness, id, adrId, (adr) => {
+    if (adr.status === 'accepted') throw new ForgeError('ADR_ALREADY_ACCEPTED', 2, `${adrId} is already accepted`);
+    if (!adr.options.some((o) => o.id === choice)) throw new ForgeError('INVALID_ADR_CHOICE', 2, `--choice must be one of ${adr.options.map((o) => o.id).join(', ')}`);
+    return { ...adr, human_choice: choice, decided_by: actor.trim(), decided_at: nowIso(), status: adr.provisional_choice === choice ? 'accepted' : 'overridden' };
+  });
+  if (prior.status === 'blocked') adjustOpenQuestions(root, id, -1);
+  trail(root, run, item, `${item.status} by ${item.decided_by}: ${choice}`, item.question);
+  return { status: 'PASS', exitCode: 0, change_id: id, adr: item };
+});
+
+export const reconcileAdr = (root: string, harness: string, id: string, adrId: string) => withChangeLock(root, checkedChange(id), () => {
+  const run = readState(root, id);
+  const { item } = updateAdr(root, harness, id, adrId, (adr) => {
+    if (adr.status !== 'overridden' || adr.human_choice === undefined) throw new ForgeError('ADR_NOT_OVERRIDDEN', 2, `${adrId} has no human override to reconcile`);
+    return { ...adr, provisional_choice: adr.human_choice, status: 'accepted' };
+  });
+  trail(root, run, item, `reconciled to ${item.human_choice}`, item.question);
+  return { status: 'PASS', exitCode: 0, change_id: id, adr: item };
+});
+
+export const listAdrs = (root: string, harness: string, id?: string) => {
+  const dir = join(root, 'changes');
+  const ids = id !== undefined ? [checkedChange(id)]
+    : existsSync(dir) ? readdirSync(dir).filter((name) => CHANGE_ID.test(name) && existsSync(join(dir, name, 'assumptions.yaml'))).sort() : [];
+  return { status: 'PASS', exitCode: 0, changes: ids.map((change) => readAdrLedger(root, harness, change)) };
+};
+
+/** Messages that keep `forge verify` failing until every human override is reconciled and every one-way door is decided. */
+export const adrBlockers = (root: string, harness: string, id: string): string[] =>
+  readAdrLedger(root, harness, id).items.flatMap((item) =>
+    item.status === 'overridden' ? [`ADR_OVERRIDE_UNRECONCILED: ${item.adr_id} (human chose ${item.human_choice}, code follows ${item.provisional_choice})`]
+      : item.status === 'blocked' ? [`ADR_BLOCKED_ON_HUMAN: ${item.adr_id} ${item.question}`] : []);
+
+// ============================================================ PR brief
+const PHASES = ['SCOPING', 'SPEC_EVALUATING', 'SPEC_APPROVED', 'IMPLEMENTING', 'SELF_CHECKING', 'EVALUATING', 'READY_TO_SHIP', 'DELIVERED'];
+const HOTFIX_PHASES = ['HOTFIX_EXPEDITED', 'RECONCILING', 'RECONCILED'];
+const PHASE_JA: Readonly<Record<string, string>> = {
+  INIT: '初期化', SCOPING: '範囲定義', SPEC_EVALUATING: '仕様評価', SPEC_APPROVED: '仕様承認', IMPLEMENTING: '実装',
+  SELF_CHECKING: '自己検証', EVALUATING: '独立評価', READY_TO_SHIP: '出荷待ち', DELIVERED: '納品済み',
+  HOTFIX_EXPEDITED: '緊急修正', RECONCILING: '事後整合', RECONCILED: '整合済み', BLOCKED: '停止中', FAILED: '失敗', UNKNOWN: '状態不明',
+};
+const STATUS_JA: Readonly<Record<AdrStatus, string>> = { provisional: '仮採用で続行', accepted: '確定', overridden: '人が上書き（未整合）', blocked: '人の判断待ち' };
+
+const cell = (v: unknown): string => String(v ?? '—').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|') || '—';
+const mermaidText = (s: string): string => s.replace(/["\n\r]/g, "'").replace(/[<>]/g, ' ');
+
+const workflowFlow = (state: string, hotfix: boolean): string[] => {
+  const lane = hotfix ? HOTFIX_PHASES : PHASES;
+  const at = lane.indexOf(state);
+  const node = (phase: string) => `  ${phase}["${PHASE_JA[phase] ?? phase}<br/>${phase}"]`;
+  const lines = ['flowchart LR', '  classDef done fill:#e6f5ec,stroke:#197a4b,color:#1a1a1a', '  classDef current fill:#e8f1fe,stroke:#0017c1,stroke-width:3px,color:#1a1a1a',
+    '  classDef alert fill:#fdeeee,stroke:#ec0000,stroke-width:3px,color:#1a1a1a', ...lane.map(node)];
+  for (let i = 1; i < lane.length; i++) lines.push(`  ${lane[i - 1]} --> ${lane[i]}`);
+  lane.forEach((phase, i) => { if (at >= 0 && i < at) lines.push(`  class ${phase} done`); });
+  if (at >= 0) lines.push(`  class ${state} current`);
+  else lines.push(node(state), `  class ${state} alert`);
+  return lines;
+};
+
+const machineDiagram = (sm: StateMachine): string[] => {
+  const ids = new Map(sm.states.map((s, i) => [s, `s${i}`]));
+  return [
+    'stateDiagram-v2',
+    ...sm.states.map((s) => `  state "${mermaidText(s)}" as ${ids.get(s)}`),
+    `  [*] --> ${ids.get(sm.initial)}`,
+    ...sm.transitions.map((t) => `  ${ids.get(t.from)} --> ${ids.get(t.to)}: ${mermaidText(t.event)}${t.guard ? ` [${mermaidText(t.guard)}]` : ''}`),
+    ...(sm.terminal_states ?? []).filter((s) => ids.has(s)).map((s) => `  ${ids.get(s)} --> [*]`),
+  ];
+};
+
+const affectedMachines = (graph: DomainGraph | null, contexts: readonly string[]): { scope: string; machines: StateMachine[] } => {
+  const machines = graph?.state_machines ?? [];
+  const aggregates = new Set((graph?.contexts ?? []).filter((c) => contexts.includes(c.id)).flatMap((c) => (c.aggregates ?? []).map((a) => a.id)));
+  const affected = machines.filter((sm) => aggregates.has(sm.aggregate_id));
+  return affected.length ? { scope: '影響コンテキストの状態機械', machines: affected } : { scope: '全状態機械（影響コンテキストに紐づく状態機械なし）', machines };
+};
+
+interface ChangeDeclaration {
+  title?: string;
+  blast_radius?: { affected_contexts?: string[]; affected_layers?: string[]; breaking_change?: boolean };
+}
+
+const receiptRow = (root: string, id: string, file: string): [string, string] => {
+  const text = readText(join(root, 'changes', id, file));
+  if (text === null) return [file, '未実行'];
+  try {
+    const r = JSON.parse(text) as { status?: string; exitCode?: number; exit_code?: number; audit_status?: string; code?: string };
+    const exit = r.exitCode ?? r.exit_code;
+    return [file, [r.audit_status ?? r.status ?? '記録あり', exit === undefined ? '' : `(exit ${exit})`, r.code ? `· ${r.code}` : ''].filter(Boolean).join(' ')];
+  } catch {
+    return [file, '読み取り不能'];
+  }
+};
+
+const briefTarget = (root: string, id: string, out: string | undefined): string => {
+  const base = realpathSync(root);
+  const path = resolve(base, out ?? `changes/${id}/brief.md`);
+  const relPath = relative(base, path);
+  if (relPath === '..' || relPath.startsWith('..' + sep) || isAbsolute(relPath) || relPath.split(sep).some((p) => p.startsWith('.env')) || !relPath.endsWith('.md'))
+    throw new ForgeError('INVALID_BRIEF_PATH', 2, '--out must be a Markdown file inside the repository');
+  return path;
+};
+
+export const writeBrief = (root: string, harness: string, id: string, out?: string) => {
+  const run = readState(root, checkedChange(id));
+  const path = briefTarget(root, id, out);
+  const change = (parseYaml(readText(join(root, 'changes', id, 'change.yaml')) ?? '{}') ?? {}) as ChangeDeclaration;
+  const domainText = readText(join(root, 'domain/domain.yaml'));
+  const graph = domainText === null ? null : (parseYaml(domainText) as DomainGraph);
+  const adrs = readAdrLedger(root, harness, id).items;
+  const blast = change.blast_radius ?? {};
+  const summary = run.exit_predicate?.summary;
+  const title = change.title ?? summary;
+  const { scope, machines } = affectedMachines(graph, blast.affected_contexts ?? []);
+  const evidenceDir = join(root, 'changes', id, 'evidence');
+  const evals = existsSync(evidenceDir) ? readdirSync(evidenceDir).filter((f) => /^eval-[a-z]+\.json$/.test(f)).sort() : [];
+  const receipts = [...['verify.json', ...evals, 'interrogate.json'].map((f) => receiptRow(root, id, `evidence/${f}`)), receiptRow(root, id, 'trail-audit.json')];
+  const decisions = readDecisionRows(root, id).length;
+  const md = [
+    `# PR レビュー解説: ${id} — ${cell(title)}`,
+    '',
+    '## 変更の目的・完了条件・影響範囲',
+    '',
+    '| 項目 | 内容 |',
+    '|---|---|',
+    `| 変更種別 (change_kind) | ${cell(run.change_kind)} |`,
+    `| リスク階層 (risk_tier) | ${cell(run.risk_tier)} |`,
+    `| 現在の状態 (state) | ${cell(`${PHASE_JA[run.state] ?? run.state} (${run.state})`)} |`,
+    `| 完了条件 (exit_predicate.summary) | ${cell(summary)} |`,
+    `| 検証コマンド (check_commands) | ${(run.exit_predicate?.check_commands ?? []).map((c) => '`' + cell(c) + '`').join('<br>') || '—'} |`,
+    `| 影響コンテキスト | ${cell((blast.affected_contexts ?? []).join(', ') || 'なし')} |`,
+    `| 影響レイヤー | ${cell((blast.affected_layers ?? []).join(', ') || 'なし')} |`,
+    `| 破壊的変更 | ${blast.breaking_change ? 'あり' : 'なし'} |`,
+    '',
+    '## 状態遷移・進行フロー',
+    '',
+    '```mermaid',
+    ...workflowFlow(run.state, run.change_kind === 'hotfix'),
+    '```',
+    ...machines.flatMap((sm) => ['', `### ドメイン状態機械: ${sm.id}（${scope}）`, '', '```mermaid', ...machineDiagram(sm), '```']),
+    '',
+    '## 仕様の相談（小粒 ADR / 仮採用一覧）',
+    '',
+    ...(adrs.length
+      ? ['| ADR | 論点 | 選択肢 | 仮採用 | 人の決定 | 状態 | 一方通行の扉 |', '|---|---|---|---|---|---|---|',
+        ...adrs.map((a) => `| ${a.adr_id} | ${cell(a.question)} | ${a.options.map((o) => cell(`${o.id}: ${o.label}`)).join('<br>')} | ${cell(a.provisional_choice)} | ${cell(a.human_choice && `${a.human_choice}（${a.decided_by}）`)} | ${STATUS_JA[a.status]} | ${a.crosses_irreversible_door ? 'はい' : 'いいえ'} |`)]
+      : ['記録された未決論点はありません']),
+    '',
+    '## 検証・独立レビュー証跡サマリ',
+    '',
+    '| 証跡 | 結果 |',
+    '|---|---|',
+    ...receipts.map(([file, status]) => `| ${cell(file)} | ${cell(status)} |`),
+    `| decisions.tsv | ${decisions} 件 |`,
+    '',
+  ].join('\n');
+  mkdirSync(dirname(path), { recursive: true });
+  writeAtomic(path, md);
+  return {
+    status: 'PASS', exitCode: 0, change_id: id, path: relative(realpathSync(root), path).split(sep).join('/'),
+    open_adrs: adrs.filter((a) => a.status === 'provisional' || a.status === 'blocked').length,
+    overridden_adrs: adrs.filter((a) => a.status === 'overridden').length, markdown: md,
+  };
+};

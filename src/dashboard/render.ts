@@ -39,6 +39,7 @@ interface Item {
 }
 interface Observation { timestamp: string; item_id: string; event: string; detail: string }
 interface Decision { decision_id: string; question: string; options: string[]; status: 'open' | 'local-draft-selected' }
+interface Assumptions { items: Array<{ adr_id: string; question: string; options: Array<{ id: string; label: string }>; provisional_choice: string | null; status: string }> }
 const phases = ['SCOPING', 'SPEC_EVALUATING', 'SPEC_APPROVED', 'IMPLEMENTING', 'SELF_CHECKING', 'EVALUATING', 'READY_TO_SHIP', 'DELIVERED'];
 const alerts = new Set(['UNKNOWN', 'FAILED', 'BLOCKED']);
 const auditAlert = (s: string) => s === 'DEGRADED_SINGLE_VENDOR' || s === 'GAP_DETECTED';
@@ -84,6 +85,7 @@ function collect(root: string) {
   if (graph) evidence['domain/domain.yaml'] = jcsSha256(graph);
   let overdue = 0;
   let audit: Audit | undefined;
+  const adrDecisions: Decision[] = [];
   for (const id of entries(root, 'changes', /^CHG-\d{3,}$/, true)) {
     const dir = `changes/${id}`;
     // readState can repair an orphaned epoch. The read-only dashboard reads the published projection.
@@ -114,6 +116,16 @@ function collect(root: string) {
       for (const row of readDecisionRows(root, id)) observations.push({
         timestamp: row.ts, item_id: id, event: row.phase,
         detail: clip(scrubSecrets([row.decision, row.why, row.evidence, row.result].filter(Boolean).join(' · ')), 512),
+      });
+    }
+    const assumptions = doc<Assumptions>(`${dir}/assumptions.yaml`);
+    if (assumptions) {
+      evidence[`assumptions/${id}`] = jcsSha256(assumptions);
+      for (const item of assumptions.items.filter(a => a.status !== 'accepted')) adrDecisions.push({
+        decision_id: `${id}:${item.adr_id}`,
+        question: `[${id}] ${item.question}${item.provisional_choice ? ` (仮採用: ${item.provisional_choice})` : ''}`,
+        options: item.options.map(o => `${o.id}: ${o.label}`),
+        status: item.status === 'provisional' ? 'local-draft-selected' : 'open',
       });
     }
     const receipt = doc<Audit>(`${dir}/trail-audit.json`);
@@ -155,7 +167,7 @@ function collect(root: string) {
       drift_layers: { spec: 'not-run', domain: 'not-run', sql: 'not-run', cloud: 'not-run' },
       evidence_digests: evidence, hotfix_reconciliation_overdue: overdue },
     wfi_summary: wfi, observations: recent, ...(audit ? { trail_audit: audit } : {}),
-    spec_decisions: doc<Decision[]>('domain/spec-decisions.json') ?? [],
+    spec_decisions: [...(doc<Decision[]>('domain/spec-decisions.json') ?? []), ...adrDecisions],
   };
   return { data, changedAt: latest ? new Date(latest).toISOString() : null };
 }

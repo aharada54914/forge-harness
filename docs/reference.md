@@ -1,50 +1,76 @@
 # Forge Harness v6.0 リファレンス
 
-対象プロジェクトのルートで `forge <command>` を実行します。ソースから使う場合は `forge` を `node /path/to/forge-harness/bin/forge.mjs` に読み替えてください。以下の `ID` は `CHG-001` 形式の変更 ID、`SHA` は対象の Git コミット、`FILE` は利用者が用意する入力ファイルです。
+このページは、Forge Harness v6.0 の終了コード、全 CLI コマンド・フラグ、同梱スキルと 10 の役割、11 個の JSON Schema、およびテスト・形式検証の実行手順をまとめた索引です。対象プロジェクトのルートディレクトリで `forge <command>` を実行してください。リポジトリのチェックアウトから直接実行する場合は、`forge` を `node /path/to/forge-harness/bin/forge.mjs` に読み替えます。表中の `ID` は `CHG-001` 形式の変更 ID、`SHA` は Git コミット、`FILE` は利用者が用意する入力ファイルです。
 
-[導入と一連の実行例](../README.md) · [アーキテクチャ](architecture.md) · [CLI 本体](../src/cli.ts) · [ライフサイクルの引数処理](../src/commands/lifecycle.ts)
+[導入と実行例](../README.md) · [アーキテクチャ](architecture.md) · [CLI 本体](../src/cli.ts) · [ライフサイクル引数処理](../src/commands/lifecycle.ts)
 
-## スキルを選ぶ
+## 1. 終了コードと復旧手順
 
-スキルはホストに作業手順を渡します。各スキルに独立した OS 権限やモデル系統を割り当てる設定はありません。実行権限は呼び出す操作とホストに、独立性の要件は担当する役割に従います。
+Forge Harness の全コマンドは、結果の意味を次の 5 つの終了コードで統一して返します。
 
-| スキルと正本 | 使う場面 | 確認する証跡 |
+| 終了コード | 意味 | 次に取るアクション |
+| ---: | --- | --- |
+| `0` | `PASS` / `NO_CHANGE`（正常終了） | 証跡の対象コミットと入力ハッシュを確認する。Antigravity のフックだけは終了コード `0` でも標準出力 JSON の `decision` を確認する |
+| `1` | `FAIL`（欠陥・不整合を検出） | `findings` の根拠を確認し、コードや定義を直してから同じコマンドを再実行する |
+| `2` | `BLOCKED`（前提・権限・証跡・上限の不足） | `code` または `issues` を見て下の復旧表から対応コマンドを実行する |
+| `3` | `UNKNOWN`（外部への副作用が起きたか判定不能） | 再実行する前に、最新の読み取り専用観測（`sql observe` / `cloud observe`）を取得する |
+| `78` | `CONFIG_AUTH_ERROR`（設定・認証エラー） | ホストやクラウドの認証情報を修復し、診断コマンドを再実行する |
+
+```mermaid
+flowchart TD
+    stop["コマンドが非ゼロまたは拒否で止まった"]
+    read["exitCode / exit_code と code / findings を確認"]
+    c1["終了 1 (FAIL): 欠陥や境界違反を修正"]
+    c2["終了 2 (BLOCKED): 証跡・権限・ADR・WIP 上限を解消"]
+    c3["終了 3 (UNKNOWN): 再適用せず最新の読み取り観測を取得"]
+    c78["終了 78 (CONFIG_AUTH_ERROR): 設定や認証を修復"]
+    retry["同じ対象で検査または overdrive --resume を再実行"]
+
+    stop --> read
+    read --> c1 --> retry
+    read --> c2 --> retry
+    read --> c3 --> retry
+    read --> c78 --> retry
+```
+
+このフローチャートは、コマンドが止まったときの切り分け順を示しています。終了コードだけで次の動きが決まるため、特に終了コード `3`（`UNKNOWN`）のときに勢いでコマンドを再実行せず、必ず読み取り観測から入る点が重要です。
+
+### 主な診断コードと復旧コマンド
+
+表中の `ID`・`GATE`・`TIME`・パスは、実際に停止した変更や時刻に置き換えて実行してください。
+
+| 診断コード | 原因（何が起きたか） | 復旧コマンドと対処 |
 | --- | --- | --- |
-| [forge-workflow](../skills/forge-workflow/SKILL.md) | 目標の登録、実験、配送、翌朝の監査 | 変更台帳、検証 receipt、決定行 |
-| [forge-domain](../skills/forge-domain/SKILL.md) | 業務用語、境界、状態機械を確定 | `domain/domain.yaml` のレビューと `lock_proof` |
-| [forge-sql](../skills/forge-sql/SKILL.md) | migration の互換性や DB の適用状況を確かめる | 契約、検証試行、実 DB の観測 |
-| [forge-cloud-azure](../skills/forge-cloud-azure/SKILL.md) | Azure / Bicep の意図とデプロイ計画を検証 | 意図、preview、apply、観測 receipt |
-| [forge-cloud-aws](../skills/forge-cloud-aws/SKILL.md) | AWS / CDK の意図と変更セットを検証 | 合成したテンプレート、計画と実リソースの照合 |
+| `HOOK_BYPASS_DETECTED` | `PreToolUse` フックが無効、またはランチャー設定が正本と一致しない | ホスト側のフック無効設定や信頼状態を直し、`forge manifest sync` → `forge doctor --isolation-preflight` |
+| `ISOLATION_BOUNDARY_UNAVAILABLE` / `SANDBOX_UNAVAILABLE` | OS 隔離プローブやサンドボックス起動に失敗（Linux のマスク inode 不一致を含む） | Seatbelt または `--bind-fd` / `--ro-bind-fd` 対応 `bwrap`（0.10.0 以降またはバックポート版）＋非特権ユーザー名前空間・seccomp の環境で `forge doctor --isolation-preflight` |
+| `UNISOLATED_LIVE_CREDENTIALS` | 環境変数や作業ツリー内に実資格情報・追跡済み `.env` が残っている | クリーンな隔離環境へ切り替えて `forge doctor --isolation-preflight` |
+| `MUTATION_CATALOG_REQUIRED` / `UNCALIBRATED_GATE` | `.mutations` がない、ハッシュが古い、またはテストにミュータント校正済みゲートがない | `.mutations` を整備し、`forge gate-calibration` → `forge verify --change ID` |
+| `AUTONOMY_GRANT_STALE` | 現在の HEAD コミットと許可証を発行したコミットがズレている | `forge unblock ID --reverify` で新しいコミットに対して再検証 |
+| `PREMISE_ATTACK_REQUIRED` | 同じテストゲートで連続 2 回以上失敗した | `forge diagnose "症状" --attack-premise --change ID --gate GATE --premise "前提" --probe "検証コマンド"` を実行し、`forge unblock ID --reverify` |
+| `VERIFICATION_RESOURCE_EXHAUSTED` | 状態機械検証（`domain statechart`）が状態数・時間の上限に達し、安全側で失敗した | 状態の抽象度を見直すか境界を絞り、`forge domain statechart SPEC --terminal STATE,...` を再実行 |
+| `DOMAIN_CODEGEN_DRIFT` | `domain/domain.yaml` と生成済みの純粋 Reducer コードが一致していない | `forge domain codegen` を実行してコードを再生成し、`forge domain codegen --check` で確認 |
+| `UNDOCUMENTED_CODE_TRANSITION` | `domain/domain.yaml` に定義されていない状態遷移がコード内に存在する | 定義ファイルへ遷移を追加するかコード側を修正し、`forge domain audit-boundary` を再実行 |
+| `SCATTERED_STATE_TRANSITION` | 純粋ドメイン領域の外で `status` 等の状態フィールドを直接書き換えている（SQL 更新や I/O 混入を含む） | 状態変更を純粋 Reducer 経由に集約し、`forge domain audit-boundary` を再実行 |
+| `IRREVERSIBLE_DECISION_REQUIRES_HUMAN` / `ADR_BLOCKED_ON_HUMAN` | `--irreversible` 付きで記録された Mini-ADR が人間の判断を待っている（または仮決定での続行が拒否された） | `--provisional` なしで記録したうえで、`forge adr resolve ID --id ADR-NNN --choice CHOICE --by ACTOR` → コード反映後に `forge adr reconcile ID --id ADR-NNN` を実行 |
+| `ADR_OVERRIDE_UNRECONCILED` | 人間が仮決定を別の選択肢へ覆した（または `blocked` を解決した）が、コード修正の完了記録（reconcile）が済んでいない | 決定に合わせてコードを修正・検証したあと `forge adr reconcile ID --id ADR-NNN` を実行 |
+| `REVIEW_WIP_CAP_REACHED` | 未レビュー PR 数が `execution.maxReviewWip` の上限に達した（`BACKPRESSURE`） | 既存の未レビュー PR をレビュー・マージして枠を空けてから再実行する |
+| `REVIEW_MISSING` / `EVALUATOR_IDENTITY_UNVERIFIED` | 署名済みレビューが欠落している、または実行結果と署名が一致しない | 対象を確認して `forge eval --change ID --phase spec --author-model MODEL`（ゲートは `--phase gate`） |
+| `EVALUATOR_NOT_INDEPENDENT` | 実装担当 AI と同じベンダー系統のモデルで評価した | 別ベンダー系統の評価者で該当する `forge eval` を再実行 |
+| `REVIEW_INPUTS_CHANGED` / `STALE_GATE_EVIDENCE` | レビューの途中または後にコミット・ファイル・依存・`assumptions.yaml` が変わった | 現在のコミットで `forge verify --change ID --force`、必要な `eval`・`interrogate`・`reconcile --prepare` を取り直す |
+| `GATE_EVIDENCE_REQUIRED` | 次の状態へ進むための品質証跡が不足している | `forge status --json` で不足項目を確認し、揃えてから `forge overdrive --resume ID` |
+| `IRREVERSIBLE_BOUNDARY_PAUSE` | 共有ブランチへのマージなど、取り消せない境界に到達した | 対象と承認を確認。マージ後に `forge overdrive --resume ID --merged-sha SHA --target-branch BRANCH` |
+| `FENCED_LOCK_LOST` / `WORKFLOW_CHANGED` | リース期限切れ・所有者変更、または別プロセスの更新が先行した | `forge status --json` で最新の確定状態を確認し、必要な操作だけを再実行 |
+| `EPOCH_CHAIN_BROKEN` | 公開済みエポックのハッシュ連鎖が壊れている | 更新を止めて履歴とバックアップを照合し、復元後に `forge status --json` |
+| `SQL_STATE_UNKNOWN` | 時刻・入力・エンジン・実行制限の不一致、またはロック・部分適用が残っている | `forge sql observe --observation-file FILE --since TIME` で新しい観測を照合 |
+| `CLOUD_NOT_APPLIED` | 完了した apply receipt が存在しない | 保護された CI の apply 結果を確認し、`forge cloud observe --unit UNIT --observation-file FILE` |
+| `SHIP_NOT_READY` | 作業ツリーが清浄でない、または現行コミットの承認・仕様一致が不足している | 不足を解消して `forge ship --change ID --dry-run` |
+| `INVALID_ARGUMENT` | サブコマンド、値、フラグの組み合わせが不正 | `forge --help` と下のコマンド表を確認 |
 
-## エージェントを選ぶ
+フェンス競合の実装コードは `FENCED_LOCK_LOST` と `WORKFLOW_CHANGED` です。[終了コード定義](../src/contracts.ts)・[フェンス検査](../src/ledger/epoch-store.ts)
 
-`read-only` は入力を読み判断を返す役割、`read-and-verify` は隔離環境で検査も実行する役割です。`a` / `b` は下表の分担を表します。
+## 2. CLI の共通出力形式と全コマンド一覧
 
-| 役割の正本 | アクセス | 担当とモデル系統の方針 |
-| --- | --- | --- |
-| [spec-reviewer-a](../agents/spec-reviewer-a.agent.yaml) | read-only | 仕様の P1–P6。tier-2 は P1/P3/P6。著者と異なる系統を優先 |
-| [spec-reviewer-b](../agents/spec-reviewer-b.agent.yaml) | read-only | tier-2 の P2/P4/P5。A・実装者と異なる系統を指定 |
-| [gate-evaluator-a](../agents/gate-evaluator-a.agent.yaml) | read-and-verify | 実装の G1–G5。tier-2 は G1/G3/G5。実装者と異なる系統を優先 |
-| [gate-evaluator-b](../agents/gate-evaluator-b.agent.yaml) | read-and-verify | tier-2 の G2/G4。A・実装者と異なる系統を指定 |
-| [domain-reviewer-a](../agents/domain-reviewer-a.agent.yaml) | read-only | コンテキストと用語の戦略レビュー。ドメイン著者と異なる系統を優先 |
-| [domain-reviewer-b](../agents/domain-reviewer-b.agent.yaml) | read-only | 集約・不変条件・トランザクションの戦術レビュー。A と異なる系統を指定 |
-| [adversary-breaker](../agents/adversary-breaker.agent.yaml) | read-and-verify | 疑わしい挙動を再現。実装者と別系統。決定台帳の予備監査者 |
-| [comment-sicko](../agents/comment-sicko.agent.yaml) | read-only | 字句検査で問題のある抑制やコメントを探し、候補を再現担当に渡す。系統の制約なし |
-| [wfi-auditor-a](../agents/wfi-auditor-a.agent.yaml) | read-only | 改善提案の根拠、原因、対策を監査。提案者と別系統を優先 |
-| [wfi-auditor-b](../agents/wfi-auditor-b.agent.yaml) | read-only | 改善案のリスク・検証・復旧と決定台帳を監査。実装者と別系統を指定 |
-
-モデルの系統は `anthropic`、`google`、`openai` です。役割定義のモデル選定方針と、receipt を受理するコードの検査は分けて読んでください。`eval` は著者と各評価者の系統、評価者 ID の重複、対象入力を検査します。tier-2 では A・B それぞれに、仕様は P1–P6、ゲートは G1–G5 すべての PASS を要求します。評価者同士の別系統は一律には要求しません。パイロットでは別々の Codex 評価者が Gemini の実装を審査しました。単一ベンダーへの明示的なフォールバックは `DEGRADED_SINGLE_VENDOR` として記録され、独立評価が必要な配送条件を満たしません。DDD レビューでは actor、署名者、run ID の相違も要求します。 [独立性の実装](../src/ledger/quality-evidence.ts)・[実行記録](../reports/pilot-trial-report.json)
-
-| `manifest sync` の生成先 | エージェント | スキルの配置 |
-| --- | --- | --- |
-| Claude Code | `.claude/agents/<role>.md` | `.claude/skills/<name>/SKILL.md` |
-| OpenAI Codex | `.codex/agents/<role>.toml` | 共通の `.agents/skills/<name>/SKILL.md` |
-| GitHub Copilot | `.github/agents/<role>.agent.md` | 同じ共通ディレクトリ |
-| Antigravity | `.agents/agents/<role>.md` | 同じ共通ディレクトリ |
-
-## CLI の出力を読む
-
-グローバルの `--json` は機械処理用です。通常のコマンドは操作ごとのオブジェクトを返します。`ping` は `pong`、`hook` はホストのプロトコル、`batch` は応答配列を返します。`help` / `--help` / `-h` は全体ヘルプ、`--version` / `-V` はバージョンです。
+グローバルオプション `--json` を付けると、すべてのコマンドが機械処理用の JSON を出力します。`help` / `--help` / `-h` はヘルプ、`--version` / `-V` はバージョン（`{"version":"6.0.0"}`）を返します。
 
 ```sh
 forge --version --json
@@ -52,66 +78,65 @@ forge doctor --json
 forge eval --change CHG-001 --phase spec --print-inputs --json
 ```
 
-1 行目の出力は `{"version":"6.0.0"}`。2 行目は `status`、`exitCode`、`node`、`activeHookLauncher`、`manifest_errors` 等。3 行目は `inputs_sha256`、`review_inputs_sha256`、`run_id` を返します。`--print-inputs` が返すのは入力を識別する値です。通常の診断形式は `status`、`exit_code`、`findings[]`。例外の JSON は `status`、`code`、`message`、`exitCode` です。パックによっては `diagnostic` 内に診断を格納します。
+### ステージ 1: 初期化・変更登録・自律実行（Overdrive）・出荷
 
-### 開始、変更、配送
+`--check CMD` は複数回指定できます。`--risk-tier` は `tier-0` / `tier-1` / `tier-2` を選びます。
 
-各行でオプション名と値の形を示します。`--check CMD` は繰り返し指定できます。計画系の `--risk-tier` は `tier-0` / `tier-1` / `tier-2` です。
-
-| `forge` の後に入力 | 用途・必須条件 | 結果・証跡 |
+| コマンドと主なフラグ | 用途・前提条件 | 出力と証跡 |
 | --- | --- | --- |
-| `init [DIR]` | 対象リポジトリを初期化しホスト設定を作る | `sync`、`native`、`status` |
-| `doctor [--isolation-preflight]` | Node・manifest または隔離診断 | 通常は環境情報、隔離時は `ok`、`issues`、終了値 |
-| `plan FEATURE` | 初回の機能を登録。`--goal TEXT` でも指定可能 | feature の変更と最初の台帳 |
-| `change [GOAL] --kind KIND` | `feature`、`bugfix`、`spec-amendment`、`refactor`、`deprecation` | 変更宣言、影響、開始状態 |
-| `hotfix start INCIDENT` | 緊急対応を起票。`--severity SEV1` / `SEV2`、`--commander NAME` | 高リスク経路と事後照合の負債 |
-| `overdrive [GOAL]` | 下表の完了条件と再開指定で進める | `state`、`code`、`changeId`、`run` |
-| `unblock [ID] --reverify` | 代わりに `--change ID` 可。`BLOCKED` の原因を解消して再開 | 新しい HEAD に束縛した grant と再開状態 |
-| `worktree create [ID]` / `worktree clean [ID]` | `--change ID` 可。分離 worktree の作成・片付け | `path`、`operation`。未統合・未清掃なら削除を拒否 |
-| `impact [--change ID] [--check] [--rebase]` | 基点からの変更、テストの有無、上流との競合を分類 | `touched_paths`、`affected_layers`、`restack` |
-| `drift [--change ID] [--layer LAYER]` | `all` / `spec` / `domain` / `sql` / `cloud` | `CLEAN`、`DRIFT`、`NOT_RUN` と個別 `checks` |
-| `reconcile [ID] [--prepare]` | `--change ID` 可。仕様との照合、準備証跡、hotfix の事後処理 | `--prepare` で `reconcile-prepare.json` |
-| `retro [--feature NAME] [--change ID]` | 繰り返す失敗理由を数える | 2 回以上現れた `candidates` |
-| `ship [--change ID] [--mode rebuild] [--dry-run]` | 清浄な機能ブランチ、現行版の許可と網羅性を確認。rebuild は追加の受入検査が必要 | dry-run は対象ブランチ。本実行は GitHub の PR URL |
+| `forge init [DIR]` | 対象リポジトリを初期化し 4 ホスト設定を生成 | `sync`、`native`、`status` |
+| `forge doctor [--isolation-preflight]` | Node・manifest、または OS 隔離環境を診断 | 環境情報、隔離時は `ok`・`issues`・終了コード |
+| `forge plan FEATURE` | 初回機能を登録（`--goal TEXT` でも指定可） | 機能変更宣言と初期台帳 |
+| `forge change [GOAL] --kind KIND` | `feature` / `bugfix` / `spec-amendment` / `refactor` / `deprecation` を登録 | 変更宣言、影響範囲、開始状態 |
+| `forge hotfix start INCIDENT` | 緊急対応を起票（`--severity SEV1\|SEV2`、`--commander NAME`） | `tier-2` 緊急経路と事後検証の記録 |
+| `forge overdrive <goal> --check CMD... [--max-review-wip N]` | 完了条件と再開指定で自律ループを進行（詳細は下表） | `state`、`code`、`changeId`、`run` |
+| `forge unblock [ID] --reverify` | `--change ID` 可。`BLOCKED` を解消し新しい HEAD で再検証 | 新しい許可証と再開状態 |
+| `forge worktree create [ID]` / `clean [ID]` | 分離 worktree の作成と片付け（未統合・未清掃なら削除拒否） | `path`、`operation` |
+| `forge impact [--change ID] [--check] [--rebase]` | 基点からの変更範囲・テスト漏れ・上流競合を検査 | `touched_paths`、`affected_layers`、`restack` |
+| `forge drift [--change ID] [--layer LAYER]` | `all` / `spec` / `domain` / `sql` / `cloud` のズレを検査 | `CLEAN` / `DRIFT` / `NOT_RUN` と個別 `checks` |
+| `forge reconcile [ID] [--prepare]` | 仕様照合、統合準備証跡、hotfix の事後処理 | `--prepare` で `reconcile-prepare.json` |
+| `forge retro [--feature NAME] [--change ID]` | 2 回以上繰り返された失敗パターンを抽出 | `candidates` 一覧 |
+| `forge ship [--change ID] [--mode rebuild] [--dry-run]` | 清浄なブランチと現行コミットの承認を確認して PR を作成 | dry-run は対象ブランチ、本実行は PR URL |
 
-`plan`・`change`・`hotfix start` の共通パーサーは `--goal TEXT`、`--kind KIND`、`--risk-tier TIER`、`--change ID`、`--check CMD`、`--severity LEVEL`、`--commander NAME`、`--diagnosis-ref REF`、`--defect-layer LAYER` を受け取ります。種類は `plan` で feature、hotfix で hotfix に固定されます。診断参照と欠陥層は bugfix / hotfix 宣言に使います。初回コミットが必要です。
+`plan`・`change`・`hotfix start` は共通で `--goal TEXT`、`--kind KIND`、`--risk-tier TIER`、`--change ID`、`--check CMD`、`--severity LEVEL`、`--commander NAME`、`--diagnosis-ref REF`、`--defect-layer LAYER` を受け取ります（初回コミットが必要）。
 
-| `overdrive` のオプション | 指定する内容 |
+| `forge overdrive` の主要オプション | 説明 |
 | --- | --- |
-| `--goal TEXT` または位置引数 | 目標。時間の経過だけでは終了条件にならない |
-| `--change ID` / `--change-id ID` / `--resume ID` | 同じ変更を選択。再開時は記録済みの目標を使える |
-| `--check CMD`、`--metric-target TEXT` | 実行可能な受入条件、任意のメトリック目標 |
-| `--kind KIND`、`--risk-tier TIER`、`--playbook NAME` | 変更の種類、リスク、プレイブック |
-| `--change-request FILE` | 変更宣言の YAML を読み込む |
-| `--merged-sha SHA`、`--target-branch BRANCH` | 配送した版と取り込み先を指定 |
-| `--irreversible` / `--crosses-irreversible-door` | 不可逆な境界に到達したことを伝えて一時停止 |
+| `<goal>` または `--goal TEXT` | 達成したい目標（時間経過だけでは完了扱いにならない） |
+| `--change ID` / `--change-id ID` / `--resume ID` | 対象の変更 ID を指定。再開時は記録済みの目標を再利用 |
+| `--check CMD`、`--metric-target TEXT` | 完了条件として実行するテストコマンド（複数可）と数値目標 |
+| `--max-review-wip N` | 未レビュー PR の上限数を上書き指定（上限到達時は `REVIEW_WIP_CAP_REACHED`） |
+| `--kind KIND`、`--risk-tier TIER`、`--playbook NAME` | 変更種別、リスク段階、使用するプレイブック |
+| `--change-request FILE` | 変更宣言 YAML ファイルを直接読み込む |
+| `--merged-sha SHA`、`--target-branch BRANCH` | マージ済みコミットとマージ先ブランチを指定して `DELIVERED` へ確定 |
+| `--irreversible` / `--crosses-irreversible-door` | 不可逆な境界に到達したことを通知して一時停止 |
 
-### 検証と校正
+### ステージ 2: 検証・ミュータント校正・独立レビュー
 
-| コマンド | 指定・挙動 | 何を確認できるか |
+| コマンドと主なフラグ | 用途・挙動 | 確認できる証跡 |
 | --- | --- | --- |
-| `spec-baseline [--check]` | 仕様のスナップショットを作成。`--check` で比較 | `.forge/evidence/spec-baseline.json` |
-| `gate-calibration` | 対象の `.mutations` を実行 | `killed`、`total_valid_mutants`、`gates`、`trials` |
-| `verify [--scope SCOPE] [--change ID] [--force] [--merged-sha SHA]` | `all`（既定）で受入条件を実行。`app` はコメント、`ddd` / `sql` / `cloud` は各契約。`--force` は再利用を避ける。`--merged-sha` はマージ版の再検証 | 個別 `checks`、校正の状態。選択した変更には検証 receipt |
-| `eval --change ID --phase PHASE` | `spec` / `gate` / `visual`。`--print-inputs` のみなら評価は実行しない | `eval-<phase>.json` に対象・著者・評価者・観点・独立性 |
-| `comment-sicko [FILE ...] [--diff]` | ファイル省略時は対応ソース全体。`--diff` は追加行に限定 | `findings` にファイル・行・理由。免除は署名を検証 |
+| `forge spec-baseline [--check]` | 仕様のスナップショットを作成、`--check` で差分比較 | `.forge/evidence/spec-baseline.json` |
+| `forge gate-calibration` | `.mutations` のミュータントを実行しテストゲートの検出力を証明 | `killed`、`total_valid_mutants`、`gates`、`trials` |
+| `forge verify [--scope SCOPE] [--change ID] [--force] [--merged-sha SHA]` | `all`（既定）で完了条件を実行。`app` はコメント、`ddd` / `sql` / `cloud` は各契約。`--force` はキャッシュ再利用を抑止 | 個別 `checks`、校正状態、検証 receipt |
+| `forge eval --change ID --phase PHASE` | `spec` / `gate` / `visual` の独立レビューを検証・実行。`--print-inputs` は入力ハッシュ表示のみ | `eval-<phase>.json`（対象・実装担当 AI・評価者・独立性） |
+| `forge comment-sicko [FILE ...] [--diff]` | 言い訳コメントや未承認の警告抑制を字句解析で検出。`--diff` は追加行のみ | `findings`（ファイル・行・理由）と免除署名検証 |
 
-`eval` 実行時は `--author-model MODEL` を指定します。既定は `changes/ID/reviews/<role>.json` の認証済みレビューを読みます。`--evaluator-command CMD` を使う場合は必要な役割ごとに別のコマンドを指定し、対応する署名済み出力も用意します。`--allow-model-cli` は組み込み Codex 評価器を選びます。この場合だけ追加の `--review-file FILE` を繰り返し指定できます。独立性とレビューの実行経路は [評価処理](../src/cli.ts) と [組み込み評価器](../src/ledger/codex-review.ts) にあります。
+`forge eval` の実行時は `--author-model MODEL` を指定します。既定では `changes/ID/reviews/<role>.json` の署名済みレビューを読みます。`--allow-model-cli` を付けると組み込み Codex 評価器を使用し、追加の `--review-file FILE` を繰り返し指定できます。[評価処理](../src/cli.ts)・[組み込み評価器](../src/ledger/codex-review.ts)
 
 <a id="experiments"></a>
 
-### 実験、再現、原因の検証
+### ステージ 3: 実験・再現検証・原因診断
 
-| コマンド | 入力と使いどころ | 出力 |
+| コマンドと主なフラグ | 入力と使いどころ | 出力 |
 | --- | --- | --- |
-| `arena QUESTION --candidates FILE [--change ID]` | 異なる ID の候補を 2 件以上。それぞれ別の作業コピーで比較 | `winner`、`candidates`、`decision_trail_path` |
-| `interrogate --findings FILE [--change ID]` | 仮説の配列を `node --test 相対テストパス` で再現。変更を指定すると証跡を保存 | `findings[].run_proof`、`dropped_unproven_count` |
-| `diagnose SYMPTOM` | 症状を診断 | `diagnostic-result` 形式 |
-| `diagnose SYMPTOM --attack-premise --change ID --gate GATE --premise TEXT --probe CMD` | 繰り返し失敗しているゲートを選び、共有前提を検証 | 実行した probe と台帳上の前提検証 |
-| `hillclimb --metric CMD [--min-runs N]` | stdout に有限数値 1 個を返すコマンドを反復。既定 5 回 | `samples`、`median`、`min`、`max`、`range`、`errors` |
-| `ablate --target FILE [--check CMD]` | 対象の Markdown を full / domain-only / minimal の 3 条件で検査。既定 `node --test` | `.forge/evidence/ablation/` 以下の測定証跡 |
+| `forge arena QUESTION --candidates FILE [--change ID]` | 2 件以上の候補を別々の作業コピーで検証・比較 | `winner`、`candidates`、`decision_trail_path` |
+| `forge interrogate --findings FILE [--change ID]` | 疑わしい欠陥の配列をテストで実行再現。未再現の意見は自動除外 | `findings[].run_proof`、`dropped_unproven_count` |
+| `forge diagnose SYMPTOM` | 症状を診断 | `diagnostic-result` 形式の JSON |
+| `forge diagnose SYMPTOM --attack-premise --change ID --gate GATE --premise TEXT --probe CMD` | 連続失敗しているゲートの前提を検証コマンドで直接テスト | `premise_checks` の実行結果と台帳記録 |
+| `forge hillclimb --metric CMD [--min-runs N]` | 標準出力に数値を 1 つ返す計測コマンドを反復実行（既定 5 回） | `samples`、`median`、`min`、`max`、`range` |
+| `forge ablate --target FILE [--check CMD]` | 対象 Markdown を full / domain-only / minimal の 3 条件で比較 | `.forge/evidence/ablation/` 以下の証跡 |
 
-`arena` の入力例。`setupCmd` と `metricCmd` は任意です。合格候補の中で測定値、差分バイト数、ID の順に比較します。例の `experiments/repair.mjs` は候補のコピーにだけ修正を加えるプロジェクト側の準備スクリプトです。
+`arena` の入力ファイル（`candidates.json`）の例です。合格候補の中から測定値、差分サイズ、ID の順で勝者を選びます。
 
 ```json
 [
@@ -120,7 +145,7 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 ]
 ```
 
-`interrogate` の入力例。修正前に指定した観測が再現した場合は終了値 1、修正後に再現できなければ候補を落とします。取り除いた件数は `dropped_unproven_count` に残ります。 [実際の入力と検証](../examples/pilot-trial/run-pilot.ts)
+`interrogate` の入力ファイル（`findings.json`）の例です。修正前に欠陥が再現すると終了コード `1`、修正後に再現できなければ未再現として除外されます。[パイロット入力例](../examples/pilot-trial/run-pilot.ts)
 
 ```json
 [
@@ -128,161 +153,157 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 ]
 ```
 
-### ドメインパック
+### ステージ 4: ドメインパック（DDD / SQL / Cloud）
 
-| コマンド | オプションと入力 | 結果 |
+| コマンドと正確なフラグ | 用途・入力 | 結果・証跡 |
 | --- | --- | --- |
-| `domain validate` | `domain/domain.yaml` | グラフ・参照の診断 |
-| `domain review` | 同じ内容を評価した 2 役の署名済みレビュー | レビューの有効性と対象ハッシュ |
-| `domain lock [--overdrive または --governed] [--approver NAME] [--approval-ref REF]` | 既定は overdrive。governed は人の承認を照合 | グラフのロックまたは承認情報 |
-| `domain statechart SPEC [--view FILE] [--mutations FILE] [--name NAME] [--theorem NAME]` | `statechart` も同じ入口。検証仕様、表示用ビュー、変異、Lean の定理名を選ぶ | 状態機械の検証結果と証跡 |
-| `sql validate` | 契約と migration の静的検査 | 互換性、権限、制限の診断 |
-| `sql verify [--verifier CMD]` | 分離した DB でテストと変異を実行 | 検証試行、インスタンス・入力との対応 |
-| `sql observe [--observer-cmd CMD] [--observation-file FILE] [--db DB] [--since TIME]` | `--observer CMD` は別名。検証済みの観測器または保存済み観測を読み、指定した下限時刻以降を要求 | `db_state`、診断。判定不能なら終了値 3 |
-| `sql handoff` | 契約から運用担当への引き継ぎを生成 | 実行制限、停止条件、回復手順 |
-| `cloud plan` / `cloud validate` | `--unit UNIT`、`--write-workflow`。後者は対象プロジェクトに CI ワークフローを書き出す | ローカルの計画・検証結果 |
-| `cloud preview` / `cloud apply` | 下記の CI 入力により保護された処理と証跡を照合 | preview / apply receipt。適用は外部への変更を伴い得る |
-| `cloud observe` / `cloud verify` | 同じ CI 入力に加え `--observer-cmd CMD` / `--observation-file FILE` | プロバイダーの観測、期待集合・完了時刻との照合 |
+| `forge domain validate` | `domain/domain.yaml` の参照整合性と境界コンテキストを検証 | グラフ診断結果 |
+| `forge domain review` | 同じグラフハッシュに対する戦略・戦術 2 役の署名済みレビューを照合 | レビュー有効性と対象ハッシュ |
+| `forge domain lock [--overdrive \| --governed] [--approver NAME] [--approval-ref REF]` | 既定は `overdrive`。`governed` は人間の承認記録を照合してモデルを固定 | `meta.lock_proof` の記録 |
+| `forge domain statechart SPEC [--mutations FILE] [--view FILE] [--name NAME] [--theorem NAME] [--terminal STATE,...]` | TLA+ / Lean 4 の状態機械検証と `AG EF Terminal`（途中離脱からの終了到達性）検査。上限超過時は `VERIFICATION_RESOURCE_EXHAUSTED` | 到達性・ミュータント感度・Mermaid 出力 |
+| `forge domain codegen [--out DIR] [--check] [--allow-draft]` | `domain/domain.yaml` から判別共用体と純粋 Reducer を生成。`--check` でコードのズレ（`DOMAIN_CODEGEN_DRIFT`）を検査。`--allow-draft` は未ロック定義でも実行を許可 | 生成ファイル一覧またはドリフト診断 |
+| `forge domain audit-boundary [--domain-dir DIR] [--app-dir DIR] [--state-field NAME]` | TypeScript AST を走査し、純粋ドメインへの I/O 混入、散在した状態更新（`SCATTERED_STATE_TRANSITION`）、未定義遷移（`UNDOCUMENTED_CODE_TRANSITION`）を検出 | AST 境界監査の `findings` |
+| `forge sql validate` | SQL 契約とマイグレーションの expand/contract 静的検査 | 互換性・権限・制限の診断 |
+| `forge sql verify [--verifier CMD]` | 隔離 DB でマイグレーションとミュータントを実行 | 検証試行と入力ハッシュ |
+| `forge sql observe [--observer-cmd CMD] [--observation-file FILE] [--db DB] [--since TIME]` | 稼働中 DB の読み取り観測を時刻下限（`--since`）付きで契約と照合。判定不能なら終了コード `3` | `db_state` と診断結果 |
+| `forge sql handoff` | 運用担当向けの本番適用手順と停止条件を生成 | 実行制限・停止条件・復旧手順 |
+| `forge cloud plan` / `forge cloud validate` | `--unit UNIT`、`--write-workflow`（4 ジョブ CI ワークフロー生成） | ローカル計画と検証結果 |
+| `forge cloud preview` / `forge cloud apply` | 保護された CI 入力と成果物ハッシュを照合して計画・適用 | preview / apply receipt |
+| `forge cloud observe` / `forge cloud verify` | `--observer-cmd CMD` / `--observation-file FILE` で実リソースと完了時刻を照合 | 実リソースのドリフト診断と `VERIFIED` |
 
-SQL の全操作に `--contract FILE`（既定 `db/sql-contract.yaml`）、`--migrations PATH`、`--baseline-ref REF` を指定できます。Cloud の preview / apply / observe / verify の共通引数は `--unit UNIT`、`--ci-run-id ID`、`--stage preview` / `apply`、`--repository OWNER/REPO`、`--approval-ref REF`、`--approved-by NAME` です。承認の文字列だけでは CI の成果物チェーンを代替できません。 [SQL 実装](../src/packs/sql.ts)・[Cloud 実装](../src/packs/cloud.ts)
+SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-contract.yaml`）、`--migrations PATH`、`--baseline-ref REF` です。Cloud の preview / apply / observe / verify 共通オプションは `--unit UNIT`、`--ci-run-id ID`、`--stage preview|apply`、`--repository OWNER/REPO`、`--approval-ref REF`、`--approved-by NAME` です。[SQL 実装](../src/packs/sql.ts)・[Cloud 実装](../src/packs/cloud.ts)
 
-### 運用、ホスト登録、観測
+### ステージ 5: Mini-ADR・PR ガイド・監査・ダッシュボード・運用
 
-| コマンド | 用途・オプション | 確認先 |
+| コマンドと正確なフラグ | 用途・オプション | 確認先・出力 |
 | --- | --- | --- |
-| `wfi ACTION [WFI-NNN] [--payload FILE]` | `create`、`audit`、`revise`、`approve`、`apply`、`verify`、`reject`、`show`。YAML の ID と位置引数は一致が必要 | `docs/workflow-improvements/WFI-NNN.yaml` の状態、2 回の監査、承認 |
-| `ketchup [ID] [--change ID] [--reviewer-model MODEL] [--transcript FILE]` | 決定の各行を実装記録・証跡と突合 | `audit_status`、`verified_rows`、`audited_run_ids` |
-| `status` / `dashboard` | スナップショットを返す | `revision`、`freshness`、`data`、`error` |
-| `dashboard --export FILE` | 静的 HTML を保存 | `path`、`revision` |
-| `dashboard --serve [--port N]` | ループバックで配信。0–65535、0 は自動。`--export` と排他 | `url`、`bootstrapUrl`、`port` |
-| `verify-skill init APP` | 対象アプリの検証スキルを初期化 | 生成されたスキル |
-| `manifest sync [--check] [--force]` | ホスト設定を同期。`--check` は差分の検査、`--force` は再生成時の上書き指定 | 同期結果・対象ファイル |
-| `plugin install [--only HOST,...] [--dry-run] [--stage-only]` | `--only` は反復可。`claude-code` / `claude`、`codex`、`copilot`、`antigravity` / `agy` | 登録予定、またはハーネス側 `.forge/staged-plugins/<host>/forge-harness`。本登録用は `.forge/dist/` |
-| `hook pre-tool --host HOST` / `hook post-tool --host HOST` | ホストイベントを stdin で渡す。正規ホスト名または Claude の別名 `claude` | ホスト固有の stdout / stderr と終了値 |
-| `build-fast` | POSIX 用 C11 クライアントをビルド | 対象プロジェクトの `.forge/bin/forge-fast`、`built` |
-| `daemon start` / `daemon status` / `daemon stop` | カーネルデーモンを起動・照会・停止 | 起動時の `socketPath`、稼働状態 |
-| `batch [DIR]` | stdin から 1–256 件の JSON 配列を送る | 各操作の `exitCode`、`stdout`、`stderr` を入力順で返す |
-| `ping` / `--warmup` | 応答確認または主要モジュールのロード | `pong` または `status` と Node バージョン |
+| `forge adr record CHG-NNN --question TEXT --option ID:LABEL:SUMMARY ... [--provisional ID] [--context TEXT] [--blast-radius PATH,...] [--irreversible]` | 仕様の曖昧さに対する選択肢を記録。`--provisional` で仮決定して自律継続、`--irreversible` で人間判断待ち停止 | `changes/CHG-NNN/assumptions.yaml` |
+| `forge adr resolve CHG-NNN --id ADR-NNN --choice ID --by ACTOR` | 人間が仮決定を承認または別案へ決定 | `assumptions.yaml` の解決記録 |
+| `forge adr reconcile CHG-NNN --id ADR-NNN` | 人間が仮決定を覆したあと、コード修正と再検証が完了したことを確定 | `ADR_OVERRIDE_UNRECONCILED` の解除 |
+| `forge adr list [CHG-NNN]` | 指定変更（または全変更）の Mini-ADR 一覧と解決状況を表示 | ADR の一覧・未解決件数 |
+| `forge brief CHG-NNN [--out FILE]` | 変更の目的、状態遷移差分、検証結果、Mini-ADR 一覧を 1 ページの人間向け PR ガイドに出力 | `changes/CHG-NNN/brief.md`（または `--out` 指定先） |
+| `forge ketchup [ID] [--change ID] [--reviewer-model MODEL] [--transcript FILE]` | 判断台帳の各行を実装ログ・証跡・独立監査と突き合わせて検証 | `audit_status`、`verified_rows`、`audited_run_ids` |
+| `forge status` / `forge dashboard` | 読み取り専用スナップショットを取得 | `revision`、`freshness`、`data`、`error` |
+| `forge dashboard --export FILE` | 静的 HTML レポートを出力 | `path`、`revision` |
+| `forge dashboard --serve [--port N]` | `127.0.0.1` でダッシュボードを配信（`--export` と排他） | `url`、`bootstrapUrl`、`port` |
+| `forge wfi ACTION [WFI-NNN] [--payload FILE]` | `create` / `audit` / `revise` / `approve` / `apply` / `verify` / `reject` / `show` | `docs/workflow-improvements/WFI-NNN.yaml` |
+| `forge verify-skill init APP` | 対象アプリ向けの検証スキルを初期化 | 生成されたスキルファイル |
+| `forge manifest sync [--check] [--force]` | 4 ホスト設定を正本から再生成。`--check` で手動改変を検知 | 同期結果と対象ファイル一覧 |
+| `forge plugin install [--only HOST,...] [--dry-run] [--stage-only]` | `claude` / `codex` / `copilot` / `agy` へプラグイン登録 | ステージ結果または登録結果 |
+| `forge hook pre-tool --host HOST` / `post-tool --host HOST` | ホストのツール実行イベントを標準入力から判定 | ホスト固有の stdout / stderr と終了コード |
+| `forge build-fast` | POSIX 向け C11 クライアントをビルド | `.forge/bin/forge-fast` |
+| `forge daemon start` / `status` / `stop` | 常駐カーネルデーモンの起動・状態確認・停止 | `socketPath`、稼働状態 |
+| `forge batch [DIR]` | 標準入力の JSON 配列（1〜256 件）をまとめて実行 | 各操作の `exitCode`・`stdout`・`stderr` 配列 |
+| `forge ping` / `forge --warmup` | 疎通確認または主要モジュールの事前ロード | `pong` または Node バージョン |
+
+ダッシュボードの 7 ビューは `board`、`backlog`、`timeline`、`features`、`quality`、`observations`、`spec-decisions` です。[デーモン実装](../src/daemon/kernel-daemon.ts)・[ダッシュボード描画](../src/dashboard/render.ts)
+
+## 3. 同梱の 5 スキルと 10 の分離エージェント役割
+
+### 5 つの同梱スキル
+
+スキルは AI ホストへ作業手順を渡すガイドです。スキル自体に特別な OS 権限は付かず、実際の操作権限は呼び出すコマンドと役割に従います。
+
+| スキルと正本 | 使う場面 | 確認する証跡 |
+| --- | --- | --- |
+| [forge-workflow](../skills/forge-workflow/SKILL.md) | 目標登録、Overdrive、実験、Mini-ADR、PR ガイド、出荷、翌朝の監査 | 変更台帳、検証 receipt、判断行 |
+| [forge-domain](../skills/forge-domain/SKILL.md) | 業務モデル定義、状態機械検証、純粋 Reducer 生成、AST 境界監査 | `domain/domain.yaml` の `lock_proof` と AST 診断 |
+| [forge-sql](../skills/forge-sql/SKILL.md) | マイグレーション互換性チェック、隔離 DB 検証、稼働 DB 観測 | SQL 契約、検証試行、観測結果 |
+| [forge-cloud-azure](../skills/forge-cloud-azure/SKILL.md) | Azure / Bicep の計画、署名チェーン、適用、実リソース照合 | intent、preview、apply、observation receipt |
+| [forge-cloud-aws](../skills/forge-cloud-aws/SKILL.md) | AWS / CDK の ChangeSet 限定適用、実リソース照合 | 合成テンプレート、計画と実リソースの照合 |
+
+### 10 の分離エージェント役割
+
+`read-only` はファイルを読むだけでコマンドを実行しません。`read-and-verify` は隔離された worktree の中だけで検証コマンドを実行し、実行前後で作業ツリーのハッシュが変わっていないことを保証します。
+
+| 役割の正本 | 書き込み・実行権限 | 担当する仕事とモデル系統の方針 |
+| --- | --- | --- |
+| [spec-reviewer-a](../agents/spec-reviewer-a.agent.yaml) | `read-only` | 仕様の観点 P1–P6 を審査（`tier-2` は P1/P3/P6）。実装担当と別ベンダーを優先 |
+| [spec-reviewer-b](../agents/spec-reviewer-b.agent.yaml) | `read-only` | `tier-2` の仕様観点 P2/P4/P5 を審査。A・実装担当と別系統を指定 |
+| [gate-evaluator-a](../agents/gate-evaluator-a.agent.yaml) | `read-and-verify` | 実装の観点 G1–G5 を検証・審査（`tier-2` は G1/G3/G5）。実装担当と別ベンダーを優先 |
+| [gate-evaluator-b](../agents/gate-evaluator-b.agent.yaml) | `read-and-verify` | `tier-2` の実装観点 G2/G4 を審査。A・実装担当と別系統を指定 |
+| [domain-reviewer-a](../agents/domain-reviewer-a.agent.yaml) | `read-only` | コンテキスト分割と用語の戦略レビュー。ドメイン定義の作成者と別ベンダーを優先 |
+| [domain-reviewer-b](../agents/domain-reviewer-b.agent.yaml) | `read-only` | 集約・不変条件・トランザクションの戦術レビュー。A と別系統を指定 |
+| [adversary-breaker](../agents/adversary-breaker.agent.yaml) | `read-and-verify` | 疑わしい欠陥をテストで実行再現する（意見だけは不採用）。実装担当と別系統 |
+| [comment-sicko](../agents/comment-sicko.agent.yaml) | `read-only` | 言い訳コメントや未承認の警告抑制を検出し、再現担当へ渡す（系統制約なし） |
+| [wfi-auditor-a](../agents/wfi-auditor-a.agent.yaml) | `read-only` | ワークフロー改善提案（WFI）の根拠・原因・対策を監査。提案者と別系統を優先 |
+| [wfi-auditor-b](../agents/wfi-auditor-b.agent.yaml) | `read-only` | WFI のリスク・検証・復旧と決定台帳を監査。実装担当と別系統を指定 |
+
+モデル系統は `anthropic`、`google`、`openai` の 3 つで識別します。単一ベンダーへのフォールバックは `DEGRADED_SINGLE_VENDOR` として記録され、独立レビューが必須の出荷条件は満たしません。[独立性判定の実装](../src/ledger/quality-evidence.ts)
+
+| ホスト | `manifest sync` によるエージェント出力先 | スキル出力先 |
+| --- | --- | --- |
+| Claude Code | `.claude/agents/<role>.md` | `.claude/skills/<name>/SKILL.md` |
+| OpenAI Codex | `.codex/agents/<role>.toml` | `.agents/skills/<name>/SKILL.md` |
+| GitHub Copilot | `.github/agents/<role>.agent.md` | `.agents/skills/<name>/SKILL.md` |
+| Google Antigravity | `.agents/agents/<role>.md` | `.agents/skills/<name>/SKILL.md` |
+
+## 4. 11 個の JSON Schema（`schemas/*.schema.json`）
+
+全 11 スキーマともトップレベルは `additionalProperties: false` です。JSON の形がスキーマを通過したあと、CLI がハッシュ・署名・時刻・実リソースの存在を検証します。
+
+| スキーマと用途 | 主なフィールド | 重要な制約・ポイント |
+| --- | --- | --- |
+| [forge-manifest](../schemas/forge-manifest.schema.json) · 配布正本 | `version`、`runtime`、`execution`、`packs`、`hosts`、`skills`、`agents`、`hooks` | `schema=forge-manifest/v1`。`execution.maxReviewWip` で未レビュー PR 上限を設定 |
+| [change-request](../schemas/change-request.schema.json) · 変更宣言 | `change_id`、`change_kind`、`execution_mode`、`risk_tier`、`living_spec_refs`、`blast_radius`、`compatibility`、`rollback_plan` | 6 種の変更種別、3 段階のリスク。hotfix は `SEV1` / `SEV2` |
+| [workflow-ledger](../schemas/workflow-ledger.schema.json) · 状態投影 | `run_id`、`change_id`、`state`、`git_base_sha`、`events`、`fencing_token`、`autonomy_grant` | `governed` / `overdrive` の履歴・再試行上限・トークンを保持 |
+| [mini-adr](../schemas/mini-adr.schema.json) · 仮決定台帳（Mini-ADR） | `schema`、`change_id`、`items[]`（`adr_id`、`question`、`options`、`provisional_choice`、`crosses_irreversible_door`、`blast_radius`、`status`、`human_choice`） | `schema=forge-mini-adr/v1`。`changes/CHG-NNN/assumptions.yaml` の正本スキーマ |
+| [diagnostic-result](../schemas/diagnostic-result.schema.json) · 診断結果 | `source_command`、`status`、`exit_code`、`timestamp`、`git_sha`、`findings` | 5 種類の終了コード。`secrets_scrubbed` は `true` 固定 |
+| [domain-graph](../schemas/domain-graph.schema.json) · 業務モデル | `meta`、`contexts`、`concepts`、`state_machines`（`terminal_states` を含む）、`relations` | `schema=domain-graph/v1`。`terminal_states` は `AG EF Terminal` 検証の終了状態集合 |
+| [sql-contract](../schemas/sql-contract.schema.json) · DB 契約 | `engine`、`target_product`、`migration_owner`、`compatibility`、`execution_limits`、`recovery`、`performance`、`sandbox` | タイムアウト・ロック方式・同時実行ガードを契約として固定 |
+| [cloud-intent](../schemas/cloud-intent.schema.json) · IaC 意図 | `provider`、`unit_id`、`environment`、`iac_owner`、`stack_path` | `azure` / `aws`、`dev` / `staging` / `prod`、`bicep` / `cdk` |
+| [cloud-receipt](../schemas/cloud-receipt.schema.json) · CI と観測証跡 | `receipt_kind`、`source_revision`、`input_artifacts`、`dependency_lock_sha256`、`cloud_state`、`issued_at`、`provider_resource_ids` | `plan` / `preview` / `apply` / `observation`。`secrets_scrubbed` は `true` 固定 |
+| [improvement-proposal](../schemas/improvement-proposal.schema.json) · WFI | `wfi_id`、`category`、`promotion_tier`、`status`、`audit_status`、`audit_attempt`、`recurrence_evidence`、`proposal`、`rollback_plan` | 改善の進捗と 2 段階監査の進捗を分離して管理 |
+| [status-dashboard](../schemas/status-dashboard.schema.json) · 7 ビュー表示 | `read_only_authority`、`design_system`、`presentation`、`revision`、`freshness`、`error`、`data` | `read_only_authority` は `true` 固定。取得エラーと表示データを分離 |
+
+## 5. テスト・プロパティテスト・ミュータント校正・形式検証の実行方法
+
+### 回帰テストと縮小付きプロパティテスト（PBT）
+
+通常のテストに加え、ランダム入力から最小の失敗例（反例）を自動で絞り込む縮小付きプロパティテストを実行できます。
 
 ```sh
-printf '%s\n' '[{"op":"doctor"},{"op":"sync-check"}]' | forge batch
-forge dashboard --export forge-status.html
+node --test
+node --test 'tests/properties/*.property.test.ts'
+FORGE_PBT_SEED=123 FORGE_PBT_RUNS=200 node --test tests/properties/hook-guard.property.test.ts
 ```
 
-`batch` は `doctor`、`verify`（`"force":true` 可）、`sync-check`、`spec-baseline`、`spec-drift`、`hook` を受けます。`hook` はイベントの `payload` と任意の `host` を渡します。ダッシュボードの 7 ビューは `board`、`backlog`、`timeline`、`features`、`quality`、`observations`、`spec-decisions` です。 [デーモン](../src/daemon/kernel-daemon.ts)・[表示](../src/dashboard/render.ts)
+縮小付きプロパティテストは 12 スイート・59 プロパティで構成されています。失敗時は表示された `FORGE_PBT_SEED` とプロパティ名を指定して同じ反例を再現できます。[縮小 PBT 実装](../tests/properties/shrinking-pbt.ts)・[フック PBT 例](../tests/properties/hook-guard.property.test.ts)
 
-## 終了値と復旧
+### ミュータントによるテストゲート校正
 
-| 終了値 | 意味 | 次の操作 |
-| ---: | --- | --- |
-| 0 | `PASS` / `NO_CHANGE`、またはコマンド固有の正常応答 | receipt の対象 SHA と入力を確認。Antigravity の hook は 0 でも JSON の deny を読む |
-| 1 | `FAIL`。検査が欠陥や不整合を検出 | `findings` の根拠を確認し、対象と同じ検査を再実行 |
-| 2 | `BLOCKED`。入力・権限・証跡・環境の前提不足 | `code` または `issues` から下表の復旧先を選ぶ |
-| 3 | `UNKNOWN`。副作用が起きたか判別不能 | 最新の読み取り観測を取得。再適用する前に対象と時刻を照合 |
-| 78 | `CONFIG_AUTH_ERROR`。設定・認証が検証の前提を満たさない | 対象ホスト / プロバイダーの認証を修復し、該当の診断を再実行 |
+テストが「常に pass するだけの空テスト」でないことを証明するため、わざと仕込んだバグ（ミュータント）をすべて検知できるか検証します。
 
-```mermaid
-flowchart TD
-    failure["操作が止まった"]
-    read["exitCode / exit_code と code / findings を読む"]
-    fix["1 · 再現した欠陥を修正"]
-    evidence["2 · 同じ版の権限や証跡を回復"]
-    observe["3 · 副作用を読み取り観測"]
-    auth["78 · 設定または認証を修復"]
-    check["同じ対象で検査を再実行"]
-    failure --> read
-    read --> fix --> check
-    read --> evidence --> check
-    read --> observe --> check
-    read --> auth --> check
-```
+1. 対象プロジェクトの `.mutations` に 1 行 1 JSON でミュータントを定義します（`id`、`gate_id`、`path`、`find`、`replace`、`test`、`title`、`expected`、必要に応じ `check_command` と `failure_marker`）。
+2. 意味のある変更で意図したテストが失敗するケースを有効ミュータント、無効な変異は `INVALID_MUTANT` 対照群として登録します。
+3. `forge gate-calibration` を実行し、`killed == total_valid_mutants`（生き残り `SURVIVED` が 0 件）であることを確認します（対象プロジェクトは有効変異 1 件以上、ハーネス本体は 10 件以上が必要）。
+4. `forge verify --change ID --force` で校正結果がテストゲートに受理されることを確認します。依存パッケージやネイティブバイナリを更新したら再校正してください。[ミュータントカタログ](../.mutations)・[校正実装](../src/ledger/gate-calibration.ts)
 
-以下の `ID`、`GATE`、`TIME`、パスは、停止した変更・実際の時刻・入力に置き換えます。同じゲートで 2 回失敗した場合の probe は、プロジェクト側で前提の真偽を区別できるコマンドを用意します。
+### TypeScript 有限モデル検証と TLA+ / TLC 形式証明
 
-| コード / 診断 | 何が起きたか | 回復後に実行するコマンド |
-| --- | --- | --- |
-| `HOOK_BYPASS_DETECTED` | 有効な PreToolUse が存在しない、または登録やランチャーが期待と異なる | ホストの無効化設定や信頼状態を直し、`forge manifest sync` → `forge doctor --isolation-preflight` |
-| `ISOLATION_BOUNDARY_UNAVAILABLE` / `SANDBOX_UNAVAILABLE` | OS の拒否プローブまたは sandbox の起動に失敗。Linux ではマウント済みマスクの同一性不一致も含む | Seatbelt、または `--bind-fd` / `--ro-bind-fd` 対応の bwrap（bubblewrap 0.10.0 以降またはバックポート版）と非特権ユーザー名前空間、seccomp のある Linux で `forge doctor --isolation-preflight` |
-| `UNISOLATED_LIVE_CREDENTIALS` | プロセス環境・対象の環境ファイルに実資格情報がある、追跡済み環境ファイルがある、または安全性を確認できない | クリーンな隔離環境で `forge doctor --isolation-preflight` |
-| `MUTATION_CATALOG_REQUIRED` / `UNCALIBRATED_GATE` | カタログがない、指紋が古い、または受入コマンドに校正済みゲートがない | 対象の `.mutations` を整備し `forge gate-calibration` → `forge verify --change ID` |
-| `AUTONOMY_GRANT_STALE` | 現在の HEAD と実行を許可した版が違う | `BLOCKED` を確認し `forge unblock ID --reverify` |
-| `PREMISE_ATTACK_REQUIRED` | 同じゲートが連続 2 回以上失敗 | `forge diagnose "症状" --attack-premise --change ID --gate GATE --premise "前提" --probe "検査コマンド"`。前提を再検証し、ブロック中なら `forge unblock ID --reverify` |
-| `REVIEW_MISSING` / `EVALUATOR_IDENTITY_UNVERIFIED` | 役割の署名済みレビューが欠落、または実行結果と署名が不一致 | 署名者・対象を確認し `forge eval --change ID --phase spec --author-model MODEL`。gate なら `--phase gate` |
-| `EVALUATOR_NOT_INDEPENDENT` | 著者と同系統の評価、または配送時に独立した承認を証明できない | 別系統の担当で該当する `forge eval` を再実行 |
-| `REVIEW_INPUTS_CHANGED` / `STALE_GATE_EVIDENCE` | レビューの途中または後で HEAD・作業内容・依存等が変化 | 現在の版で `forge verify --change ID --force`、必要な `eval`・`interrogate`・`reconcile --prepare` を取り直す |
-| `GATE_EVIDENCE_REQUIRED` | 後続に必要な品質証跡が足りない | `forge status --json` で対象を確認し、不足分を作成して `forge overdrive --resume ID` |
-| `IRREVERSIBLE_BOUNDARY_PAUSE` | 共有ブランチへのマージ等、取り消せない操作の手前に到達 | 対象と承認を確認。マージ完了後は `forge overdrive --resume ID --merged-sha SHA --target-branch BRANCH` |
-| `FENCED_LOCK_LOST` / `WORKFLOW_CHANGED` | リースの期限切れ・所有者変更、または他の更新が検証中の状態を追い越した | `forge status --json` で最新の確定状態を読み、そこで必要な操作だけ再実行 |
-| `EPOCH_CHAIN_BROKEN` | 公開済み epoch の連鎖を検証できない | 状態の更新を止めて履歴と信頼できるバックアップを照合。復元後に `forge status --json` |
-| `SQL_STATE_UNKNOWN` | 時刻・入力・エンジン・実行制限が不一致、またはロックや部分 DDL 等が残る | `forge sql observe --observation-file FILE --since TIME` で新しい観測を照合 |
-| `CLOUD_NOT_APPLIED` | 完了した apply receipt がない | 保護された CI の apply 結果を確認し `forge cloud observe --unit UNIT --observation-file FILE` |
-| `SHIP_NOT_READY` | 清浄な現行版の承認・網羅性・仕様一致・状態のいずれかが不足 | 不足を解消し `forge ship --change ID --dry-run` |
-| `INVALID_ARGUMENT` | サブコマンド、値、フラグの組み合わせが不正 | `forge --help` と該当する引数表を確認 |
-
-フェンス競合の実装コードは `FENCED_LOCK_LOST` と `WORKFLOW_CHANGED` です。`FENCED_EPOCH_SUPERSEDED` という診断名はこの版の CLI にはありません。 [終了値の定義](../src/contracts.ts)・[フェンスの検査](../src/ledger/epoch-store.ts)
-
-## 10 個の JSON Schema
-
-各行のリンク先に `required`、列挙値、ネストした制約があります。10 件ともトップレベルは `additionalProperties: false`。構造検査の後、実行側が参照先の存在・ハッシュ・署名・時刻などを確認します。たとえば正しい形の Cloud receipt でも、実際のリソースと結び付かないものは適用証明になりません。
-
-| スキーマと用途 | 主なフィールド | 主な制約・読み方 |
-| --- | --- | --- |
-| [forge-manifest](../schemas/forge-manifest.schema.json) · 配布定義 | `version`、`runtime`、`packs`、`hosts`、`skills`、`agents`、`hooks` | `schema=forge-manifest/v1`。ホスト設定を生成する入力 |
-| [change-request](../schemas/change-request.schema.json) · 変更の宣言 | `change_id`、`change_kind`、`execution_mode`、`risk_tier`、`living_spec_refs`、`blast_radius`、`compatibility`、`rollback_plan` | 6 種の変更、3 段階のリスク。hotfix の severity は SEV1 / SEV2 |
-| [workflow-ledger](../schemas/workflow-ledger.schema.json) · 状態の投影 | `run_id`、`change_id`、`state`、`git_base_sha`、`events`、`fencing_token`、`autonomy_grant` | モードは governed / overdrive。実行履歴、リスク、再試行上限とトークンを保持 |
-| [diagnostic-result](../schemas/diagnostic-result.schema.json) · 診断 | `source_command`、`status`、`exit_code`、`timestamp`、`git_sha`、`findings` | 5 種類の終了値。`secrets_scrubbed` は true。再現証跡は finding に付く |
-| [domain-graph](../schemas/domain-graph.schema.json) · 業務モデル | `meta`、`contexts`、`concepts`、`state_machines`、`relations` | `schema=domain-graph/v1`。`meta` と `contexts` が必須 |
-| [sql-contract](../schemas/sql-contract.schema.json) · DB 契約 | `engine`、`target_product`、`migration_owner`、`compatibility`、`execution_limits`、`recovery`、`performance`、`sandbox` | 製品・変更種別を列挙。タイムアウト、ロック、同時実行の契約を持つ |
-| [cloud-intent](../schemas/cloud-intent.schema.json) · IaC 意図 | `provider`、`unit_id`、`environment`、`iac_owner`、`stack_path` | provider は azure / aws、環境は dev / staging / prod、IaC 所有者は bicep / cdk |
-| [cloud-receipt](../schemas/cloud-receipt.schema.json) · CI と観測 | `receipt_kind`、`source_revision`、`input_artifacts`、`dependency_lock_sha256`、`cloud_state`、`issued_at`、`provider_resource_ids` | 種類は plan / preview / apply / observation。`secrets_scrubbed` は true |
-| [improvement-proposal](../schemas/improvement-proposal.schema.json) · WFI | `wfi_id`、`category`、`promotion_tier`、`status`、`audit_status`、`audit_attempt`、`recurrence_evidence`、`proposal`、`rollback_plan` | 改善の進捗と監査の進捗を別々に管理。承認や検証には段階ごとの追加証拠が必要 |
-| [status-dashboard](../schemas/status-dashboard.schema.json) · 7 ビューの表示 | `read_only_authority`、`design_system`、`presentation`、`revision`、`freshness`、`error`、`data` | 読み取り権限は true 固定。取得エラーと表示データを区別 |
-
-## 不変条件を増やす、反例を再現する
-
-### TypeScript 有限モデルと TLC
+カーネルの重要な不変条件は、TypeScript 製の有限モデルチェッカーと独立した TLA+ 仕様（TLC 2.19）の二重で検証しています。
 
 ```sh
 node formal/model-checker.ts
 node --test tests/formal/*.formal.test.ts
 ```
 
-TypeScript チェッカーは各モデルから到達状態、遷移、違反、デッドロック、未探索キュー、グラフの指紋を集計します。違反・デッドロック・未探索があれば非ゼロで終了します。8 モデル合計の 14,649 状態・85,238 遷移はこのチェッカーの件数です。TLC は独立した TLA+ 仕様を探索します。 [モデル登録](../formal/model-checker.ts)・[検証時の件数と制限](../formal/PROOF_REPORT.md)
-
-TLC 2.19 の `tla2tools.jar` を `TLA_JAR` の絶対パスに設定し、次のように各 `.tla` と同名の `.cfg` を組み合わせます。例は状態台帳です。
+TypeScript チェッカーは 8 モデル合計 14,649 状態・85,238 遷移を探索し、不変条件違反・デッドロック・未探索キューが 1 件でもあれば非ゼロで終了します。TLC 2.19 で TLA+ 仕様を直接検証する場合は、`tla2tools.jar` の絶対パスを `TLA_JAR` に設定して実行します。
 
 ```sh
 cd formal
 java -cp "$TLA_JAR" tlc2.TLC -workers 1 -fp 0 -config FencedEpochProtocol.cfg FencedEpochProtocol.tla
 ```
 
-| 変更した判断 | 拡張するモデル |
+| 変更した仕組み | 更新・再検証する TLA+ モデル |
 | --- | --- |
-| リスク、承認、grant、配送 | [OverdriveWorkflow](../formal/OverdriveWorkflow.tla) |
-| epoch 公開、ロック、回復 | [FencedEpochProtocol](../formal/FencedEpochProtocol.tla) |
-| 入れ子 sandbox の権限 | [SeatbeltPrivilegeLattice](../formal/SeatbeltPrivilegeLattice.tla) |
-| ホスト別の許可・拒否・故障時の挙動 | [HostHookFailClosed](../formal/HostHookFailClosed.tla) |
-| digest、コピー、マスクの入力範囲 | [InputScopeEquivalence](../formal/InputScopeEquivalence.tla) |
-| SQL / Cloud の時刻・対象照合 | [SideEffectObservation](../formal/SideEffectObservation.tla) |
-| CODEOWNERS の基点と免除 | [WaiverBranchOwnership](../formal/WaiverBranchOwnership.tla) |
-| JSON 正規化と同値性 | [JcsCanonicalBijection](../formal/JcsCanonicalBijection.tla) |
+| リスク段階、承認、許可証、配送判定 | [OverdriveWorkflow](../formal/OverdriveWorkflow.tla) |
+| エポック公開、ロック、クラッシュ復旧 | [FencedEpochProtocol](../formal/FencedEpochProtocol.tla) |
+| 入れ子サンドボックスの権限包含 | [SeatbeltPrivilegeLattice](../formal/SeatbeltPrivilegeLattice.tla) |
+| ホスト別フックの許可・拒否・故障時動作 | [HostHookFailClosed](../formal/HostHookFailClosed.tla) |
+| ハッシュ計算、検証コピー、マスク範囲 | [InputScopeEquivalence](../formal/InputScopeEquivalence.tla) |
+| SQL / Cloud の時刻と実リソース照合 | [SideEffectObservation](../formal/SideEffectObservation.tla) |
+| 基点 `CODEOWNERS` と免除承認者 | [WaiverBranchOwnership](../formal/WaiverBranchOwnership.tla) |
+| JCS 正規化と同値性 | [JcsCanonicalBijection](../formal/JcsCanonicalBijection.tla) |
 
-変更する操作の事前・事後状態を書き、有限の境界値を選びます。対応する TS モデルと `.tla`・`.cfg` に同じ不変条件を追加し、実装を照合する具体例も加えます。新しいモデルなら `models` に登録します。指紋が変わったら、増減した状態や反例を調べてから報告値を更新します。
-
-### 縮小付き property test
-
-```sh
-node --test 'tests/properties/*.property.test.ts'
-FORGE_PBT_SEED=123 FORGE_PBT_RUNS=200 node --test tests/properties/hook-guard.property.test.ts
-```
-
-`property` / `propertyAsync` に入力の生成器と不変条件を渡します。`int`、`array`、`tuple`、`record`、`json` 等を組み合わせると、失敗時により小さい反例を探索します。実際に失敗した seed とプロパティ名を記録し、同じテストで再現してください。統合時の集計は 53 プロパティ・21,928 ケース、テスト全体は 167/167 合格です。 [生成・縮小の実装](../tests/properties/shrinking-pbt.ts)・[フックの例](../tests/properties/hook-guard.property.test.ts)・[統合時の記録](https://github.com/aharada54914/forge-harness/pull/1)
-
-### 変異によるゲート校正
-
-1. 対象プロジェクトの `.mutations` に 1 行 1 JSON で変異を定義します。`id`、`gate_id`、`path`、`find`、`replace`、`test`、`title`、`expected` を指定し、必要に応じて `check_command` と `failure_marker` を追加します。
-2. 通常入力で受入テストが成功し、意味のある変更で意図した検査が失敗することを定義します。無効な変異は `INVALID_MUTANT` の対照として別に置きます。通過した有効変異は `SURVIVED` です。
-3. `forge gate-calibration` を実行します。`killed == total_valid_mutants`、受入コマンドとゲートの対応、無効変異の対照、環境・試行の指紋を確認します。対象プロジェクトには有効変異が最低 1 件、ハーネス自身には最低 10 件必要です。
-4. `forge verify --change ID --force` で、同じ入力の校正が受け入れられることを確かめます。依存・ハーネス・C バイナリを変更したら再校正します。
-
-ハーネスの統合記録では有効な意味変異 14/14 件を検出しました。注文金額のパイロットで採用したプロジェクト固有の意味変異は 2/2 件です。ゲートが検出できるかを示す分母は、対象プロジェクトのカタログで決まります。 [カタログ](../.mutations)・[校正実装](../src/ledger/gate-calibration.ts)・[パイロット結果](../reports/pilot-trial-report.json)
+新しい不変条件を足すときは、TS モデルと対応する `.tla`・`.cfg` の両方を更新し、反例がないことを確認してから [形式検証報告](../formal/PROOF_REPORT.md) の探索件数とグラフハッシュを更新してください。[モデル登録一覧](../formal/model-checker.ts)
