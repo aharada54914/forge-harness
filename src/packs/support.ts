@@ -2,7 +2,7 @@ import { stagePeerRuntime, type PeerRuntime } from '../daemon/peer-credentials.t
 import { privateSocketDirectory } from '../daemon/socket-directory.ts';
 import { requestNestedCommand, serveNestedCommands, unavailable, validBrokerSocket } from './seatbelt-broker.ts';
 import { gitWorktree } from '../ledger/git-head.ts';
-import { excludedWorktreeInput, seatbeltInputMask } from '../ledger/worktree-digest.ts';
+import { excludedWorktreeInput, seatbeltInputMask, toPosix } from '../ledger/worktree-digest.ts';
 // Shared plumbing for packs / overdrive / dashboard: diagnostics, git, hashing, scrubbing,
 // shell-free process execution with process-tree reaping.
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
@@ -69,7 +69,7 @@ export const exitFor = (status: DiagStatus): number => STATUS_EXIT[status];
 export const nowIso = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 export const sha256 = (input: string | Uint8Array): string => createHash('sha256').update(input).digest('hex');
 export const sha256File = (path: string): string => sha256(readFileSync(path));
-export const toPosix = (p: string): string => p.split(sep).join('/');
+export { toPosix };
 export const rel = (root: string, p: string): string => toPosix(relative(root, p)) || '.';
 export const randomId = (bytes = 6): string => randomBytes(bytes).toString('hex');
 export const clip = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);

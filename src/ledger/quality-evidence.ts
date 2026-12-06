@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, lstatSync, readdirSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, lstatSync, readdirSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { ForgeError, type WorkflowRun, type WorkflowState } from '../contracts.ts';
 import { git, gitHead, readYamlFile, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { requiredGateReceipts } from '../pure/transitions.ts';
-import { withVerificationMetadata, computeDependencyDigest, excludedWorktreeInput, inputSymlinkTarget, computeWorktreeStateDigest } from './worktree-digest.ts';
+import { withVerificationMetadata, computeDependencyDigest, excludedWorktreeInput, toPosix, inputSymlinkTarget, computeWorktreeStateDigest } from './worktree-digest.ts';
 import { verifiedCalibration } from './gate-calibration.ts';
 import { modelFamily } from '../pure/model-family.ts';
 
@@ -16,7 +16,7 @@ function blocked(code: string, detail: string): never { throw new ForgeError(cod
 function local(root: string, name: string) {
   const path = resolve(root, name);
   if (!path.startsWith(realpathSync(root) + sep) || realpathSync(path) !== path ||
-      relative(root, path).split(sep).some(p => p.startsWith('.env'))) {
+      toPosix(relative(root, path)).split('/').some(p => p.startsWith('.env'))) {
     blocked('INVALID_REVIEW_INPUT', name);
   }
   return path;
@@ -35,7 +35,7 @@ export function reviewInputs(root: string, run: WorkflowRun, phase: string) {
   if (existsSync(join(root, 'domain/domain.yaml'))) files.add(local(root, 'domain/domain.yaml'));
   const digest = jcsSha256({run_id:run.run_id, phase, head:gitHead(root),
     tree: git(root, ['rev-parse', 'HEAD^{tree}']).out,
-    files:[...files].sort().map(file => [relative(root, file), sha256File(file)])});
+    files:[...files].sort().map(file => [toPosix(relative(root, file)), sha256File(file)])});
   return {digest, files};
 }
 
@@ -113,7 +113,7 @@ export function copyWorkingInputs(root: string, copyRoot: string, installedOnly 
   copyRoot = realpathSync(copyRoot);
   function copy(prefix: string, copying: boolean) {
     for (const entry of readdirSync(join(root, prefix), {withFileTypes:true})) {
-      const rel = join(prefix, entry.name);
+      const rel = posix.join(prefix, entry.name);
       if (excludedWorktreeInput(rel)) continue;
       const input = join(root, rel), out = join(copyRoot, rel);
       const install = copying || entry.name === 'node_modules';
@@ -140,7 +140,9 @@ export function copyWorkingInputs(root: string, copyRoot: string, installedOnly 
         if (entry.isFile()) copyFileSync(input, out);
         else if (entry.isSymbolicLink()) {
           const target = join(copyRoot, inputSymlinkTarget(root, rel));
-          symlinkSync(relative(dirname(out), target) || '.', out);
+          // Windows needs the target type even when the copy has not reached it yet.
+          const type = process.platform === 'win32' && statSync(input).isDirectory() ? 'dir' : 'file';
+          symlinkSync(toPosix(relative(dirname(out), target)) || '.', out, type);
         } else blocked('UNSUPPORTED_WORKTREE_ENTRY', rel);
       }
     }
@@ -196,7 +198,7 @@ function verificationGit(root: string, dest: string, head: string) {
     const from = join(source,name);
     if (existsSync(from)) cpSync(from,join(dest,name),{recursive:true,verbatimSymlinks:true});
   }
-  writeFileSync(join(dest,'objects/info/alternates'),objects+'\n');
+  writeFileSync(join(dest,'objects/info/alternates'),toPosix(objects)+'\n');
 }
 
 /** Give tests a writable copy of the current inputs, including unstaged edits and deletions. */

@@ -16,7 +16,8 @@ const excludedPaths = [
 ].join('|');
 const scopePattern = '(' + excludedPaths + ')(/|$)';
 const excluded = new RegExp('^' + scopePattern);
-export const excludedWorktreeInput = (rel: string) => excluded.test(rel);
+export const toPosix = (p: string): string => p.split(path.sep).join('/');
+export const excludedWorktreeInput = (rel: string) => excluded.test(toPosix(rel));
 
 export function seatbeltInputMask(root: string): string {
   return '(deny file-read-data (regex (string-append "^" (regex-quote ' + JSON.stringify(root) + ') #"/' + scopePattern + '")))';
@@ -55,7 +56,7 @@ const LOCKFILES = ['Cargo.lock', 'Gemfile.lock', 'Pipfile.lock', 'bun.lock', 'bu
 export function inputSymlinkTarget(root: string, rel: string): string {
   const code = rel.split('/').includes('node_modules') ? 'EXTERNAL_DEPENDENCY_DIRECTORY' : 'EXTERNAL_WORKTREE_SYMLINK';
   let target: string;
-  try { target = path.relative(root, fs.realpathSync.native(path.join(root, rel))).split(path.sep).join('/'); }
+  try { target = toPosix(path.relative(root, fs.realpathSync.native(path.join(root, rel)))); }
   catch { throw new ForgeError(code, EXIT_CODES.BLOCKED, rel); }
   if (target === '..' || target.startsWith('../') || path.isAbsolute(target) || excludedWorktreeInput(target)) {
     throw new ForgeError(code, EXIT_CODES.BLOCKED, rel);
@@ -99,7 +100,7 @@ function unchangedInputs(inputs: ObservedInputs) {
 
 function scanTree(root: string, dir: string, prefix: string, work?: Rows, deps?: Rows, insideModules = false, observed?: ObservedInputs) {
   for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
-    const rel = prefix + entry.name;
+    const rel = path.posix.join(prefix, entry.name);
     if (excludedWorktreeInput(rel)) continue;
     const file = path.join(dir, entry.name);
     const modules = insideModules || entry.name === 'node_modules';
@@ -117,7 +118,7 @@ function scanTree(root: string, dir: string, prefix: string, work?: Rows, deps?:
         workRows?.entries.push(row);
         depRows?.entries.push(row);
       }
-      scanTree(root, file, rel + '/', workRows, deps, modules, observed);
+      scanTree(root, file, rel, workRows, deps, modules, observed);
       continue;
     }
     if (!workRows && !depRows) continue;

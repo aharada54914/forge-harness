@@ -34,6 +34,7 @@ jobs:
           npm exec -- tsc --noEmit -p tests/properties/tsconfig.json
       - name: Verify committed adapters and launchers before installation
         run: node .github/workflows/scripts/check-generated.mjs
+      - run: node --test .github/workflows/scripts/check-generated.test.mjs
       - name: Install and verify native hooks
         shell: bash
         run: |
@@ -160,9 +161,10 @@ jobs:
       - name: Run registered hook, unit and property tests
         shell: pwsh
         run: |
+          $otherProperties = (Get-ChildItem tests/properties/*.property.test.ts -Exclude input-scope.property.test.ts).FullName
           node --test tests/adversarial/redteam.test.ts tests/unit/dashboard.test.ts tests/unit/hook-dev-commands.test.ts `
             tests/unit/epochs.test.ts tests/unit/packs.test.ts tests/unit/schemas.test.ts tests/unit/trail-audit.test.ts `
-            tests/unit/transitions.test.ts "tests/properties/*.property.test.ts"
+            tests/unit/transitions.test.ts tests/properties/input-scope.property.test.ts $otherProperties
 
       - name: Run scanner and waiver unit tests
         shell: pwsh

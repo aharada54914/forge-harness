@@ -59,6 +59,7 @@ test('P8: excludedWorktreeInput matches an independent per-segment oracle (anywh
   property(t, path, segs => {
     const expected = excludedOracle(segs);
     assert.equal(excludedWorktreeInput(segs.join('/')), expected, segs.join('/'));
+    assert.equal(excludedWorktreeInput(join(...segs)), expected);
     seen.add(expected);
   }, { runs: 800 });
   assert.equal(seen.size, 2);
@@ -78,7 +79,17 @@ const WORK_FILES = ['src/a.ts', 'src/b.ts', 'src/nested/c.ts', 'README.md', '.fo
 const EXCLUDED_WRITES = ['.forge/evidence/new.json', '.forge/cache/c', '.forge/run/r.sock.json', '.forge/bin/forge-fast',
   '.forge/staged-plugins/p.json', 'changes/CHG-001/state.json', 'changes/CHG-001/.epochs/epoch-1.json', 'changes/CHG-001/reviews/r.json',
   'changes/CHG-001/transcript.jsonl', 'changes/CHG-001/trail-audit-input.json', 'changes/CHG-001/decisions.tsv', 'src/.env.local',
-  '.env', '.envrc', '.DS_Store', 'src/nested/.DS_Store'];
+  '.env', '.envrc', '.DS_Store', 'src/nested/.DS_Store', 'src/nested/.git/private'];
+
+function fixtureLink(target: string, link: string, type: 'dir' | 'file'): boolean {
+  try {
+    symlinkSync(target, link, type);
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') return false;
+    throw error;
+  }
+}
 
 type Mutation =
   | { kind: 'excluded'; path: string; body: string }
@@ -99,7 +110,7 @@ const mutation: Arbitrary<Mutation> = frequency<Mutation>(
     .map(([where, target]): Mutation => ({ kind: 'escape', where, target }))],
 );
 
-test('P8: excluded writes never move the fingerprint; every included byte, mode bit and directory does; reverting restores it', {skip: process.platform === 'win32'}, t => {
+test('P8: excluded writes never move the fingerprint; every included byte, mode bit and directory does; reverting restores it', t => {
   const { root } = repo(t, BASE_TREE);
   const outside = realpathSync(mkdtempSync(join(tmpdir(), 'forge-prop-outside-')));
   t.after(() => rmSync(outside, { recursive: true, force: true }));
@@ -139,6 +150,7 @@ test('P8: excluded writes never move the fingerprint; every included byte, mode 
           break;
         }
         case 'chmod': {
+          if (process.platform === 'win32') break;
           const file = join(root, m.path);
           const mode = statSync(file).mode & 0o777;
           chmodSync(file, mode ^ 0o100);
@@ -155,11 +167,12 @@ test('P8: excluded writes never move the fingerprint; every included byte, mode 
         }
         case 'alias': {
           const link = join(root, 'src', 'alias');
-          symlinkSync(join('..', m.target), link);
+          const type = statSync(join(root, m.target)).isDirectory() ? 'dir' : 'file';
+          if (!fixtureLink(join('..', m.target), link, type)) break;
           undo.push(() => rmSync(link));
           const relative = fp();
           rmSync(link);
-          symlinkSync(join(root, m.target), link);
+          symlinkSync(join(root, m.target), link, type);
           const absolute = fp();
           assert.notEqual(relative.digest, base.digest);
           assert.deepEqual(absolute, relative, 'symlink spelling is not an input');
@@ -170,7 +183,7 @@ test('P8: excluded writes never move the fingerprint; every included byte, mode 
           const link = join(dir, 'escape');
           const target = { outside: join(outside, 'secret.ts'), parent: '../../..', excluded: join(root, '.forge/evidence/verify.json'),
             dangling: join(root, 'src/missing.ts') }[m.target];
-          symlinkSync(target, link);
+          if (!fixtureLink(target, link, m.target === 'parent' ? 'dir' : 'file')) break;
           undo.push(() => rmSync(link));
           const code = m.where === 'src' ? 'EXTERNAL_WORKTREE_SYMLINK' : 'EXTERNAL_DEPENDENCY_DIRECTORY';
           assert.throws(() => worktreeFingerprint(root, true), { code });
@@ -195,34 +208,39 @@ const treeCase = record({
     stringOf(LOWER + ' \n', { maxLength: 30 })), { minLength: 1, maxLength: 6 }),
   links: array(tuple(bool(), int(0, 5)), { maxLength: 3 }),
   dirty: array(int(0, 5), { maxLength: 3 }),
-  excluded: array(elements(...EXCLUDED_WRITES), { maxLength: 3 }),
   executable: array(int(0, 5), { maxLength: 2 }),
 });
 
-test('P8: the verification copy reproduces the exact fingerprint, unstaged edits and symlinks, and never the excluded paths', {skip: process.platform === 'win32'}, async t => {
+test('P8: the verification copy reproduces the exact fingerprint, unstaged edits and symlinks, and never the excluded paths', async t => {
   await propertyAsync(t, treeCase, async c => {
     const files: Record<string, string> = {};
-    c.files.forEach(([dir, name, body]) => { files[`${dir}/${name}.ts`] = body; });
+    c.files.forEach(([dir, name, body]) => { files[`${dir}/file-${name}.ts`] = body; });
     const names = Object.keys(files);
     const { root, git } = repo(t, files, 'forge-prop-copy-');
     const head = git('rev-parse', 'HEAD');
+    const links = new Map<string, string>();
     c.links.forEach(([absolute, i], k) => {
-      const target = names[i % names.length];
+      const file = names[i % names.length];
+      const directory = k % 2 === 1;
+      const target = directory ? dirname(file) : file;
       mkdirSync(join(root, 'tests'), { recursive: true });
-      symlinkSync(absolute ? join(root, target) : join('..', target), join(root, 'tests/link-' + k));
+      const name = 'tests/link-' + k;
+      if (fixtureLink(absolute ? join(root, target) : join('..', target), join(root, name), directory ? 'dir' : 'file')) {
+        links.set(name, target);
+      }
     });
     c.dirty.forEach(i => writeFileSync(join(root, names[i % names.length]), 'dirty ' + i));
-    c.executable.forEach(i => chmodSync(join(root, names[i % names.length]), 0o755));
-    c.excluded.forEach(p => write(root, p, 'excluded'));
+    if (process.platform !== 'win32') c.executable.forEach(i => chmodSync(join(root, names[i % names.length]), 0o755));
+    EXCLUDED_WRITES.forEach(p => write(root, p, 'excluded'));
     const original = worktreeFingerprint(root, true);
     await inVerificationCopy(root, head, async cwd => {
       assert.deepEqual(worktreeFingerprint(cwd, true), original);
-      for (const p of c.excluded) assert.equal(existsSync(join(cwd, p)), false, 'excluded path copied: ' + p);
+      for (const p of ['.git', ...EXCLUDED_WRITES]) assert.equal(existsSync(join(cwd, p)), false, 'excluded path copied: ' + p);
       for (const name of names) assert.equal(readFileSync(join(cwd, name), 'utf8'), readFileSync(join(root, name), 'utf8'));
-      for (const [k] of c.links.entries()) {
-        const link = join(cwd, 'tests/link-' + k);
+      for (const [name, target] of links) {
+        const link = join(cwd, name);
         assert.ok(lstatSync(link).isSymbolicLink());
-        assert.ok(realpathSync(link).startsWith(cwd + '/'), 'links are relocated into the copy');
+        assert.equal(realpathSync(link), join(cwd, target), 'links are relocated into the copy');
       }
     });
   }, { runs: 12 });
