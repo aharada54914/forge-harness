@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -32,6 +32,18 @@ test('ordinary local toolchain and Git commands are allowed', t => {
     'git rev-parse HEAD', 'node -e "console.log(process.version)"', 'cd ' + join(cwd, 'src') + ' && git status --short',
     'node --test tests/order.test.ts', 'echo "test(\'more\', () => {});" >> tests/order.test.ts',
   ]) assert.equal(bash(cwd, command), 'ALLOW', command);
+});
+
+test('cd through a short-name alias uses the canonical project boundary', t => {
+  const cwd = project(t);
+  const aliases = mkdtempSync(join(tmpdir(), 'forge-hook-alias-'));
+  t.after(() => rmSync(aliases, {recursive:true, force:true}));
+  const alias = join(aliases, 'RUNNER~1');
+  symlinkSync(cwd, alias, 'junction');
+  assert.equal(bash(cwd, 'cd ' + join(alias, 'src') + ' && git status --short'), 'ALLOW');
+  assert.equal(bash(cwd, 'cd ' + join(alias, '.forge') + ' && touch new-file'), 'CONTROL_PLANE_TAMPERING');
+  symlinkSync(aliases, join(cwd, 'outside'), 'junction');
+  assert.equal(bash(cwd, 'cd ' + join(alias, 'outside') + ' && git status --short'), 'HOOK_FAIL_CLOSED');
 });
 
 test('toolchain commands still cannot reach the control plane or cross a one-way door', t => {

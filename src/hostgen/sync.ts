@@ -3,7 +3,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { buildNativeFastClient } from '../daemon/build-fast-client.ts';
@@ -154,12 +154,14 @@ const psLaunch = (script: string, host: HostKey, cwd?: string): string =>
   (cwd ? psQuote(cwd) : '(Get-Location).Path') + '; exit $LASTEXITCODE';
 const winCommand = (ps: string): string => `powershell.exe -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(ps, 'utf16le').toString('base64')}`;
 
-const launch = (host: HostKey, fastBin: string | undefined, target: string): Launch => {
-  const entry = join(target, ENTRY);
+const launch = (host: HostKey, fastBin: string | undefined, target: string, selfHosted: boolean): Launch => {
+  const paths = posixPath.isAbsolute(target) ? posixPath : win32;
+  const entry = paths.join(target, ENTRY);
   const command = fastBin ?? process.execPath;
   const args = [...(fastBin ? ['hook'] : [NODE_FLAG, entry]), '--host', host, '--cwd', target];
   return {
-    posix: [command, ...args].map(shQuote).join(' '),
+    // Committed self-host registrations must also reproduce across Node installation paths.
+    posix: [selfHosted && !fastBin ? 'node' : command, ...args].map(shQuote).join(' '),
     powershell: `& node '${ENTRY}' --host ${host} --cwd .; exit $LASTEXITCODE`,
     claude: { command, args },
   };
@@ -196,15 +198,15 @@ const copilotHooks = (posixCmd: string, ps: string): string =>
 const antigravityHooks = (posixCmd: string): string =>
   json({ 'forge-guard': { enabled: true, PreToolUse: [{ matcher: '.*', command: posixCmd, timeout: 10, _forgeManaged: true }] } });
 
-const HOOK_FILES: Record<HostKey, string> = {
+export const HOOK_FILES: Readonly<Record<HostKey, string>> = {
   'claude-code': '.claude/settings.json', codex: '.codex/hooks.json', copilot: '.github/hooks/forge-hooks.json', antigravity: '.agents/hooks.json',
 };
-function hookRegistration(host: HostKey, l: Launch): JsonMap {
+function hookRegistration(host: HostKey, l: Launch, windows: boolean): JsonMap {
   switch (host) {
-    case 'claude-code': return { hooks: { PreToolUse: [{ matcher: CLAUDE_MATCHER, hooks: [{ type: 'command', command: process.platform === 'win32' ? winCommand(l.powershell) : l.posix, onFailure: 'block', timeout: 10, _forgeManaged: true }] }] } };
+    case 'claude-code': return { hooks: { PreToolUse: [{ matcher: CLAUDE_MATCHER, hooks: [{ type: 'command', command: windows ? winCommand(l.powershell) : l.posix, onFailure: 'block', timeout: 10, _forgeManaged: true }] }] } };
     case 'codex': return JSON.parse(codexHooks(l.posix, l.powershell));
     case 'copilot': return JSON.parse(copilotHooks(l.posix, l.powershell));
-    case 'antigravity': return JSON.parse(antigravityHooks(process.platform === 'win32' ? winCommand(l.powershell) : l.posix));
+    case 'antigravity': return JSON.parse(antigravityHooks(windows ? winCommand(l.powershell) : l.posix));
   }
 }
 function mergeHooks(existing: string | null, host: HostKey, generated: JsonMap): string {
@@ -228,7 +230,13 @@ function mergeHooks(existing: string | null, host: HostKey, generated: JsonMap):
   return json({ ...base, ...generated, [group]: { ...bucket, ...built, [event]: [...built[event] as unknown[], ...preserved] } });
 }
 
-const entryMjs = (harnessRel: string, hookSha: string, plugin = false, native?: { path: string; sha: string }): string => `#!/usr/bin/env node
+/** Render a registration for its installation path, independent of the OS doing the comparison. */
+export function renderHookFile(host: HostKey, target: string, fastBin: string | undefined, selfHosted: boolean, existing: string | null): string {
+  const launcher = launch(host, fastBin, target, selfHosted);
+  return mergeHooks(existing, host, hookRegistration(host, launcher, !posixPath.isAbsolute(target)));
+}
+
+export const entryMjs = (harnessRel: string, hookSha: string, plugin = false, native?: { path: string; sha: string }): string => `#!/usr/bin/env node
 // ${GENERATED_NOTE}
 // Verify the installed hook digest before running the CLI in this repository.
 // Any failure denies the tool call (fail-closed); Antigravity always exits 0 with a JSON decision.
@@ -475,7 +483,7 @@ const buildPlan = (target: string, harness: string, opts: SyncOptions): Plan => 
     opts.watchInput?.(join(target, rel));
     const before = readIfExists(targetFile(target, rel));
     hookInputs.set(rel, before);
-    files.set(rel, mergeHooks(before, host, hookRegistration(host, launch(host, fastBin, target))));
+    files.set(rel, renderHookFile(host, target, fastBin, target === harness, before));
   }
 
   const agents = agentsMd(manifest);
@@ -530,8 +538,8 @@ export function verifyHookRegistration(targetRoot: string, host: HostKey): void 
   const group = host === 'antigravity' ? 'forge-guard' : 'hooks';
   const event = host === 'copilot' ? 'preToolUse' : 'PreToolUse';
   const config = mapping(registered[group]);
-  const launcher = launch(host, fast, target);
-  const required = hookRegistration(host, launcher);
+  const launcher = launch(host, fast, target, target === harness);
+  const required = hookRegistration(host, launcher, process.platform === 'win32');
   if (registered.disableAllHooks === true || (host === 'antigravity' && config.enabled !== true) ||
       !Array.isArray(config[event]) || json(config[event][0]) !== json((mapping(required[group])[event] as unknown[])[0]))
     throw new Error('expected active Forge hook registration is missing or changed');

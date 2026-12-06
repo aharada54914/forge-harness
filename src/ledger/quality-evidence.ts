@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, lstatSync, readdirSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, lstatSync, readdirSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { ForgeError, type WorkflowRun, type WorkflowState } from '../contracts.ts';
-import { git, gitHead, readYamlFile, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
+import { cmpCodeUnit, git, gitHead, readYamlFile, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { requiredGateReceipts } from '../pure/transitions.ts';
-import { withVerificationMetadata, computeDependencyDigest, excludedWorktreeInput, inputSymlinkTarget, computeWorktreeStateDigest } from './worktree-digest.ts';
+import { withVerificationMetadata, computeDependencyDigest, excludedWorktreeInput, toPosix, inputSymlinkTarget, computeWorktreeStateDigest } from './worktree-digest.ts';
 import { verifiedCalibration } from './gate-calibration.ts';
 import { modelFamily } from '../pure/model-family.ts';
 
@@ -15,8 +15,8 @@ function blocked(code: string, detail: string): never { throw new ForgeError(cod
 
 function local(root: string, name: string) {
   const path = resolve(root, name);
-  if (!path.startsWith(realpathSync(root) + sep) || realpathSync(path) !== path ||
-      relative(root, path).split(sep).some(p => p.startsWith('.env'))) {
+  if (!path.startsWith(realpathSync.native(root) + sep) || realpathSync.native(path) !== path ||
+      toPosix(relative(root, path)).split('/').some(p => p.startsWith('.env'))) {
     blocked('INVALID_REVIEW_INPUT', name);
   }
   return path;
@@ -33,10 +33,12 @@ export function reviewInputs(root: string, run: WorkflowRun, phase: string) {
     files.add(file);
   }
   if (existsSync(join(root, 'domain/domain.yaml'))) files.add(local(root, 'domain/domain.yaml'));
+  const inputs = [...files]
+    .map(file => [toPosix(relative(root, file)), sha256File(file)] as const)
+    .sort((a, b) => cmpCodeUnit(a[0], b[0]));
   const digest = jcsSha256({run_id:run.run_id, phase, head:gitHead(root),
-    tree: git(root, ['rev-parse', 'HEAD^{tree}']).out,
-    files:[...files].sort().map(file => [relative(root, file), sha256File(file)])});
-  return {digest, files};
+    tree: git(root, ['rev-parse', 'HEAD^{tree}']).out, files:inputs});
+  return {digest, files:new Set(inputs.map(([path]) => resolve(root, path)))};
 }
 
 export function reviewerRoles(run: WorkflowRun, phase: string) {
@@ -109,17 +111,17 @@ export function requireIndependentEvaluations(root: string, run: WorkflowRun) {
 
 /** Copy only inputs in the fingerprint, relocating every alias to its canonical target in this copy. */
 export function copyWorkingInputs(root: string, copyRoot: string, installedOnly = false) {
-  root = realpathSync(root);
-  copyRoot = realpathSync(copyRoot);
+  root = realpathSync.native(root);
+  copyRoot = realpathSync.native(copyRoot);
   function copy(prefix: string, copying: boolean) {
     for (const entry of readdirSync(join(root, prefix), {withFileTypes:true})) {
-      const rel = join(prefix, entry.name);
+      const rel = posix.join(prefix, entry.name);
       if (excludedWorktreeInput(rel)) continue;
       const input = join(root, rel), out = join(copyRoot, rel);
       const install = copying || entry.name === 'node_modules';
       if (!install) {
         if (entry.isDirectory() && existsSync(out)) {
-          if (realpathSync(out) !== out) blocked('EXTERNAL_DEPENDENCY_DIRECTORY', rel);
+          if (realpathSync.native(out) !== out) blocked('EXTERNAL_DEPENDENCY_DIRECTORY', rel);
           copy(rel, false);
         }
         continue;
@@ -140,7 +142,9 @@ export function copyWorkingInputs(root: string, copyRoot: string, installedOnly 
         if (entry.isFile()) copyFileSync(input, out);
         else if (entry.isSymbolicLink()) {
           const target = join(copyRoot, inputSymlinkTarget(root, rel));
-          symlinkSync(relative(dirname(out), target) || '.', out);
+          // Windows needs the target type even when the copy has not reached it yet.
+          const type = process.platform === 'win32' && statSync(input).isDirectory() ? 'dir' : 'file';
+          symlinkSync(relative(dirname(out), target) || '.', out, type);
         } else blocked('UNSUPPORTED_WORKTREE_ENTRY', rel);
       }
     }
@@ -189,20 +193,20 @@ function verificationGit(root: string, dest: string, head: string) {
     return;
   }
   const objects = join(source,'objects');
-  if (realpathSync(objects) !== objects) blocked('INVALID_OBJECT_DIRECTORY',objects);
+  if (realpathSync.native(objects) !== objects) blocked('INVALID_OBJECT_DIRECTORY',objects);
   mkdirSync(join(dest,'objects/info'),{recursive:true});
   mkdirSync(join(dest,'refs'),{recursive:true});
   for (const name of ['HEAD','index','packed-refs','refs']) {
     const from = join(source,name);
     if (existsSync(from)) cpSync(from,join(dest,name),{recursive:true,verbatimSymlinks:true});
   }
-  writeFileSync(join(dest,'objects/info/alternates'),objects+'\n');
+  writeFileSync(join(dest,'objects/info/alternates'),toPosix(objects)+'\n');
 }
 
 /** Give tests a writable copy of the current inputs, including unstaged edits and deletions. */
 export async function inVerificationCopy<T>(root: string, head: string, fn: (cwd: string) => Promise<T>) {
-  root = realpathSync(root);
-  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'forge-verify-')));
+  root = realpathSync.native(root);
+  const outer = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-verify-')));
   const cwd = join(outer,'work'), gitDir = join(outer,'git');
   try {
     mkdirSync(cwd);
@@ -226,7 +230,7 @@ export function saveQualityReceipt(root: string, run: WorkflowRun | undefined, n
   const receipt = {...body, evidence_sha256:jcsSha256(body)};
   const dir = run ? join(root,'changes',run.change_id,'evidence') : join(root,'.forge/evidence');
   mkdirSync(dir,{recursive:true});
-  if (realpathSync(dir) !== join(realpathSync(root),relative(root,dir))) blocked('INVALID_EVIDENCE_PATH',dir);
+  if (realpathSync.native(dir) !== join(realpathSync.native(root),relative(root,dir))) blocked('INVALID_EVIDENCE_PATH',dir);
   writeAtomic(join(dir,(!run && name === 'verify' ? 'last-verify' : name)+'.json'),JSON.stringify(receipt)+'\n');
   return receipt;
 }

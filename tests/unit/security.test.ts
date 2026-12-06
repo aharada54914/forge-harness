@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { stagePeerRuntime } from '../../src/daemon/peer-credentials.ts';
 import { runSandboxedCommand, seatbeltActive } from '../../src/packs/support.ts';
+import { validBrokerSocket } from '../../src/packs/seatbelt-broker.ts';
 import { planAndValidateCloud } from '../../src/packs/cloud.ts';
 import { runIsolationPreflight, scanAntiAlibi } from '../../src/security/hook-guard.ts';
 import { activeWaiver, executableCode, snippetSha256, waiverErrors } from '../../src/security/anti-alibi.ts';
 import { hasWaiverReview } from '../../src/security/waiver-review.ts';
 import { jcsSha256, sha256Hex } from '../../src/pure/jcs.ts';
 import { harness, put, reviewSigner, reviewTrust, schema, tempRepo } from './fixtures.ts';
+
+const BOUNDARY_UNAVAILABLE = 'ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed';
 
 function signWaiver(t: TestContext, root: string, waiver: {approved_by: string}, teams: string[] = [], fields: Record<string, unknown> = {}) {
   const role = 'github-pr-review';
@@ -53,10 +57,11 @@ test('kernel sandbox permits a native write inside the worktree and denies a sib
     const protectedFile = join(nested, '.env.fixture');
     writeFileSync(protectedFile, 'synthetic sandbox fixture');
     const protectedRead = await runSandboxedCommand(['/usr/bin/wc', '-c', protectedFile], {cwd, requireOsSandbox: true});
-    if (process.platform === 'linux') {
-      assert.equal(protectedRead.exitCode, 0, protectedRead.stderr);
+    if (process.platform === 'linux' && protectedRead.exitCode === 0) {
+      // Some kernels allow reading the empty /dev/null bind; nodev mounts deny the open.
       assert.match(protectedRead.stdout.trimStart(), /^0\s/);
     } else {
+      assert.equal(protectedRead.stdout, '');
       assert.notEqual(protectedRead.exitCode, 0);
       assert.match(protectedRead.stderr, /permitted|denied/i);
     }
@@ -82,7 +87,9 @@ test('Seatbelt shuts down a background daemon before removing its scratch', {ski
   assert.equal(existsSync(join(cwd,'.forge/run/socket.path')),false);
 });
 
-test('nested Seatbelt retains outer file masks, denied writes and disabled IP loopback', {skip:process.platform !== 'darwin'}, async t => {
+test('nested sandboxes retain outer file masks, denied writes and disabled IP loopback', {
+  skip:process.platform !== 'darwin' && !(process.platform === 'linux' && existsSync('/usr/bin/bwrap')),
+}, async t => {
   const root = tempRepo(t);
   put(root, '.forge/cache/private', 'synthetic runtime input');
   put(root, 'nested.mjs', [
@@ -90,6 +97,7 @@ test('nested Seatbelt retains outer file masks, denied writes and disabled IP lo
     "import {join} from 'node:path';",
     "import {runSandboxedCommand as run} from " + JSON.stringify(join(harness, 'src/packs/support.ts')) + ";",
     "const root = process.cwd(), work = process.env.TMPDIR;",
+    "if (process.platform === 'linux') assert.equal(process.permission.has('fs.read', '/usr/bin/bwrap'), false);",
     "await assert.rejects(run(['/usr/bin/true'], {cwd:root}), {code:'SANDBOX_UNAVAILABLE'});",
     "const opts = {cwd:work, allowedReadDirs:[root], allowLocalhost:true};",
     "assert.equal((await run(['/usr/bin/touch','permitted'],opts)).exitCode,0);",
@@ -103,6 +111,86 @@ test('nested Seatbelt retains outer file masks, denied writes and disabled IP lo
   const result = await runSandboxedCommand([process.execPath, 'nested.mjs'], {cwd:root, allowedReadDirs:[harness],
     readOnlyWorktree:true, isolatedInputs:true, denyLoopback:true});
   assert.equal(result.exitCode,0,result.stderr);
+});
+
+test('Linux mask checker refuses an unexpected mounted inode before running the command', {skip:process.platform !== 'linux'}, async t => {
+  const peer = stagePeerRuntime()!;
+  t.after(() => peer.close());
+  const dir = tempRepo(t), marker = join(dir, 'ran'), mask = put(dir, 'mask', '');
+  const st = statSync(mask, {bigint:true});
+  const check = (...specs: string[]) => spawnSync(join(peer.dir, 'forge-peercred-check'),
+    [...specs.flatMap(spec => ['--verify-mask', spec]), '--', '/usr/bin/touch', marker], {encoding:'utf8'});
+  symlinkSync(dir, join(dir, 'alias'));
+  for (const spec of [`${st.dev}:${st.ino + 1n}:f:${mask}`, `${st.dev}:${st.ino}:d:${mask}`, `${st.dev}:${st.ino}:f:${join(dir, 'alias/mask')}`]) {
+    const refused = check(spec);
+    assert.equal(refused.status, 95, spec);
+    assert.equal(refused.stderr, 'FORGE_MASK_IDENTITY_MISMATCH\n');
+    assert.equal(existsSync(marker), false);
+  }
+  if (process.getuid!() !== 0) {
+    const sealed = join(dir, 'sealed');
+    put(sealed, 'inner', '');
+    const seal = statSync(sealed, {bigint:true});
+    chmodSync(sealed, 0);
+    try {
+      assert.equal(check(`0:0:f:${join(sealed, 'inner')}`).status, 95);
+      assert.equal(check(`${seal.dev}:${seal.ino}:d:${sealed}`, `0:0:f:${join(sealed, 'inner')}`).status, 0);
+    } finally { chmodSync(sealed, 0o700); }
+    rmSync(marker);
+  }
+  const accepted = check(`${st.dev}:${st.ino}:f:${mask}`);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(existsSync(marker), true);
+  if (existsSync('/usr/bin/bwrap')) {
+    const forged = ['/bin/sh', '-c', 'echo FORGE_MASK_IDENTITY_MISMATCH >&2; exit 95'];
+    await assert.rejects(runSandboxedCommand(forged, {cwd:dir, requireOsSandbox:true}), {code:'SANDBOX_UNAVAILABLE', exitCode:2});
+  }
+});
+
+test('Linux isolation preflight refuses bwrap without descriptor binds', {
+  skip:process.platform !== 'linux' || !existsSync('/usr/bin/bwrap') || process.env.FORGE_OS_SANDBOX_ACTIVE === '1',
+}, t => {
+  const cwd = tempRepo(t);
+  const mock = put(tempRepo(t), 'old-bwrap.mjs', [
+    "import cp from 'node:child_process'; import {syncBuiltinESMExports} from 'node:module';",
+    "const spawn = cp.spawnSync; cp.spawnSync = (exe,args,opts) => {",
+    "  const option = process.env.OLD_BWRAP && exe === '/usr/bin/bwrap' && args.includes(process.env.OLD_BWRAP);",
+    "  return option ? {status:1,stdout:'',stderr:'bwrap: Unknown option ' + process.env.OLD_BWRAP} : spawn(exe,args,opts); };",
+    "syncBuiltinESMExports();",
+  ].join('\n'));
+  const probe = 'import {runIsolationPreflight} from ' + JSON.stringify(join(harness, 'src/security/hook-guard.ts')) +
+    '; console.log(JSON.stringify(runIsolationPreflight(process.cwd(), {}, true).issues));';
+  const unavailable = (flag: string) => {
+    const child = spawnSync(process.execPath, ['--import', mock, '--input-type=module', '-e', probe],
+      {cwd, encoding:'utf8', env:{PATH:process.env.PATH, HOME:process.env.HOME, ...(flag ? {OLD_BWRAP:flag} : {})}});
+    assert.equal(child.status, 0, child.stderr);
+    return JSON.parse(child.stdout).includes(BOUNDARY_UNAVAILABLE);
+  };
+  assert.equal(unavailable(''), false);
+  assert.equal(unavailable('--bind-fd'), true);
+  assert.equal(unavailable('--ro-bind-fd'), true);
+});
+
+test('Linux isolation preflight verifies live inherited broker enforcement', {
+  skip:process.platform !== 'linux' || !existsSync('/usr/bin/bwrap') || process.env.FORGE_OS_SANDBOX_ACTIVE === '1',
+}, async t => {
+  const cwd = tempRepo(t);
+  const dir = realpathSync(mkdtempSync('/tmp/fg-dead-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  chmodSync(dir, 0o700);
+  const deadSock = join(dir, 'b.sock');
+  const listen = "const [file] = process.argv.slice(1); require('net').createServer().listen(file, () => {" +
+    " require('fs').chmodSync(file, 0o600); process.exit(0); });";
+  assert.equal(spawnSync(process.execPath, ['-e', listen, deadSock]).status, 0);
+  assert.equal(validBrokerSocket(deadSock), true);
+  const issues = (env: NodeJS.ProcessEnv) => runIsolationPreflight(cwd, env, true).issues;
+  assert.ok(issues({FORGE_OS_SANDBOX_ACTIVE:'1', FORGE_SANDBOX_BROKER_SOCK:deadSock}).includes(BOUNDARY_UNAVAILABLE));
+  assert.ok(issues({FORGE_OS_SANDBOX_ACTIVE:'1'}).includes(BOUNDARY_UNAVAILABLE));
+  const inner = 'import {runIsolationPreflight} from ' + JSON.stringify(join(harness, 'src/security/hook-guard.ts')) +
+    '; console.log(JSON.stringify(runIsolationPreflight(process.cwd(), process.env, true).issues));';
+  const live = await runSandboxedCommand([process.execPath, '--input-type=module', '-e', inner], {cwd, requireOsSandbox:true});
+  assert.equal(live.exitCode, 0, live.stderr);
+  assert.equal(JSON.parse(live.stdout).includes(BOUNDARY_UNAVAILABLE), false, live.stdout);
 });
 
 test('cloud validation isolates the project synth executable and preserves its verified output', async t => {

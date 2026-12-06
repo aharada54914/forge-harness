@@ -16,7 +16,8 @@ const excludedPaths = [
 ].join('|');
 const scopePattern = '(' + excludedPaths + ')(/|$)';
 const excluded = new RegExp('^' + scopePattern);
-export const excludedWorktreeInput = (rel: string) => excluded.test(rel);
+export const toPosix = (p: string): string => p.split(path.sep).join('/');
+export const excludedWorktreeInput = (rel: string) => excluded.test(toPosix(rel));
 
 export function seatbeltInputMask(root: string): string {
   return '(deny file-read-data (regex (string-append "^" (regex-quote ' + JSON.stringify(root) + ') #"/' + scopePattern + '")))';
@@ -27,7 +28,11 @@ type HashCache = {entries: Map<string, FileStamp & {sha256: string}>; limit: num
 const fileHashes: HashCache = {entries: new Map(), limit: 8192};
 const dependencyHashes: HashCache = {entries: new Map(), limit: 262144};
 
+const cacheCutoff = () => BigInt(Date.now() - 2000) * 1_000_000n;
+
 function contentHash(file: string, stat: fs.BigIntStats, cache = fileHashes) {
+  // Multiple writes can share a kernel timestamp tick. Cache only settled inode stamps.
+  if (stat.ctimeNs >= cacheCutoff()) return sha256Hex(fs.readFileSync(file));
   const cached = cache.entries.get(file);
   if (cached && cached.dev === stat.dev && cached.ino === stat.ino && cached.mode === stat.mode &&
       cached.size === stat.size && cached.mtimeNs === stat.mtimeNs && cached.ctimeNs === stat.ctimeNs) return cached.sha256;
@@ -51,9 +56,9 @@ const LOCKFILES = ['Cargo.lock', 'Gemfile.lock', 'Pipfile.lock', 'bun.lock', 'bu
 export function inputSymlinkTarget(root: string, rel: string): string {
   const code = rel.split('/').includes('node_modules') ? 'EXTERNAL_DEPENDENCY_DIRECTORY' : 'EXTERNAL_WORKTREE_SYMLINK';
   let target: string;
-  try { target = path.relative(root, fs.realpathSync.native(path.join(root, rel))); }
+  try { target = toPosix(path.relative(root, fs.realpathSync.native(path.join(root, rel)))); }
   catch { throw new ForgeError(code, EXIT_CODES.BLOCKED, rel); }
-  if (target === '..' || target.startsWith('..' + path.sep) || path.isAbsolute(target) || excludedWorktreeInput(target)) {
+  if (target === '..' || target.startsWith('../') || path.isAbsolute(target) || excludedWorktreeInput(target)) {
     throw new ForgeError(code, EXIT_CODES.BLOCKED, rel);
   }
   return target;
@@ -71,7 +76,7 @@ function fingerprintTarget(root: string, rel: string, result: Rows) {
   const stat = fs.lstatSync(file, {bigint:true});
   if (stat.isDirectory()) {
     result.entries.push(JSON.stringify(['target', rel, 'directory', Number(stat.mode & 0o777n)]));
-    for (const name of fs.readdirSync(file)) fingerprintTarget(root, path.join(rel, name), result);
+    for (const name of fs.readdirSync(file)) fingerprintTarget(root, path.posix.join(rel, name), result);
   } else if (stat.isSymbolicLink()) {
     const target = inputSymlinkTarget(root, rel);
     result.entries.push(JSON.stringify(['target', rel, 'link', target]));
@@ -95,7 +100,7 @@ function unchangedInputs(inputs: ObservedInputs) {
 
 function scanTree(root: string, dir: string, prefix: string, work?: Rows, deps?: Rows, insideModules = false, observed?: ObservedInputs) {
   for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
-    const rel = prefix + entry.name;
+    const rel = path.posix.join(prefix, entry.name);
     if (excludedWorktreeInput(rel)) continue;
     const file = path.join(dir, entry.name);
     const modules = insideModules || entry.name === 'node_modules';
@@ -113,7 +118,7 @@ function scanTree(root: string, dir: string, prefix: string, work?: Rows, deps?:
         workRows?.entries.push(row);
         depRows?.entries.push(row);
       }
-      scanTree(root, file, rel + '/', workRows, deps, modules, observed);
+      scanTree(root, file, rel, workRows, deps, modules, observed);
       continue;
     }
     if (!workRows && !depRows) continue;
@@ -156,7 +161,7 @@ export function computeDependencyDigest(repoRoot: string): string {
 const verificationMetadata = new Map<string,string>();
 export async function withVerificationMetadata<T>(cwd: string, dir: string, fn: (cwd: string) => Promise<T>) {
   const root = fs.realpathSync.native(cwd);
-  verificationMetadata.set(root,dir);
+  verificationMetadata.set(root,fs.realpathSync.native(dir));
   try { return await fn(root); } finally { verificationMetadata.delete(root); }
 }
 
@@ -172,7 +177,7 @@ export function worktreeFingerprint(cwd: string, includeDependencies = false) {
     root:copy, dir:privateDir, linked:false,
     head:() => execFileSync('git',['--git-dir',privateDir,'--work-tree',copy,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),
   } : gitWorktree(copy);
-  const indexPath = linked ? execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim() : path.join(dir, 'index');
+  const indexPath = linked ? path.resolve(execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim()) : path.join(dir, 'index');
   const indexHash = () => {
     const stat = fs.lstatSync(indexPath, {bigint:true, throwIfNoEntry:false});
     if (!stat) return 'absent';
@@ -186,13 +191,14 @@ export function worktreeFingerprint(cwd: string, includeDependencies = false) {
     const prior = includeDependencies && snapshots.get(root);
     if (prior && prior.result.head === headSha && prior.index === index && unchangedInputs(prior.inputs) &&
         headSha === head() && index === indexHash()) return {...prior.result};
+    const cutoff = cacheCutoff();
     const work = rows(), deps = includeDependencies ? rows() : undefined;
     const observed: ObservedInputs | undefined = includeDependencies ? new Map([[root,{stat:fs.lstatSync(root,{bigint:true})}]]) : undefined;
     scanTree(root, root, '', work, deps, false, observed);
     if (headSha === head() && index === indexHash() && (!observed || unchangedInputs(observed))) {
       const result = {head:headSha, digest:sha256Hex([headSha,index,...work.entries.sort()].join('\n')),
         dependencyDigest:deps && hashRows(deps)};
-      if (observed) {
+      if (observed && [...observed.values()].every(({stat}) => stat.ctimeNs < cutoff)) {
         if (!snapshots.has(root) && snapshots.size >= 2) snapshots.delete(snapshots.keys().next().value!);
         snapshots.set(root,{index,result,inputs:observed});
       }

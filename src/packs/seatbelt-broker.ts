@@ -92,7 +92,7 @@ export function validBrokerSocket(file: string): boolean {
 }
 
 export async function requestNestedCommand(file: string, req: NestedCommand): Promise<CmdResult> {
-  if (!validBrokerSocket(file)) throw unavailable('Invalid Seatbelt broker socket.');
+  if (!validBrokerSocket(file)) throw unavailable('Invalid sandbox broker socket.');
   const socket = createConnection({path:file, allowHalfOpen:true});
   socket.setTimeout((req.opts.timeoutMs ?? 600000) + 10000, () => socket.destroy(unavailable('Broker connection timed out.')));
   try {
@@ -102,6 +102,6 @@ export async function requestNestedCommand(file: string, req: NestedCommand): Pr
     const reply = await receive(socket, responseLimit) as {result?: CmdResult};
     if (!reply?.result) throw unavailable('The parent refused this nested command.');
     return reply.result;
-  } catch { throw unavailable('Seatbelt broker unavailable or request refused.'); }
+  } catch { throw unavailable('Sandbox broker unavailable or request refused.'); }
   finally { socket.destroy(); }
 }

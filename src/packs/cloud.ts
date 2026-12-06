@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { canonicalizeJcs } from '../pure/jcs.ts';
 import {
   authenticatedReceipt,
+  cmpCodeUnit,
   tokenize,
   finding,
   git,
@@ -432,7 +433,9 @@ const synth = async (repoRoot: string, intent: CloudIntent): Promise<SynthOutcom
 };
 
 const inputArtifacts = (repoRoot: string, intentPath: string, files: string[], synthOutputs: readonly string[]): CloudReceipt['input_artifacts'] =>
-  [...new Set([intentPath, ...files, ...synthOutputs])].sort().map((p) => ({ path: rel(repoRoot, p), sha256: sha256File(p) }));
+  [...new Set([intentPath, ...files, ...synthOutputs])]
+    .map(p => ({ path: rel(repoRoot, p), sha256: sha256File(p) }))
+    .sort((a, b) => cmpCodeUnit(a.path, b.path));
 
 const dependencyLock = (repoRoot: string, intent: CloudIntent, files: readonly string[]): { sha: string; found: number } => {
   const locks = files.filter((p) => LOCKFILES.some((l) => basename(p) === l));

@@ -14,7 +14,7 @@ import { elements, property, record } from './shrinking-pbt.ts';
 
 const ROLE = 'github-pr-review';
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'f@localhost', GIT_COMMITTER_NAME: 'Fixture',
-  GIT_COMMITTER_EMAIL: 'f@localhost', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  GIT_COMMITTER_EMAIL: 'f@localhost', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
 
 type Node = 'R' | 'B' | 'P1' | 'P2' | 'M1' | 'U';
 const PARENT: Record<Node, Node | null> = { R: null, B: 'R', P1: 'B', P2: 'P1', M1: 'B', U: null };
@@ -33,8 +33,9 @@ const topology = record({
 test('P7: a waiver review binds only when the signed base is the merge-base of the approved commit and every target tip', t => {
   reviewTrust(t);
   const root = tempRepo(t);
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: GIT_ENV }).trim();
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', input: '', env: GIT_ENV }).trim();
   git('init', '-qb', 'main');
+  git('config', 'core.autocrlf', 'false');
   const signer = reviewSigner(t, root);
   const sign = (waiver: { approved_by: string }, fields: Record<string, unknown>) => {
     const review = { role: ROLE, mechanism: ROLE, pr_number: 42, review_id: 712, approver: waiver.approved_by, approver_teams: [],
@@ -48,7 +49,7 @@ test('P7: a waiver review binds only when the signed base is the merge-base of t
   put(root, 'CODEOWNERS', policy);
   git('add', 'CODEOWNERS');
   const owned = git('write-tree');
-  const empty = git('hash-object', '-t', 'tree', '-w', '/dev/null');
+  const empty = git('mktree');
   const sha = {} as Record<Node, string>;
   const commit = (tree: string, message: string, parent?: string) =>
     git('commit-tree', tree, '-m', message, ...(parent ? ['-p', parent] : []));

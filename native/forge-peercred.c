@@ -23,9 +23,21 @@ static napi_value peer_uid(napi_env env, napi_callback_info info) {
     return napi_create_int64(env, uid, &result) == 0 ? result : NULL;
 }
 
+#ifdef __APPLE__
+static napi_value seatbelt_active(napi_env env, napi_callback_info info) {
+    (void)info;
+    napi_value result;
+    return napi_create_int64(env, forge_seatbelt_active(), &result) == 0 ? result : NULL;
+}
+#endif
+
 napi_value napi_register_module_v1(napi_env env, napi_value exports) {
     napi_value function;
     if (napi_create_function(env, "peerUid", 7, peer_uid, NULL, &function) ||
         napi_set_named_property(env, exports, "peerUid", function)) return NULL;
+#ifdef __APPLE__
+    if (napi_create_function(env, "seatbeltActive", 14, seatbelt_active, NULL, &function) ||
+        napi_set_named_property(env, exports, "seatbeltActive", function)) return NULL;
+#endif
     return exports;
 }

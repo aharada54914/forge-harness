@@ -42,7 +42,7 @@ function ownersOfWaivers(root: string, review: JsonObject, target: string): stri
   for (const path of ownerPaths) {
     const file = join(root, path);
     const stat = lstatSync(file, {throwIfNoEntry: false});
-    if (stat && (!stat.isFile() || realpathSync(file) !== file)) return [];
+    if (stat && (!stat.isFile() || realpathSync.native(file) !== file)) return [];
   }
   // Resolve precedence, file type and ownership from the signed base tree.
   const entries = run('ls-tree', base, '--', ...ownerPaths).out.split('\n');
@@ -64,7 +64,7 @@ export function hasWaiverReview(repoRoot: string, entry: JsonObject, inlineRevie
   const approver = githubApprover(entry.approved_by);
   if (!approver) return false;
   try {
-    const root = realpathSync(repoRoot);
+    const root = realpathSync.native(repoRoot);
     const {waivers_sha256, ...subject} = entry;
     const digest = jcsSha256(subject);
     if (waivers_sha256 !== undefined && waivers_sha256 !== digest) return false;
@@ -75,13 +75,13 @@ export function hasWaiverReview(repoRoot: string, entry: JsonObject, inlineRevie
         if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id)) continue;
         const file = join(root, '.forge/approvals', id + '.json');
         if (!lstatSync(file, {throwIfNoEntry: false})) continue;
-        if (realpathSync(file) !== file || !lstatSync(file).isFile()) return false;
+        if (realpathSync.native(file) !== file || !lstatSync(file).isFile()) return false;
         envelope = JSON.parse(readFileSync(file, 'utf8'));
         break;
       }
     }
     const file = join(root, '.forge/approvers.json');
-    if (realpathSync(file) !== file) return false;
+    if (realpathSync.native(file) !== file) return false;
     const registry = JSON.parse(readFileSync(file, 'utf8'));
     const publicKey = registry.approvers[approver].public_key;
     if (typeof publicKey !== 'string') return false;

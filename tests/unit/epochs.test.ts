@@ -60,13 +60,15 @@ for (const stage of ['before link','after link']) {
       fs.linkSync = function(source, target) {
         if (!target.endsWith('epoch-00000000000000000002.json')) return realLink(source,target);
         if (${JSON.stringify(stage)} === 'after link') realLink(source,target);
+        if (process.platform === 'win32') process.exit(86);
         process.kill(process.pid,'SIGKILL');
       };
       syncBuiltinESMExports();
       const {writeStateAtomic} = await import(${JSON.stringify(ledger)});
       writeStateAtomic(process.argv[1],'CHG-001',run => ({...run,open_questions_count:1}));
     `);
-    assert.equal(result.signal,'SIGKILL',result.stderr);
+    if (process.platform === 'win32') assert.equal(result.status,86,result.stderr);
+    else assert.equal(result.signal,'SIGKILL',result.stderr);
     assert.equal(JSON.parse(readFileSync(projection,'utf8')).fencing_token,1);
     const expected = stage === 'after link' ? 2 : 1;
     assert.equal(readState(root,id).fencing_token,expected);

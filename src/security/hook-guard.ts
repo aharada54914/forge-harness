@@ -8,6 +8,7 @@ import { parseYaml } from '../packs/yaml.ts';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { parseEnv } from 'node:util';
+import { validBrokerSocket } from '../packs/seatbelt-broker.ts';
 import { safeEnv, seatbeltActive } from '../packs/support.ts';
 import * as path from 'node:path';
 import type { HookEvalResult, HostId } from '../contracts.ts';
@@ -212,7 +213,7 @@ function targetPath(raw: string, ctx: GuardContext): string {
     if (segment === '..') { current = path.dirname(current); continue; }
     current = path.join(current, segment);
     const entry = fs.lstatSync(current, { throwIfNoEntry: false });
-    if (entry?.isSymbolicLink()) current = fs.realpathSync.native(current);
+    if (entry && (process.platform === 'win32' || entry.isSymbolicLink())) current = fs.realpathSync.native(current);
   }
   return current;
 }
@@ -860,10 +861,12 @@ function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation 
     throw new Error('Unbalanced command quotes');
   // A leading `cd DIR &&` scopes the rest of the command (it runs only if the change succeeded), so
   // relative paths resolve from DIR. A `;` separator would run the rest from the original directory.
-  const leadingCd = /^\s*(?:cd|chdir|set-location|pushd|push-location)\s+("[^"$`]+"|'[^']+'|[^\s;&|"'$`~%*?]+)\s*&&\s*(\S[\s\S]*)$/i.exec(command);
+  const leadingCd = /^\s*(?:cd|chdir|set-location|pushd|push-location)\s+("[^"$`]+"|'[^']+'|(?!~)[^\s;&|"'$`%*?]+)\s*&&\s*(\S[\s\S]*)$/i.exec(command);
   if (leadingCd) {
     if (depth >= MAX_DECODE_DEPTH) throw new Error('Excessive nested commands');
     const dir = fs.realpathSync.native(targetPath(leadingCd[1].replace(/^["']|["']$/g, ''), ctx));
+    const rel = path.relative(fs.realpathSync.native(ctx.cwd), dir);
+    if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('Working directory outside project');
     if (!fs.statSync(dir).isDirectory()) throw new Error('Invalid working directory');
     return checkCommand(leadingCd[2], { ...ctx, toolCwd: dir }, depth + 1);
   }
@@ -1290,7 +1293,8 @@ function inheritedSeatbeltBoundary(cwd: string, secret: string): boolean {
   return writeDenied(path.join('/private/tmp', 'forge-unscoped-probe-' + randomUUID()));
 }
 
-function brokerSeatbeltBoundary(outer: string, target: string, secret: string, env: NodeJS.ProcessEnv, broker: string): boolean {
+// Linux masks environment files with /dev/null; nodev mounts may deny the open instead.
+function brokerKernelBoundary(outer: string, target: string, secret: string, env: NodeJS.ProcessEnv, broker: string): boolean {
   const control = path.join(outer, 'control'), blocked = path.join(target, 'probe');
   const script = [
     'const {runSandboxedCommand} = await import(process.argv[1]);',
@@ -1299,8 +1303,11 @@ function brokerSeatbeltBoundary(outer: string, target: string, secret: string, e
     'const allowed = await run(["/usr/bin/touch", control]);',
     'const write = await run(["/usr/bin/touch", blocked]);',
     'const read = await run(["/usr/bin/wc", "-c", secret]);',
-    'const denied = r => !r.timedOut && r.exitCode === 1 && /Operation not permitted|Permission denied/i.test(r.stderr);',
-    'process.exitCode = !allowed.timedOut && allowed.exitCode === 0 && denied(write) && denied(read) ? 0 : 1;',
+    'const denied = r => !r.timedOut && r.exitCode === 1 &&',
+    '  /Operation not permitted|Permission denied|Read-only file system/i.test(r.stderr);',
+    'const masked = r => denied(r) || process.platform === "linux" && !r.timedOut && r.exitCode === 0 &&',
+    '  /^0\\s/.test(r.stdout.trimStart());',
+    'process.exitCode = !allowed.timedOut && allowed.exitCode === 0 && denied(write) && masked(read) ? 0 : 1;',
   ].join('\n');
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', script,
     new URL('../packs/support.ts', import.meta.url).href, outer, target, control, blocked, secret], {
@@ -1308,7 +1315,9 @@ function brokerSeatbeltBoundary(outer: string, target: string, secret: string, e
       FORGE_OS_SANDBOX_ACTIVE:env.FORGE_OS_SANDBOX_ACTIVE ?? process.env.FORGE_OS_SANDBOX_ACTIVE,
       FORGE_PEER_RUNTIME:env.FORGE_PEER_RUNTIME ?? process.env.FORGE_PEER_RUNTIME}, timeout:20000, stdio:'ignore',
   });
-  return child.status === 0 && fs.existsSync(control) && !fs.existsSync(blocked);
+  // A Seatbelt caller cannot read the secret back; a Linux /dev/null mask needs the host file intact.
+  return child.status === 0 && fs.existsSync(control) && !fs.existsSync(blocked) &&
+    (process.platform !== 'linux' || fs.readFileSync(secret, 'utf8') === 'synthetic');
 }
 
 function kernelBoundaryAvailable(cwd: string, env: NodeJS.ProcessEnv): boolean {
@@ -1316,24 +1325,31 @@ function kernelBoundaryAvailable(cwd: string, env: NodeJS.ProcessEnv): boolean {
   try {
     const target = path.join(outer,'protected');
     fs.mkdirSync(target);
-    if (process.platform === 'darwin' && seatbeltActive()) {
+    const linux = process.platform === 'linux';
+    const seatbelt = process.platform === 'darwin' && seatbeltActive();
+    if (seatbelt || linux && (env.FORGE_OS_SANDBOX_ACTIVE ?? process.env.FORGE_OS_SANDBOX_ACTIVE) === '1') {
       const secret = path.join(outer, '.env.seatbelt-probe');
       fs.writeFileSync(secret, 'synthetic', {flag:'wx', mode:0o600});
       const broker = env.FORGE_SANDBOX_BROKER_SOCK ?? process.env.FORGE_SANDBOX_BROKER_SOCK;
-      return broker !== undefined ? brokerSeatbeltBoundary(outer, target, secret, env, broker)
-        : inheritedSeatbeltBoundary(cwd, secret);
+      if (broker === undefined) return seatbelt && inheritedSeatbeltBoundary(cwd, secret);
+      return validBrokerSocket(broker) && brokerKernelBoundary(outer, target, secret, env, broker);
     }
     const blocked = path.join(target,'probe'), control = path.join(outer,'control');
+    // Linux sandboxes bind by descriptor, so the probe requires the same bwrap options.
     const prefix = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec','-p',
       '(version 1)(allow default)(deny file-write* (literal ' + JSON.stringify(blocked) + '))'] :
-      process.platform === 'linux' ? ['/usr/bin/bwrap','--unshare-all','--die-with-parent','--ro-bind','/','/',
-        '--bind',outer,outer,'--ro-bind',target,target,'--'] : [];
+      linux ? ['/usr/bin/bwrap','--unshare-all','--die-with-parent','--ro-bind','/','/',
+        '--bind-fd','3',outer,'--ro-bind-fd','4',target,'--'] : [];
     if (!prefix.length) return false;
-    const result = spawnSync(prefix[0],[...prefix.slice(1),'/bin/sh','-c',
-      '/usr/bin/touch "$1" && /usr/bin/touch "$2"', 'probe',control,blocked],
-      {env:{LC_ALL:'C'},encoding:'utf8',timeout:5000});
-    return result.status === 1 && fs.existsSync(control) && !fs.existsSync(blocked) &&
-      /Operation not permitted|Read-only file system|Permission denied/i.test(result.stderr);
+    const fds: number[] = [];
+    try {
+      if (linux) for (const dir of [outer, target]) fds.push(fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY));
+      const result = spawnSync(prefix[0],[...prefix.slice(1),'/bin/sh','-c',
+        '/usr/bin/touch "$1" && /usr/bin/touch "$2"', 'probe',control,blocked],
+        {env:{LC_ALL:'C'},encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe',...fds]});
+      return result.status === 1 && fs.existsSync(control) && !fs.existsSync(blocked) &&
+        /Operation not permitted|Read-only file system|Permission denied/i.test(result.stderr);
+    } finally { fds.forEach(fd => fs.closeSync(fd)); }
   } finally { fs.rmSync(outer,{recursive:true,force:true}); }
 }
 
@@ -1342,7 +1358,7 @@ function inspectEnvironmentFiles(cwd: string, issues: string[]) {
     for (const entry of fs.readdirSync(dir,{withFileTypes:true})) {
       if (entry.name === '.git') continue;
       const file = path.join(dir,entry.name);
-      const rel = path.relative(cwd,file);
+      const rel = path.relative(cwd,file).split(path.sep).join('/');
       if (entry.isDirectory()) { scan(file); continue; }
       if (!entry.name.startsWith('.env')) continue;
       if (!entry.isFile()) {

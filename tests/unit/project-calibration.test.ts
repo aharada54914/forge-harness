@@ -207,12 +207,17 @@ test('read-only verification can run a mutation catalog without creating reposit
   put(root,'.mutations',catalog.map(row => JSON.stringify(row)).join('\n'));
   const runner = join(harness,'tests/mutations/run-mutations.ts');
   put(root,'package.json',{scripts:{test:'node ' + JSON.stringify(runner) + ' --root .'}});
-  const result = await runSandboxedCommand(['npm','test'],{cwd:root, readOnlyWorktree:true,
-    requireOsSandbox:true, isolatedInputs:true, allowedReadDirs:[harness]});
-  assert.equal(result.exitCode,0,result.stdout + result.stderr);
-  assert.match(result.stdout,/"killed": 1/);
-  assert.ok(result.stdout.includes(JSON.stringify(catalog[0].check_command)));
-  assert.equal(existsSync(join(root,'.forge')),false);
+  const commands = [['npm', 'test']];
+  // The Node entry point receives --permission from the outer sandbox.
+  if (process.platform === 'linux') commands.push([process.execPath, runner, '--root', '.']);
+  for (const command of commands) {
+    const result = await runSandboxedCommand(command,{cwd:root, readOnlyWorktree:true,
+      requireOsSandbox:true, isolatedInputs:true, allowedReadDirs:[harness]});
+    assert.equal(result.exitCode,0,result.stdout + result.stderr);
+    assert.match(result.stdout,/"killed": 1/);
+    assert.ok(result.stdout.includes(JSON.stringify(catalog[0].check_command)));
+    assert.equal(existsSync(join(root,'.forge')),false);
+  }
   put(root,'.mutations',catalog.map(row => JSON.stringify({...row,check_command:'/usr/bin/true'})).join('\n'));
   const unrelated = spawnSync(process.execPath,[runner,'--root',root],{encoding:'utf8'});
   assert.notEqual(unrelated.status,0);

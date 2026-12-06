@@ -17,7 +17,7 @@ export const date = '2026-12-05T00:00:00Z';
 export const evidence = 'a'.repeat(64);
 
 export function tempRepo(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), 'forge-unit-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-unit-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
@@ -29,7 +29,7 @@ export function calibrationHarness(t: TestContext) {
   mkdirSync(join(copy,'.forge/bin'),{recursive:true});
   execFileSync('git',['-C',copy,'init','-qb','main']);
   execFileSync('git',['-C',copy,'-c','user.name=Fixture','-c','user.email=test@localhost','commit','--allow-empty','-qm','Harness installation']);
-  return realpathSync(copy);
+  return copy;
 }
 
 export function put(root: string, name: string, content: unknown) {
@@ -68,7 +68,7 @@ export function reviewTrust(t: TestContext) {
 }
 
 export function reviewSigner(t: TestContext, project: string) {
-  const repository = realpathSync(project);
+  const repository = realpathSync.native(project);
   const store = join(os.userInfo().homedir,'.config/forge/domain-trust/projects',sha256Hex(repository));
   mkdirSync(dirname(store),{recursive:true});
   mkdirSync(store,{mode:0o700,recursive:true});
