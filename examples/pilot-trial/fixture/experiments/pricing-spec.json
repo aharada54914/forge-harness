@@ -1,15 +1,48 @@
 {
   "requirement": "Charge every unit on each order line",
-  "fields": ["unitPriceCents", "quantity"],
-  "quantity": {"min": 1, "integer": true},
-  "unitPriceCents": {"min": 0, "integer": true},
+  "fields": [
+    "unitPriceCents",
+    "quantity"
+  ],
+  "quantity": {
+    "min": 1,
+    "integer": true
+  },
+  "unitPriceCents": {
+    "min": 0,
+    "integer": true
+  },
   "invalid": "RangeError",
   "emptyTotal": 0,
   "examples": [
-    {"lines":[{"unitPriceCents":350,"quantity":2},{"unitPriceCents":45,"quantity":1}],"total":745},
-    {"lines":[{"unitPriceCents":11,"quantity":3}],"total":33}
+    {
+      "lines": [
+        {
+          "unitPriceCents": 350,
+          "quantity": 2
+        },
+        {
+          "unitPriceCents": 45,
+          "quantity": 1
+        }
+      ],
+      "total": 745
+    },
+    {
+      "lines": [
+        {
+          "unitPriceCents": 11,
+          "quantity": 3
+        }
+      ],
+      "total": 33
+    }
   ],
-  "scope": ["ordering"],
+  "scope": [
+    "ordering"
+  ],
   "publicApi": "totalCents",
-  "test": "test/order.test.ts"
+  "test": "test/order.test.ts",
+  "numericRange": "Both input fields and the nonnegative total must be safe integers; out-of-range totals throw RangeError.",
+  "compatibility": "Keep the public totalCents(lines) signature, empty sum and quantity-one results. Correct the undercharge for multiple units."
 }

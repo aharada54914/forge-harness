@@ -1,5 +1,8 @@
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { realpathSync } from 'node:fs';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { canonicalizeJcs, sha256Hex } from '../../src/pure/jcs.ts';
+import { tmpdir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { TestContext } from 'node:test';
 import type { WorkflowRun } from '../../src/contracts.ts';
@@ -28,5 +31,21 @@ export function runFixture(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     fencing_token: 1, coverage_complete: false, open_questions_count: 0,
     exit_predicate: { summary: 'Orders pass the acceptance suite', check_commands: ['node --test'] },
     history: [], ...overrides,
+  };
+}
+
+export function reviewSigner(t: TestContext, project: string) {
+  const repository = realpathSync(project);
+  const store = join(userInfo().homedir,'.config/forge/domain-trust/projects',sha256Hex(repository));
+  mkdirSync(dirname(store),{recursive:true});
+  mkdirSync(store,{mode:0o700});
+  t.after(() => rmSync(store,{recursive:true,force:true}));
+  return (review: {role:string}) => {
+    const {publicKey,privateKey} = generateKeyPairSync('ed25519');
+    writeFileSync(join(store,review.role+'.pem'),publicKey.export({type:'spki',format:'pem'}));
+    const payload = {...review,repository};
+    put(repository,'changes/CHG-001/reviews/'+review.role+'.json',{
+      ...payload,signature:sign(null,Buffer.from(canonicalizeJcs(payload)),privateKey).toString('base64'),
+    });
   };
 }

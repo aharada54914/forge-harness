@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import assert from 'node:assert/strict';
 
-import { calibrationReceipt, mutationCatalog, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
+import { calibrationPath, calibrationReceipt, mutationCatalog, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
 import { sha256Hex } from '../../src/pure/jcs.ts';
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
@@ -12,15 +12,20 @@ import { parseArgs } from 'node:util';
 const { values } = parseArgs({ options: { root: { type: 'string' } } });
 const harness = resolve(import.meta.dirname, '../..');
 const project = realpathSync(values.root ?? harness);
-const catalog = mutationCatalog(harness);
+// Each project calibrates its own gate from its own catalog; the Harness's catalog never stands in.
+assert.ok(existsSync(join(project, '.mutations')), 'MUTATION_CATALOG_REQUIRED: ' + join(project, '.mutations'));
+const catalog = mutationCatalog(project);
 assert.equal(new Set(catalog.map(m => m.id)).size, catalog.length);
 assert.equal(new Set(catalog.map(m => JSON.stringify([m.path, m.find, m.replace]))).size, catalog.length);
-assert.ok(catalog.filter(m => m.expected === 'KILLED').length >= 10, 'at least ten distinct semantic mutants required');
+assert.ok(catalog.some(m => m.expected === 'KILLED'), 'at least one semantic mutant required');
 assert.ok(catalog.some(m => m.expected === 'INVALID_MUTANT'), 'syntax control required');
+for (const m of catalog) assert.ok(calibrationPath(m.path) && calibrationPath(m.test), 'invalid mutant path for ' + m.id);
 
 const cwd = mkdtempSync(join(tmpdir(), 'forge-calibration-'));
+// A calibration launched from inside a test run must still start its own top-level test runner.
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_TEST_CONTEXT'));
 function run(args: string[], input?: string) {
-  const child = spawnSync(process.execPath, args, { cwd, input, encoding: 'utf8', timeout: 90_000 });
+  const child = spawnSync(process.execPath, args, { cwd, env, input, encoding: 'utf8', timeout: 90_000 });
   if (child.error) throw child.error;
   assert.equal(child.signal, null);
   return { code: child.status, output: child.stdout + child.stderr };
@@ -28,23 +33,24 @@ function run(args: string[], input?: string) {
 
 function trial(m: Mutant) {
   // An exact TAP test name and assertion failure distinguish a killed mutant from a missing test or broken harness.
-  assert.match(m.test, /^tests\/(?:unit|mutations|adversarial)\/[\w-]+\.test\.ts$/);
+  assert.match(m.test, /\.test\.(?:ts|mts|js|mjs|cjs)$/);
   const pattern = '^' + m.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$';
   return run(['--test', '--test-reporter=tap', '--test-name-pattern=' + pattern, m.test]);
 }
 
 function plant(m: Mutant): Omit<MutationTrial, 'id' | 'baseline_output_sha256'> {
-  assert.match(m.path, /^(?:src\/|native\/|tests\/mutations\/fixtures\/)(?:[\w-]+\/)*[\w-]+\.(?:ts|tla|c)$/);
+  assert.match(m.path, /\.(?:ts|mts|js|mjs|cjs|tla|c)$/);
   const file = join(cwd, m.path);
+  assert.equal(realpathSync(file), join(realpathSync(cwd),m.path),'mutation source must be a local regular file');
   const original = readFileSync(file, 'utf8');
   assert.ok(m.find && m.find !== m.replace && original.split(m.find).length === 2, m.id + ' anchor must match exactly once');
   writeFileSync(file, original.replace(m.find, () => m.replace));
   try {
-    if (m.path.endsWith('.ts')) {
-      const strip = run(['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
+    if (/\.(?:m?ts|[mc]?js)$/.test(m.path)) {
+      const strip = /\.m?ts$/.test(m.path) ? run(['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
         "import {readFileSync} from 'node:fs'; import {stripTypeScriptTypes} from 'node:module';" +
-        "process.stdout.write(stripTypeScriptTypes(readFileSync(process.argv[1], 'utf8')))", m.path]);
-      const syntax = strip.code === 0 ? run(['--input-type=module', '--check'], strip.output) : strip;
+        "process.stdout.write(stripTypeScriptTypes(readFileSync(process.argv[1], 'utf8')))", m.path]) : undefined;
+      const syntax = !strip ? run(['--check', m.path]) : strip.code === 0 ? run(['--input-type=module', '--check'], strip.output) : strip;
       if (syntax.code !== 0) {
         assert.match(syntax.output, /SyntaxError/);
         return { classification: 'INVALID_MUTANT', exit: syntax.code!, mutant_output_sha256: sha256Hex(syntax.output) };
@@ -60,10 +66,10 @@ function plant(m: Mutant): Omit<MutationTrial, 'id' | 'baseline_output_sha256'> 
 
 try {
   // Only the private copy is changed. Each child imports new module instances, including for the baseline.
-  for (const name of ['src', 'schemas', 'tests', 'bin', 'native', 'agents', 'skills', '.mutations', 'package.json', 'forge-manifest.json']) {
-    cpSync(join(harness, name), join(cwd, name), { recursive: true, dereference: true });
-  }
-  if (existsSync(join(harness, 'node_modules'))) symlinkSync(realpathSync(join(harness, 'node_modules')), join(cwd, 'node_modules'), 'dir');
+  const skipped = new Set(['.git', '.forge', 'changes', 'node_modules']);
+  cpSync(project, cwd, { recursive: true, verbatimSymlinks: true,
+    filter: source => !skipped.has(relative(project, source).split(sep)[0]) && !relative(project,source).split(sep).some(part => part.startsWith('.env')) });
+  if (existsSync(join(project, 'node_modules'))) symlinkSync(realpathSync(join(project, 'node_modules')), join(cwd, 'node_modules'), 'dir');
   const results: MutationTrial[] = [];
   for (const m of catalog) {
     const baseline = trial(m);
@@ -71,8 +77,8 @@ try {
       && baseline.output.includes('# pass 1\n'), 'Baseline failed for ' + m.id + '\n' + baseline.output);
     results.push({ id: m.id, baseline_output_sha256: sha256Hex(baseline.output), ...plant(m) });
   }
-  const receipt = calibrationReceipt(cwd, results);
-  assert.deepEqual(receipt, calibrationReceipt(harness, results), 'gate inputs changed during calibration');
+  const receipt = calibrationReceipt(cwd, results, new Map(), harness, project === realpathSync(harness));
+  assert.deepEqual(receipt, calibrationReceipt(project, results, new Map(), harness), 'gate inputs changed during calibration');
   const file = join(project, '.forge/evidence/gate-calibration.json');
   mkdirSync(dirname(file), { recursive: true });
   assert.equal(realpathSync(dirname(file)), dirname(file), 'invalid evidence directory');

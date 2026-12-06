@@ -7,6 +7,7 @@ import test from 'node:test';
 import { runSandboxedCommand } from '../../src/packs/support.ts';
 import { planAndValidateCloud } from '../../src/packs/cloud.ts';
 import { runIsolationPreflight, scanAntiAlibi } from '../../src/security/hook-guard.ts';
+import { activeWaiver, snippetSha256, waiverErrors } from '../../src/security/anti-alibi.ts';
 import { harness, put, schema, tempRepo } from './fixtures.ts';
 
 test('kernel sandbox permits a native write inside the worktree and denies a sibling write', async () => {
@@ -159,8 +160,53 @@ test('diff scanner keeps lexical context and honors only unexpired path, rule an
     writeFileSync(file, base + '// eslint-disable\nend`;\nconst n = value as any;\n// @ts-ignore\n');
     assert.deepEqual(run(), [5, 6]);
     mkdirSync(join(cwd, '.forge'), {recursive:true});
-    const waiver = {path:'s.ts', line:5, rule:'ALIBI_SUPPRESSION', expires_at:'2099-01-01T00:00:00Z'};
-    writeFileSync(join(cwd, '.forge/waivers.json'), JSON.stringify([waiver, {...waiver,line:6,expires_at:'2000-01-01'}]));
+    const waiver = {waiver_id:'W-1', path:'s.ts', line:5, rule:'ALIBI_SUPPRESSION', reason:'Generated binding lacks types upstream',
+      tracking_id:'CHG-002', approved_by:'Dana Reviewer', approved_at:'2026-01-01T00:00:00Z', expires_at:'2099-01-01T00:00:00Z',
+      snippet_sha256:snippetSha256('const n = value as any;')};
+    writeFileSync(join(cwd, '.forge/waivers.json'), JSON.stringify([waiver,
+      {...waiver,line:6,snippet_sha256:snippetSha256('// @ts-ignore'),expires_at:'2000-01-01'}]));
     assert.deepEqual(run(), [6]);
   } finally { rmSync(cwd, {recursive:true,force:true}); }
+});
+
+test('lexical scanners keep strings, raw strings and nested blocks out of comment findings across languages', () => {
+  const rules = (file: string, text: string) => scanAntiAlibi(file, text).map(h => [h.line, h.rule]);
+  assert.deepEqual(rules('job.py', 's = "# noqa"\nt = """\n# type: ignore\n"""\nx = 1  # noqa\n# workaround\n'),
+    [[5, 'ALIBI_SUPPRESSION'], [6, 'ALIBI_COMMENT']]);
+  assert.deepEqual(rules('report.sql', "select 'it''s -- hack' from t; -- workaround\n/* outer /* inner */ kludge */\nselect \"a--b\";\n"),
+    [[1, 'ALIBI_COMMENT'], [2, 'ALIBI_COMMENT']]);
+  assert.deepEqual(rules('main.go', 'var s = `// hack`\nvar r = \'/\'\n// workaround\n'), [[3, 'ALIBI_COMMENT']]);
+  assert.deepEqual(rules('lib.rs', "fn f<'a>(x: &'a str) -> char { '/' } // hack\nlet s = r#\"// hack\"#;\n"), [[1, 'ALIBI_COMMENT']]);
+  assert.deepEqual(rules('Main.java', 'String s = "/* hack */";\nchar c = \'"\';\n// workaround\n'), [[3, 'ALIBI_COMMENT']]);
+  assert.deepEqual(rules('ci.yaml', "note: it's fine # workaround\nq: '# literal'\n"), [[1, 'ALIBI_COMMENT']]);
+  assert.deepEqual(rules('run.sh', 'echo a#b ${#x}\necho "# no" # hack\n'), [[2, 'ALIBI_COMMENT']]);
+  const separator = String.fromCharCode(0x2028);
+  assert.deepEqual(rules('job.py', 'x = 1' + separator + '# workaround\n'), [[2, 'ALIBI_COMMENT']]);
+});
+
+test('waivers require human provenance, tracking, a current window and the exact source line', () => {
+  const now = Date.parse('2026-06-01T00:00:00Z');
+  const hit = scanAntiAlibi('s.ts', 'const n = value as any;\n')[0];
+  const valid = {waiver_id:'W-7', path:'s.ts', rule:hit.rule, reason:'Upstream SDK publishes no types', tracking_id:'ORD-12',
+    approved_by:'Dana Reviewer', approved_at:'2026-05-01T00:00:00Z', expires_at:'2026-07-01T00:00:00Z', snippet_sha256:hit.snippet_sha256};
+  assert.deepEqual(waiverErrors(valid, now), []);
+  assert.equal(activeWaiver([valid], 's.ts', hit, now), true);
+  const rejected: Array<[string, Record<string, unknown>]> = [
+    ['expired', {expires_at:'2026-05-15T00:00:00Z'}],
+    ['agent approval', {approved_by:'claude'}],
+    ['bot approval', {approved_by:'release-bot'}],
+    ['forge approval', {approved_by:'Forge'}],
+    ['future approval', {approved_at:'2026-12-01T00:00:00Z'}],
+    ['invalid instant', {approved_at:'yesterday'}],
+    ['short reason', {reason:'because'}],
+    ['missing tracking', {tracking_id:'later'}],
+    ['missing id', {waiver_id:''}],
+    ['changed source', {snippet_sha256:snippetSha256('const n = other as any;')}],
+  ];
+  for (const [label, patch] of rejected) {
+    const entry = {...valid, ...patch};
+    assert.equal(activeWaiver([entry], 's.ts', hit, now), false, label);
+    if (label !== 'changed source') assert.notDeepEqual(waiverErrors(entry, now), [], label);
+  }
+  assert.equal(activeWaiver([{...valid, path:'other.ts'}], 's.ts', hit, now), false);
 });

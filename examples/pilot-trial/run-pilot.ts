@@ -5,6 +5,7 @@ import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256Hex } from '../../src/pure/jcs.ts';
+import { runSandboxedCommand } from '../../src/packs/support.ts';
 import { parseYaml } from '../../src/packs/yaml.ts';
 import { validateAgainstSchemaFile } from '../../src/pure/schema-validator.ts';
 import { registerPilotHook } from './codex-profile.ts';
@@ -56,7 +57,7 @@ let trustScope: string | undefined;
 const steps: Array<{argv: string[]; status: number | null}> = [];
 const report: Record<string, unknown> = { project: root, previous_project: previousProject, started_at: new Date().toISOString(), steps };
 function command(exe: string, args: string[], expected = 0, input?: string) {
-  const r = spawnSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: args.includes('gate-calibration') ? 600_000 : 90_000, maxBuffer: 4 << 20 });
+  const r = spawnSync(exe, args, { cwd: root, env: args.includes('--allow-model-cli') ? {...env, HOME: userInfo().homedir, CODEX_HOME: process.env.CODEX_HOME ?? join(userInfo().homedir,'.codex')} : env, encoding: 'utf8', input, timeout: args.includes('gate-calibration') || args.includes('eval') ? 600_000 : 90_000, maxBuffer: 4 << 20 });
   steps.push({ argv: [exe, ...args], status: r.status });
   appendFileSync(sessionFile, JSON.stringify({argv:[exe,...args], status:r.status, stdout:r.stdout, stderr:r.stderr}) + '\n');
   for (const line of (r.stderr ?? '').split('\n')) {
@@ -122,15 +123,19 @@ try {
 
   cpSync(fixture, root, { recursive: true });
 
-  const parents = join(userInfo().homedir,'.config','forge','domain-trust','projects');
-  mkdirSync(parents,{recursive:true,mode:0o700});
-  assert.equal(realpathSync(parents), parents);
-  const scoped = join(parents,sha256Hex(root));
+  const trustProjects = join(userInfo().homedir,'.config','forge','domain-trust','projects');
+  mkdirSync(trustProjects,{recursive:true,mode:0o700});
+  assert.equal(realpathSync(trustProjects), trustProjects);
+  const scoped = join(trustProjects,sha256Hex(root));
   mkdirSync(scoped,{mode:0o700});
   trustScope = scoped;
   assert.equal(forge(['domain', 'validate']).status, 'PASS');
   for (const role of ['domain-reviewer-a','domain-reviewer-b']) {
-    const attestation = JSON.parse(command(process.execPath,[join(import.meta.dirname,'domain-review.ts'),role]));
+    const reviewer = await runSandboxedCommand([process.execPath,join(import.meta.dirname,'domain-review.ts'),role], {
+      cwd:root, readOnlyWorktree:true, requireOsSandbox:true, allowedReadDirs:[harness], denyWriteDirs:[root],
+    });
+    assert.equal(reviewer.exitCode,0,reviewer.stderr);
+    const attestation = JSON.parse(reviewer.stdout);
     writeFileSync(join(scoped,role+'.pem'),attestation.publicKey,{flag:'wx',mode:0o600});
     put('domain/reviews/'+role+'.json',JSON.stringify(attestation.receipt));
   }
@@ -161,22 +166,36 @@ try {
     { code: 'ORDER_STYLE_PREFERENCE', message: 'A loop would read better than reduce.' },
   ];
   put('experiments/findings.json', JSON.stringify(findings, null, 2));
+  const pricingSpec = 'experiments/pricing-spec.json';
+  put('experiments/change-request.json', JSON.stringify({
+    living_spec_refs: [{layer:'system-spec', path:pricingSpec, baseline_sha256:sha256Hex(readFileSync(join(root,pricingSpec)))}],
+    blast_radius: {affected_contexts:['ordering'],affected_layers:['app','tests'],breaking_change:false,stale_artifacts:[]},
+  }));
   git('add','-A');
   git('commit','-qm','Capture order model and failing quantity baseline');
   const baseline = git('rev-parse','HEAD');
   git('switch','-qc','feature/order-pricing');
   const goal = 'Charge each purchased order unit and reject invalid quantities.';
-  const start = forge(['overdrive',goal,'--change',change,'--risk-tier','tier-2','--check',check],2);
+  const start = forge(['overdrive',goal,'--change',change,'--change-request','experiments/change-request.json','--risk-tier','tier-2','--check',check],2);
   assert.equal(start.code,'GATE_EVIDENCE_REQUIRED');
-  function evaluate(phase:string) {
-    return forge(['eval','--phase',phase,'--change',change,'--evaluator-command','node experiments/evaluate.mjs ' + phase + ' examples',
-      '--evaluator-command','node experiments/evaluate.mjs ' + phase + ' properties']);
+  const source = JSON.parse(readFileSync(join(import.meta.dirname,'pricing-repair.json'),'utf8'));
+  function evaluate(phase: string) {
+    const result = forge(['eval', '--phase', phase, '--change', change, '--author-model', source.implementation_model,
+      '--allow-model-cli', ...['experiments/pricing-spec.json', 'src/order.ts', 'test/order.test.ts'].flatMap(file => ['--review-file', file])]);
+    assert.equal(result.author_model_family, 'anthropic');
+    assert.equal(result.independence, 'INDEPENDENT');
+    assert.equal(new Set(result.evaluators.map((row: {evaluator_id:string}) => row.evaluator_id)).size, 2);
+    for (const row of result.evaluators) {
+      assert.equal(row.model_family, 'openai');
+      assert.equal(row.model_id, 'gpt-6.2-sol');
+      assert.equal(row.digest_before, row.digest_after);
+    }
+    return result;
   }
   report.spec_review = evaluate('spec');
   const implementing = forge(['overdrive','--resume',change]);
   assert.equal(implementing.state,'IMPLEMENTING');
   // The implementation provider sees only a synthetic pricing question in an empty project.
-  const source = JSON.parse(readFileSync(join(import.meta.dirname,'pricing-repair.json'),'utf8'));
   const authorDir = join(home,'author');
   mkdirSync(authorDir);
   const author = spawnSync('agy',['--sandbox','--mode','plan','--disable-slash-commands','--model',source.implementation_model,
@@ -186,8 +205,10 @@ try {
   assert.equal(implementation.result.status,'SUCCESS');
   assert.ok(implementation.result.conversation_id);
   put('changes/'+change+'/author-session.json',author.stdout);
-  const repair = implementation.result.response.trim().replace(/^```(?:typescript|ts|javascript)?\s*|\s*```$/g,'');
-  assert.match(repair,/^return (?:sum|line\.unitPriceCents|line\.quantity|[ *+()])+;$/);
+  const statements = implementation.result.response.split(/\r?\n/).map((line:string) => line.trim())
+    .filter((line:string) => /^return (?:sum|line\.unitPriceCents|line\.quantity|[ *+()])+;$/.test(line));
+  assert.equal(statements.length,1,'Expected exactly one pricing return statement from the author');
+  const repair = statements[0];
   const proposed = bug.replace('return sum + line.unitPriceCents;',repair);
   assert.notEqual(proposed,bug);
   put('experiments/repair.mjs', [
@@ -213,19 +234,20 @@ try {
   assert.equal(readFileSync(join(root,'src/order.ts'),'utf8'),bug);
   command(process.execPath, ['experiments/repair.mjs']);
   assert.equal(readFileSync(join(root, 'src/order.ts'), 'utf8'), proposed);
+  for (const file of ['experiments/repair.mjs','experiments/candidates.json']) rmSync(join(root,file));
   git('add','-A');
   git('commit','-qm','Charge for all purchased units');
   const feature = git('rev-parse','HEAD');
   assert.equal(forge(['overdrive','--resume',change],2).state,'BLOCKED');
   assert.equal(forge(['unblock',change,'--reverify']).state,'SELF_CHECKING');
-  try {
-    report.calibration = forge(['gate-calibration']);
-  } catch (error) {
-    if (!String(error).includes('gate inputs changed during calibration')) throw error;
-    report.calibration = forge(['gate-calibration']);
-  }
+  const calibration = forge(['gate-calibration']);
+  assert.deepEqual(calibration.gates.map((g: {gate_id:string}) => g.gate_id), ['order-pricing']);
+  assert.equal(calibration.killed, 2);
+  assert.equal(calibration.total_valid_mutants, calibration.killed);
+  report.calibration = calibration;
   const verify = forge(['verify','--change',change]);
   assert.equal(verify.gate_calibration_verified,true);
+  assert.equal(verify.gate_calibration_sha256, sha256Hex(readFileSync(join(root,'.forge/evidence/gate-calibration.json'))));
   report.verify = verify;
   assert.equal(forge(['overdrive','--resume',change],2).code,'GATE_EVIDENCE_REQUIRED');
   const gate = evaluate('gate');
@@ -240,6 +262,10 @@ try {
   assert.equal(after.dropped_unproven_count,2);
   report.arena = arena;
   report.interrogate = {before,after};
+  const prepared = forge(['reconcile', change, '--prepare']);
+  assert.equal(prepared.receipt.head_sha, feature);
+  assert.equal(prepared.receipt.spec_baseline_sha256, verify.spec_baseline_sha256);
+  report.reconcile_prepare = prepared;
   const ready = forge(['overdrive','--resume',change]);
   assert.equal(ready.state,'READY_TO_SHIP');
   assert.equal(ready.run.autonomy_grant.head_sha,feature);
@@ -279,7 +305,8 @@ try {
   git('switch','-q','main');
   git('merge','--no-ff','-qm','Deliver order pricing in pilot repository','feature/order-pricing');
   const merged = git('rev-parse','HEAD');
-  assert.equal(git('rev-parse','HEAD^2'),feature);
+  const parents = git('show','-s','--format=%P',merged).split(' ');
+  assert.deepEqual(parents, [baseline, feature]);
   const delivered = forge(['overdrive','--resume',change,'--merged-sha',merged,'--target-branch','main']);
   assert.equal(delivered.state,'DELIVERED');
   const {review,audit} = audited('delivered');
@@ -302,7 +329,7 @@ try {
   assert.deepEqual(exported.trail_audit, audit);
   assert.deepEqual(exported.items, snapshot.data.items);
   assert.equal(git('status', '--porcelain'), '');
-  report.git = { baseline, feature, merged, branch: git('branch', '--show-current') };
+  report.git = { baseline, feature, merged, parents, branch: git('branch', '--show-current') };
   report.history = delivered.run.history;
   report.state = delivered.state;
   report.dashboard = { path: join(root, 'status.html'), views: snapshot.data.views };

@@ -6,8 +6,9 @@ import { ForgeError, type WorkflowRun, type WorkflowState } from '../contracts.t
 import { git, gitHead, readYamlFile, sha256File, writeAtomic } from '../packs/support.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { requiredGateReceipts } from '../pure/transitions.ts';
-import { excludedWorktreeInput, computeWorktreeStateDigest } from './worktree-digest.ts';
+import { computeDependencyDigest, excludedWorktreeInput, computeWorktreeStateDigest } from './worktree-digest.ts';
 import { verifiedCalibrationHash } from './gate-calibration.ts';
+import { modelFamily } from '../pure/model-family.ts';
 
 type Fields = Record<string, unknown>;
 function blocked(code: string, detail: string): never { throw new ForgeError(code, 2, detail); }
@@ -50,6 +51,60 @@ export function validPerspectiveReview(row: Fields, role: string, phase: string,
   const count = phase === 'spec' ? 6 : phase === 'gate' ? 5 : 0;
   return Array.from({length:count}, (_, i) => (phase === 'spec' ? 'P' : 'G')+(i+1)).every(key =>
     perspective?.[key] === 'PASS' || (perspective?.[key] as Fields | undefined)?.status === 'PASS');
+}
+
+export function allowSingleVendorFallback(root: string) {
+  const manifest = join(root, 'forge-manifest.json');
+  if (!existsSync(manifest)) return false;
+  return (JSON.parse(readFileSync(local(root, 'forge-manifest.json'), 'utf8')) as {runtime?: {allowSingleVendorFallback?: unknown}})
+    .runtime?.allowSingleVendorFallback === true;
+}
+
+/** Every evaluator names its model; a family shared with the author is only acceptable as declared degradation. */
+export function evaluatorIndependence(rows: Fields[], authorFamily: unknown, allowSingle: boolean) {
+  if (!modelFamily(authorFamily)) blocked('AUTHOR_MODEL_REQUIRED', 'Unknown author model family');
+  const ids = new Set<string>();
+  let degraded = false;
+  for (const row of rows) {
+    const {evaluator_id: id, model_id: model} = row;
+    if (typeof id !== 'string' || !id.trim() || ids.has(id) || typeof model !== 'string' || !model.trim() ||
+        !modelFamily(model) || row.model_family !== modelFamily(model) || row.author_model_family !== authorFamily) {
+      blocked('EVALUATOR_IDENTITY_REQUIRED', String(row.role) + ' must report evaluator_id, model_id, model_family and author_model_family');
+    }
+    ids.add(id);
+    if (row.model_family === authorFamily) {
+      if (!allowSingle) blocked('EVALUATOR_NOT_INDEPENDENT', String(row.role) + ' shares the author model family ' + authorFamily);
+      degraded = true;
+    }
+  }
+  return degraded ? 'DEGRADED_SINGLE_VENDOR' : 'INDEPENDENT';
+}
+
+/** A single-vendor evaluation can reach READY_TO_SHIP as degraded evidence, never delivery. */
+export function requireIndependentEvaluations(root: string, run: WorkflowRun) {
+  const evidence = join(root,'changes',run.change_id,'evidence');
+  const archive = (hash: string) => {
+    if (!/^[a-f0-9]{64}$/.test(hash)) blocked('GATE_EVIDENCE_INVALID',hash);
+    const bytes = readFileSync(local(root,join(evidence,hash+'.json')));
+    if (sha256Hex(bytes) !== hash) blocked('GATE_EVIDENCE_INVALID',hash);
+    return JSON.parse(bytes.toString('utf8'));
+  };
+  for (const event of run.history) {
+    if (!event.from) continue;
+    const required = requiredGateReceipts(event.from,event.to,run.risk_tier).filter(name => name.startsWith('eval-'));
+    if (!required.length) continue;
+    const decision = archive(event.evidence_sha256 ?? '');
+    for (const name of required) {
+      const review = archive(decision.gate_receipts?.[name] ?? '');
+      if (review.independence !== 'INDEPENDENT') blocked('EVALUATOR_NOT_INDEPENDENT',name);
+    }
+  }
+  for (const name of ['eval-spec', 'eval-gate', 'eval-visual']) {
+    const file = join(root, 'changes', run.change_id, 'evidence', name + '.json');
+    if (existsSync(file) && JSON.parse(readFileSync(local(root, file), 'utf8')).independence !== 'INDEPENDENT') {
+      blocked('EVALUATOR_NOT_INDEPENDENT', name + ' was not reviewed by a model family independent of the author');
+    }
+  }
 }
 
 /** The checkout owns its index, refs and object database. Checks cannot write to the source repository. */
@@ -169,8 +224,37 @@ export function readQualityReceipt(root: string, run: WorkflowRun, name: string)
   return value;
 }
 
+const RECONCILE_PREPARE = 'reconcile-prepare';
+
+/** The living-spec status and touched paths of the current revision, relative to the change's start. */
+export function reconcileProposal(root: string, run: WorkflowRun) {
+  const request = readYamlFile(local(root, 'changes/' + run.change_id + '/change.yaml')) as {living_spec_refs: {path: string; baseline_sha256: string}[]};
+  const living_spec_refs = request.living_spec_refs.map(ref => {
+    if (ref.path.split(/[\\/]/).some(part => /^\.env(?:$|\.)/.test(part))) blocked('INVALID_REVIEW_INPUT', ref.path);
+    const current = existsSync(resolve(root, ref.path)) ? sha256File(local(root, ref.path)) : null;
+    return {...ref, current_sha256: current, changed: current !== ref.baseline_sha256};
+  });
+  const names = (args: string[]) => {
+    const result = git(root, args);
+    if (!result.ok) blocked('GIT_COMMAND_FAILED', args[0]);
+    return result.out.split('\0').filter(Boolean);
+  };
+  const touched_paths = [...new Set([...names(['diff','--name-only','-z',run.history[0].git_sha,'--']),
+    ...names(['ls-files','--others','--exclude-standard','-z'])])].sort();
+  return {change_id: run.change_id, head_sha: gitHead(root), living_spec_refs, impact: {touched_paths}};
+}
+
+/** Records the reconciliation check that every path to READY_TO_SHIP must present. */
+export function saveReconcilePrepare(root: string, run: WorkflowRun) {
+  const proposal = reconcileProposal(root, run);
+  if (!proposal.head_sha) blocked('HEAD_REQUIRED', 'Commit the project before preparing reconciliation');
+  const receipt = saveQualityReceipt(root, run, RECONCILE_PREPARE, {...proposal, status: 'PASS', exitCode: 0,
+    worktree_digest: computeWorktreeStateDigest(root)});
+  return {receipt, path: join(root, 'changes', run.change_id, 'evidence', RECONCILE_PREPARE + '.json')};
+}
+
 export function gateEvidence(root: string, run: WorkflowRun, to: WorkflowState) {
-  const names = requiredGateReceipts(run.state,to,run.risk_tier);
+  const names = [...requiredGateReceipts(run.state,to,run.risk_tier), ...(to === 'READY_TO_SHIP' ? [RECONCILE_PREPARE] : [])];
   if (!names.length) return {};
   const bindings: Record<string,string> = {};
   const head = gitHead(root);
@@ -182,6 +266,7 @@ export function gateEvidence(root: string, run: WorkflowRun, to: WorkflowState) 
       cleanHead(root);
       const calibration = verifiedCalibrationHash(root,resolve(import.meta.dirname,'../..'));
       if (!calibration || receipt.gate_calibration_verified !== true || calibration !== receipt.gate_calibration_sha256) blocked('UNCALIBRATED_GATE',name);
+      if (receipt.dependency_digest !== computeDependencyDigest(root)) blocked('STALE_GATE_EVIDENCE',name);
     }
     if (name.startsWith('eval-')) {
       const phase = name.slice(5);
@@ -190,7 +275,12 @@ export function gateEvidence(root: string, run: WorkflowRun, to: WorkflowState) 
       const roles = reviewerRoles(run,phase);
       if (receipt.review_inputs_sha256 !== inputs || !Array.isArray(rows) || rows.length !== roles.length ||
           !roles.every(role => rows.some(row => validPerspectiveReview(row,role,phase,inputs)))) blocked('PERSPECTIVE_INCOMPLETE',name);
+      if (receipt.independence !== evaluatorIndependence(rows,receipt.author_model_family,allowSingleVendorFallback(root))) {
+        blocked('EVALUATOR_NOT_INDEPENDENT',name);
+      }
     }
+    if (name === RECONCILE_PREPARE && (!Array.isArray(receipt.living_spec_refs) || receipt.living_spec_refs.some(ref => ref?.changed !== false) ||
+        jcsSha256(receipt.living_spec_refs) !== jcsSha256(reconcileProposal(root,run).living_spec_refs))) blocked('RECONCILIATION_REQUIRED',name);
     if (name === 'interrogate' && (!Array.isArray(receipt.findings) || receipt.findings.some(row => row.blocking !== false))) blocked('BLOCKING_FINDINGS',name);
     const content = JSON.stringify(receipt)+'\n';
     const hash = sha256Hex(content);

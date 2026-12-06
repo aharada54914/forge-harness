@@ -17,18 +17,67 @@ export function excludedWorktreeInput(rel: string, name: string): boolean {
 }
 
 type FileStamp = Pick<fs.BigIntStats, 'dev' | 'ino' | 'mode' | 'size' | 'mtimeNs' | 'ctimeNs'>;
-const fileHashes = new Map<string, FileStamp & {sha256: string}>();
-const maxFileHashes = 8192;
+type HashCache = {entries: Map<string, FileStamp & {sha256: string}>; limit: number};
+const fileHashes: HashCache = {entries: new Map(), limit: 8192};
+const dependencyHashes: HashCache = {entries: new Map(), limit: 262144};
 
-function contentHash(file: string, stat: fs.BigIntStats) {
-  const cached = fileHashes.get(file);
+function contentHash(file: string, stat: fs.BigIntStats, cache = fileHashes) {
+  const cached = cache.entries.get(file);
   if (cached && cached.dev === stat.dev && cached.ino === stat.ino && cached.mode === stat.mode &&
       cached.size === stat.size && cached.mtimeNs === stat.mtimeNs && cached.ctimeNs === stat.ctimeNs) return cached.sha256;
   const sha256 = sha256Hex(stat.isSymbolicLink() ? fs.readlinkSync(file, {encoding:'buffer'}) : fs.readFileSync(file));
-  if (!cached && fileHashes.size >= maxFileHashes) fileHashes.delete(fileHashes.keys().next().value!);
+  if (!cached && cache.entries.size >= cache.limit) cache.entries.delete(cache.entries.keys().next().value!);
   const {dev, ino, mode, size, mtimeNs, ctimeNs} = stat;
-  fileHashes.set(file, {dev, ino, mode, size, mtimeNs, ctimeNs, sha256});
+  cache.entries.set(file, {dev, ino, mode, size, mtimeNs, ctimeNs, sha256});
   return sha256;
+}
+
+const LOCKFILES = ['Cargo.lock', 'Gemfile.lock', 'Pipfile.lock', 'bun.lock', 'bun.lockb', 'composer.lock', 'deno.lock',
+  'go.sum', 'npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'poetry.lock', 'uv.lock', 'yarn.lock'];
+
+function dependencyRows(dir: string, prefix: string, rows: string[], modules: string) {
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(dir, {withFileTypes:true}); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e; }
+  for (const entry of entries) {
+    if (entry.name === '.cache') continue;
+    if (entry.name.startsWith('.env')) throw new ForgeError('ENV_FILE_PRESENT', EXIT_CODES.BLOCKED, 'Cannot fingerprint an environment file');
+    const file = path.join(dir, entry.name);
+    const rel = prefix + entry.name;
+    if (entry.isDirectory()) { dependencyRows(file, rel + '/', rows, modules); continue; }
+    const stat = fs.lstatSync(file, {bigint:true});
+    if (stat.isSymbolicLink()) {
+      const target = fs.realpathSync(file);
+      const relative = path.relative(modules,target);
+      // Workspace packages inside the ordinary source tree already participate in the worktree digest.
+      const projectPath = path.relative(path.dirname(modules),target);
+      const parts = projectPath.split(path.sep);
+      const external = parts[0] === '..' || path.isAbsolute(projectPath);
+      const workspace = !external && parts.every((name,index) => !excludedWorktreeInput(parts.slice(0,index+1).join('/'),name));
+      if (parts.some(name => name.startsWith('.env')) || !workspace && (parts[0] !== 'node_modules' || relative.split(path.sep).includes('.cache'))) {
+        throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY',EXIT_CODES.BLOCKED,rel);
+      }
+    }
+    if (stat.isFile() || stat.isSymbolicLink()) {
+      rows.push(JSON.stringify([rel, stat.isSymbolicLink() ? 'link' : Number(stat.mode & 0o777n), contentHash(file, stat, dependencyHashes)]));
+    }
+  }
+}
+
+/** Installed dependencies are ignored by the worktree fingerprint, so proofs bind them separately. */
+export function computeDependencyDigest(repoRoot: string): string {
+  const root = fs.realpathSync(repoRoot);
+  const rows: string[] = [];
+  for (const name of LOCKFILES) {
+    const file = path.join(root, name);
+    const stat = fs.lstatSync(file, {bigint:true, throwIfNoEntry:false});
+    if (stat?.isSymbolicLink()) throw new ForgeError('UNSUPPORTED_DEPENDENCY_LOCKFILE',EXIT_CODES.BLOCKED,name);
+    if (stat?.isFile()) rows.push(JSON.stringify([name, 'lock', contentHash(file, stat, dependencyHashes)]));
+  }
+  const modules = path.join(root,'node_modules');
+  if (fs.lstatSync(modules,{throwIfNoEntry:false})?.isSymbolicLink()) throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY',EXIT_CODES.BLOCKED,modules);
+  dependencyRows(modules, 'node_modules/', rows, modules);
+  return sha256Hex(rows.sort().join('\n'));
 }
 
 function worktreeRows(dir: string, prefix: string, rows: string[]) {

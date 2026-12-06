@@ -26,6 +26,7 @@ import {
   type Finding,
 } from './support.ts';
 import { parseYaml, toYaml } from './yaml.ts';
+import { isHumanApprover } from '../pure/human-approver.ts';
 
 type Provider = 'azure' | 'aws';
 type CloudState = 'PLANNED' | 'LOCAL_VALIDATED' | 'PREVIEW_READY' | 'EXECUTING' | 'BLOCKED' | 'FAILED';
@@ -86,6 +87,9 @@ export interface CloudResult {
   diagnostic: Diagnostic;
   receipts: Array<{ unit: string; path: string; receipt: CloudReceipt }>;
   workflowPath?: string;
+  /** Present only when every apply precondition holds inside the authorized CI environment. */
+  apply_authorization?: { unit_id: string; environment: string; provider_change_ref: string; preview_sha256?: string;
+    approval_ref: string; approved_by: string; ci_run_id: string };
 }
 
 const ENGINE = 'pack-cloud';
@@ -1150,4 +1154,132 @@ export const planAndValidateCloud = async (repoRoot: string, harnessRoot: string
   const first = receipts[0];
   const extra: Partial<Diagnostic> = first ? { evidence_path: rel(repoRoot, first.path), evidence_sha256: sha256File(first.path) } : {};
   return { receipts, workflowPath, diagnostic: makeDiagnostic(cmd, 'cloud-validate', findings, repoRoot, { status, startedAt: started, extra }) };
+};
+
+export type CloudStage = 'preview' | 'apply' | 'observe' | 'verify';
+export interface CloudStageOptions {
+  unit?: string;
+  ciRunId?: string;
+  ciStage?: 'preview' | 'apply';
+  attesterWorkflow?: string;
+  ciRepository?: string;
+  trustedWorkflowCheckout?: string;
+  approvalRef?: string;
+  approvedBy?: string;
+  env?: NodeJS.ProcessEnv;
+  now?: number;
+  /** Lists the Actions run's environment approvals; defaults to the GitHub API through gh. */
+  fetchApprovals?: (repository: string, runId: string) => Promise<unknown>;
+}
+
+type LocalReceipt = { receipt?: CloudReceipt; path?: string; problems: Array<[string, string]> };
+
+/** The latest receipt must be an anchored, schema-valid record of this unit at the current revision and inputs. */
+const localReceipt = (root: string, harness: string, intent: CloudIntent): LocalReceipt => {
+  const latest = latestReceiptPath(root, intent.unit_id);
+  if (!existsSync(latest)) return { problems: [['CLOUD_RECEIPT_MISSING', `No receipt for ${intent.unit_id}.`]] };
+  const body = readFileSync(latest, 'utf8');
+  let receipt: CloudReceipt;
+  try { receipt = JSON.parse(body) as CloudReceipt; } catch { return { problems: [['CLOUD_RECEIPT_INVALID', `${intent.unit_id} has an unreadable receipt.`]] }; }
+  const path = join(dirname(latest), receipt.receipt_kind + '-' + sha256(body) + '.json');
+  const problems: Array<[string, string]> = [];
+  if (schemaErrors('cloud-receipt.schema.json', receipt, harness).length || receipt.provider !== intent.provider ||
+      receipt.unit_id !== intent.unit_id || receipt.environment !== intent.environment) problems.push(['CLOUD_RECEIPT_INVALID', `${intent.unit_id} receipt does not match its intent.`]);
+  if (!existsSync(path) || readFileSync(path, 'utf8') !== body) problems.push(['CLOUD_RECEIPT_UNANCHORED', `${intent.unit_id} latest receipt has no immutable copy.`]);
+  if (receipt.source_revision !== gitHead(root)) problems.push(['CLOUD_RECEIPT_STALE', `${intent.unit_id} receipt was issued for another revision.`]);
+  for (const artifact of receipt.input_artifacts ?? []) {
+    const file = resolve(root, artifact.path);
+    if (file.startsWith(root + sep) && existsSync(file) && sha256File(file) !== artifact.sha256) {
+      problems.push(['CLOUD_RECEIPT_STALE', `${artifact.path} changed after the receipt.`]);
+    }
+  }
+  return { receipt, path, problems };
+};
+
+const githubApprovals = async (repository: string, runId: string): Promise<unknown> => {
+  const res = await runCommand(['gh', 'api', 'repos/' + repository + '/actions/runs/' + runId + '/approvals'], { cwd: tmpdir(), timeoutMs: 60000 });
+  if (res.exitCode || res.timedOut || res.truncated) return [];
+  try { return JSON.parse(res.stdout); } catch { return []; }
+};
+
+/**
+ * preview and verify import signed CI evidence (--ci-run-id); locally, verify checks the anchored
+ * receipts and observe reports their state. apply never runs a provider: it authorizes the
+ * previewed change only inside the <env>-apply job with a verified human approval.
+ */
+export const runCloudStage = async (repoRoot: string, harnessRoot: string, stage: CloudStage, opts: CloudStageOptions = {}): Promise<CloudResult> => {
+  const started = performance.now();
+  repoRoot = realpathSync(repoRoot);
+  const cmd = 'forge cloud ' + stage;
+  const now = opts.now ?? Date.now();
+  const done = (findings: Finding[], status?: DiagStatus, receipts: CloudResult['receipts'] = []): CloudResult =>
+    ({ receipts, diagnostic: makeDiagnostic(cmd, 'cloud-validate', findings, repoRoot, { status, startedAt: started }) });
+  if ((stage === 'preview' || stage === 'verify') && opts.ciRunId) {
+    const imported = await planAndValidateCloud(repoRoot, harnessRoot, { mode: 'validate', unit: opts.unit, ciRunId: opts.ciRunId,
+      ciStage: stage === 'preview' ? 'preview' : opts.ciStage ?? 'preview', attesterWorkflow: opts.attesterWorkflow,
+      ciRepository: opts.ciRepository, trustedWorkflowCheckout: opts.trustedWorkflowCheckout });
+    return { ...imported, diagnostic: { ...imported.diagnostic, command: cmd } };
+  }
+  if (stage === 'preview') {
+    return done([cf('CLOUD_PREVIEW_REQUIRES_CI', 'Provider previews are created only by the <env>-preview CI job.',
+      'Run the delivery workflow, then import its signed preview with --ci-run-id.')], 'BLOCKED');
+  }
+  const loaded = loadIntents(repoRoot, harnessRoot, opts.unit);
+  if (loaded.findings.length) return done(loaded.findings);
+  if (!loaded.intents.length) return done([cf('CLOUD_NO_INTENT', 'No matching infra/**/cloud-intent.yaml found.', 'Declare a cloud intent per infra unit.')], 'BLOCKED');
+  const locals = loaded.intents.map(({ intent }) => ({ intent, ...localReceipt(repoRoot, harnessRoot, intent) }));
+  const receipts = locals.flatMap(l => l.receipt ? [{ unit: l.intent.unit_id, path: l.path!, receipt: l.receipt }] : []);
+  if (stage === 'apply') {
+    const env = opts.env ?? process.env;
+    const reasons: string[] = [];
+    if (locals.length !== 1) reasons.push('Select exactly one unit with --unit.');
+    const [{ intent, receipt, problems }] = locals;
+    const runId = env.GITHUB_RUN_ID ?? '';
+    const environment = intent.environment + '-apply';
+    const ci = env.GITHUB_ACTIONS === 'true' && /^[1-9][0-9]*$/.test(runId) && env.FORGE_CLOUD_ENVIRONMENT === environment &&
+      (!opts.ciRunId || opts.ciRunId === runId);
+    if (!ci) reasons.push(`Apply is authorized only inside the ${environment} CI environment.`);
+    if (!receipt || problems.length || receipt.receipt_kind !== 'preview' || receipt.cloud_state !== 'PREVIEW_READY' ||
+        receipt.has_destructive_replace !== false || !receipt.provider_change_ref || !(Date.parse(receipt.preview_expires_at ?? '') > now)) {
+      reasons.push('A current, unexpired, non-destructive PREVIEW_READY receipt for this revision is required.');
+    }
+    const approvalRef = 'github-environment:' + environment + ':run/' + runId;
+    const approver = opts.approvedBy?.trim() ?? '';
+    if (opts.approvalRef !== approvalRef || !isHumanApprover(approver)) {
+      reasons.push(`A human approval of ${environment} for this run is required (--approval-ref ${approvalRef} --approved-by LOGIN).`);
+    } else if (ci) {
+      const repository = opts.ciRepository ?? env.GITHUB_REPOSITORY ?? '';
+      const approvals = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ? await (opts.fetchApprovals ?? githubApprovals)(repository, runId) : [];
+      const approved = Array.isArray(approvals) && approvals.some(a => a?.state === 'approved' && a.user?.login === approver &&
+        a.user?.type !== 'Bot' && Array.isArray(a.environments) && a.environments.some((e: { name?: unknown }) => e?.name === environment));
+      if (!approved) reasons.push(`GitHub records no human approval of ${environment} by ${approver} for run ${runId}.`);
+    }
+    if (reasons.length) {
+      return done([cf('IRREVERSIBLE_BOUNDARY_PAUSE', reasons.join(' '),
+        'Stop here: cloud apply is a one-way door that only the protected CI apply job may cross.', { blocking: true })], 'BLOCKED', receipts);
+    }
+    return { ...done([], 'PASS', receipts), apply_authorization: { unit_id: intent.unit_id, environment, provider_change_ref: receipt!.provider_change_ref!,
+      preview_sha256: receipt!.preview_sha256, approval_ref: approvalRef, approved_by: approver, ci_run_id: runId } };
+  }
+  const findings: Finding[] = [];
+  let unknown = false;
+  let missing = false;
+  for (const { intent, receipt, problems } of locals) {
+    if (!receipt) missing = true;
+    for (const [code, message] of problems) {
+      findings.push(cf(code, message, 'Re-run forge cloud plan/validate or import signed CI evidence.', { blocking: stage === 'verify' || !receipt }));
+    }
+    if (stage !== 'observe' || !receipt) continue;
+    if (receipt.cloud_state === 'EXECUTING') {
+      unknown = true;
+      findings.push(cf('CLOUD_STATE_UNKNOWN', `${intent.unit_id} has an apply receipt without an observed outcome.`,
+        'Observe provider stack events or deployment status before any retry.', { blocking: true }));
+    } else if (receipt.cloud_state === 'PREVIEW_READY' && !(Date.parse(receipt.preview_expires_at ?? '') > now)) {
+      findings.push(cf('CLOUD_PREVIEW_EXPIRED', `${intent.unit_id} preview expired.`, 'Create a fresh preview in CI before apply.', { blocking: true }));
+    } else if (receipt.cloud_state === 'FAILED' || receipt.cloud_state === 'BLOCKED') {
+      findings.push(cf('CLOUD_STATE_' + receipt.cloud_state, receipt.failure_reason ?? `${intent.unit_id} is ${receipt.cloud_state}.`,
+        'Resolve the recorded failure, then plan again.', { blocking: true }));
+    }
+  }
+  return done(findings, unknown ? 'UNKNOWN' : missing ? 'BLOCKED' : undefined, receipts);
 };

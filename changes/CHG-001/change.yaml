@@ -1,0 +1,25 @@
+title: Complete final audit verification and cross-family Order pilot
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-001/exit-predicate.json
+    baseline_sha256: "20d3113181fe72709104eab09e2b83f31429a7e85a4680225b29db738941970c"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+defect_layer: code-defect
+diagnosis_ref: "git:c1ee9336c73c086107ee2069f601c74a051ce1d5"
+schema: forge-change-request/v1
+change_id: CHG-001
+execution_mode: overdrive
+change_kind: bugfix
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-001/decisions.tsv

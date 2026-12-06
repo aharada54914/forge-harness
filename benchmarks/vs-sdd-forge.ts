@@ -27,7 +27,7 @@ for (const k of ['NODE_DISABLE_COMPILE_CACHE', 'PAYLOAD']) delete (env as NodeJS
 const rounds = 7;
 const feature = 'orders';
 const task = 'T-001';
-const realTest = 'node tests/check-order.mjs';
+const realTest = 'node tests/check-order.test.mjs';
 let appTest = realTest;
 let revision = 0;
 let expectCached = false;
@@ -228,12 +228,18 @@ function validateReuseControls() {
   const receipt = json(receiptPath);
   fs.writeFileSync(receiptPath,JSON.stringify({...receipt,worktree_digest:'0'.repeat(64)}));
   verify(false);
-  for (const file of ['tests/check-order.mjs',req,'.forge/evidence/gate-calibration.json']) {
+  for (const file of ['tests/check-order.test.mjs',req,'.forge/evidence/gate-calibration.json']) {
     const name = path.join(project,file), original = fs.readFileSync(name);
     try {
       fs.appendFileSync(name,' ');
-      verify(false);
-      verify(true);
+      if (file === 'tests/check-order.test.mjs') {
+        const stale = launch(node('verify'));
+        assert.equal(stale.status,2,stale.stdout);
+        assert.equal(JSON.parse(stale.stdout).failed_gate_id,'gate-calibration');
+      } else {
+        verify(false);
+        verify(true);
+      }
     } finally { fs.writeFileSync(name,original); }
     verify(false);
   }
@@ -255,17 +261,34 @@ function summarize(v: number[]) {
   const sorted = [...v].sort((a,b) => a-b);
   return {median_ms: sorted[Math.floor(sorted.length / 2)], min_ms: sorted[0], max_ms: sorted.at(-1)};
 }
-function sourceFor(n: number) { return 'export const fee = quantity => quantity * 2;\nexport const revision = '+n+';\n'; }
+function sourceFor(n: number) { return "export {lineCents} from './pricing.mjs';\nexport const revision = "+n+';\n'; }
 
 function prepare() {
   fs.mkdirSync(project);
   put('.gitignore', '.forge/run/\n.forge/cache/\n.forge/evidence/\nchanges/\nspecs/**/.spec-baseline.json\n');
-  put('tests/check-order.mjs', "import assert from 'node:assert/strict';\nimport {fee} from '../src/order.mjs';\nassert.equal(fee(7), 14);\nimport {revision} from '../src/order.mjs';\nconsole.log('revision ' + revision);\n");
   put(req, '# Orders\n\n- AC-001: Double the quantity.\n');
   put('specs/orders/design.md', '# Orders\n\nCompute quantity times two.\n');
   put('specs/orders/tasks.md', '# Orders\n\n## T-001 Calculate fees\nApproval: Approved\nStatus: Implementation Complete\nRisk: standard\n\n### Scope\n- src/order.mjs\n\n### Done When\n- AC-001 passes.\n');
   put('sdd/guardrails.yaml', fs.readFileSync(path.join(sdd, 'sdd/guardrails.example.yaml'), 'utf8'));
   put('src/order.mjs', sourceFor(0));
+  // The gate is calibrated against this fixture's own stable pricing module, not the Harness's catalog.
+  put('src/pricing.mjs', "export function lineCents(unitCents, quantity) {\n  if (!Number.isSafeInteger(quantity) || quantity < 1) throw new RangeError('Invalid quantity');\n  return unitCents * quantity;\n}\n");
+  put('tests/check-order.test.mjs', [
+    "import assert from 'node:assert/strict';",
+    "import {lineCents,revision} from '../src/order.mjs';",
+    "const prices = () => assert.equal(lineCents(7,2),14);",
+    "const rejects = () => assert.throws(() => lineCents(250,0),RangeError);",
+    "if (process.env.NODE_TEST_CONTEXT) {",
+    "  const {test} = await import('node:test');",
+    "  test('prices every unit',prices);",
+    "  test('rejects empty lines',rejects);",
+    "} else { prices(); rejects(); console.log('revision ' + revision); }",
+  ].join('\n')+'\n');
+  put('.mutations', [
+    {id:'add-instead-of-multiply',path:'src/pricing.mjs',find:'unitCents * quantity',replace:'unitCents + quantity',test:'tests/check-order.test.mjs',title:'prices every unit',expected:'KILLED',gate_id:'pricing'},
+    {id:'accept-empty-line',path:'src/pricing.mjs',find:'quantity < 1',replace:'quantity < 0',test:'tests/check-order.test.mjs',title:'rejects empty lines',expected:'KILLED',gate_id:'pricing'},
+    {id:'pricing-syntax-control',path:'src/pricing.mjs',find:"throw new RangeError('Invalid quantity');",replace:"throw new RangeError('Invalid quantity';",test:'tests/check-order.test.mjs',title:'rejects empty lines',expected:'INVALID_MUTANT',gate_id:'pricing'},
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
   const git = (...args: string[]) => ok({file: 'git', args: ['-c','core.hooksPath=' + os.devNull, ...args]}).trim();
   git('init', '-q', '-b', 'main');
   git('add', '.');
@@ -280,13 +303,9 @@ function prepare() {
   git('add', '.');
   git('-c','user.name=Benchmark','-c','user.email=benchmark@localhost','-c','commit.gpgSign=false','commit','-qm','Generated host manifests');
   ok(node('change','Double the order quantity','--kind','feature','--check',appTest));
-  const calibration = path.join(harness,'.forge/evidence/gate-calibration.json');
-  if (verifyGateCalibration(harness, harness)) {
-    fs.mkdirSync(path.join(project,'.forge/evidence'), {recursive:true});
-    fs.copyFileSync(calibration,path.join(project,'.forge/evidence/gate-calibration.json'));
-  } else {
-    ok({file: process.execPath, args: [path.join(harness,'tests/mutations/run-mutations.ts'),'--root',project],cwd:harness,timeout:240000});
-  }
+  const calibration = JSON.parse(ok({...node('gate-calibration'),timeout:240000}));
+  assert.equal(calibration.killed,calibration.total_valid_mutants);
+  assert.ok(verifyGateCalibration(project, harness), 'fixture gate calibration did not verify');
   // Clone after both products' fixtures exist; SDD's telemetry cannot dirty Forge's watched tree.
   fs.cpSync(project, sddProject, {recursive:true});
   const inventory = (root: string) => fs.readdirSync(root, {recursive:true,withFileTypes:true})
@@ -326,14 +345,14 @@ async function profile() {
     isolatedTrue.push(performance.now() - trueStart);
     assert.equal(liveTrue.exitCode, 0, liveTrue.stderr);
     const startedAt = performance.now();
-    const acceptance = await runSandboxedCommand(['node','tests/check-order.mjs'],verificationSandbox);
+    const acceptance = await runSandboxedCommand(['node','tests/check-order.test.mjs'],verificationSandbox);
     isolatedAcceptance.push(performance.now() - startedAt);
     assert.equal(acceptance.exitCode,0,acceptance.stderr);
     for (const [cmd, list, expected] of [
       [{file: '/usr/bin/true', args: []}, noop, ''],
       [{file:process.execPath, args:['-e','process.stdout.write("ready")']},nodeNoop,'ready'],
       [rpc('ping'),ping,'pong\n'],
-      [{file:process.execPath, args:['tests/check-order.mjs']},directAcceptance,'revision 0\n'],
+      [{file:process.execPath, args:['tests/check-order.test.mjs']},directAcceptance,'revision 0\n'],
     ] as const) {
       const r = launch(cmd); assert.equal(r.status,0); assert.equal(r.stdout,expected); list.push(r.ms);
     }

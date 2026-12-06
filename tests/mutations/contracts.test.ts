@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { reviewSigner } from '../unit/fixtures.ts';
 import { renderStatechart } from '../../src/packs/ddd.ts';
 import { isAuthorizedToProceed, requiredGateReceipts, validateExitPredicate } from '../../src/pure/transitions.ts';
 import { evaluatePreToolHook, scanAntiAlibi } from '../../src/security/hook-guard.ts';
@@ -95,7 +96,8 @@ test('Overdrive retains SPEC_EVALUATING when the review receipt is absent', t =>
   assert.equal(command('git', ['init', '--quiet', '-b', 'main']).status, 0);
   writeFileSync(join(cwd, 'review.mjs'), `
     console.log(JSON.stringify({
-      role: process.env.FORGE_EVALUATOR_ROLE,
+      role: process.env.FORGE_EVALUATOR_ROLE, evaluator_id: process.env.FORGE_EVALUATOR_ROLE,
+      model_id: 'gpt-fixture', model_family: 'openai', author_model_family: process.env.FORGE_AUTHOR_MODEL_FAMILY,
       review_inputs_sha256: process.env.FORGE_REVIEW_INPUTS_SHA256,
       verdict: 'PASS',
       perspectives: Object.fromEntries(['P1','P2','P3','P4','P5','P6'].map(key => [key,'PASS'])),
@@ -120,7 +122,15 @@ test('Overdrive retains SPEC_EVALUATING when the review receipt is absent', t =>
   for (const output of ['state.json', 'decisions.tsv', 'evidence/verify.json']) {
     assert.equal(command('git', ['check-ignore', '--quiet', changes + output]).status, 0);
   }
-  const evaluate = forge('eval', '--change', 'CHG-001', '--phase', 'spec',
+  const signReview = reviewSigner(t,cwd);
+  const inputs = JSON.parse(forge('eval','--change','CHG-001','--phase','spec','--print-inputs').stdout);
+  for (const suffix of ['a','b']) {
+    const row = spawnSync(process.execPath,['review.mjs',suffix],{cwd,encoding:'utf8',env:{
+      FORGE_EVALUATOR_ROLE:'spec-reviewer-'+suffix,FORGE_AUTHOR_MODEL_FAMILY:'anthropic',FORGE_REVIEW_INPUTS_SHA256:inputs.inputs_sha256,
+    }});
+    signReview(JSON.parse(row.stdout));
+  }
+  const evaluate = forge('eval', '--change', 'CHG-001', '--phase', 'spec', '--author-model', 'claude-fixture',
     '--evaluator-command', 'node review.mjs a', '--evaluator-command', 'node review.mjs b');
   assert.equal(evaluate.status, 0, evaluate.stdout + evaluate.stderr);
   const resumed = forge('overdrive', '--resume', 'CHG-001');

@@ -1,0 +1,10 @@
+{
+  "exit_predicate": {
+    "summary": "Complete final audit verification and cross-family Order pilot",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}

@@ -16,7 +16,8 @@ import {
 import { parseYaml, toYaml } from '../packs/yaml.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
-import { gateEvidence, cleanHead, readQualityReceipt } from '../ledger/quality-evidence.ts';
+import { gateEvidence, cleanHead, readQualityReceipt, requireIndependentEvaluations, saveReconcilePrepare } from '../ledger/quality-evidence.ts';
+import { modelFamily } from '../pure/model-family.ts';
 import { classifyRestack, evaluateTransition, recordPremiseCheck, validateExitPredicate, validateWorkflowRunShape, type TransitionOptions } from '../pure/transitions.ts';
 import { runIsolationPreflight } from '../security/hook-guard.ts';
 
@@ -309,14 +310,17 @@ function observedMerge(root: string, checkedSha: string, target: string) {
 
 export function verifyDeliveryTree(root: string, merged: string, target: string, verified: string) {
   const reject = () => { throw new ForgeError('UNVERIFIED_MERGE',2,'Target ancestry or verified tree does not match the observed delivery.'); };
-  if (!/^[a-f0-9]{40}$/.test(merged) || !/^[a-f0-9]{40}$/.test(verified) ||
+  if (!/^[a-f0-9]{40}$/.test(merged) || !/^[a-f0-9]{40}$/.test(verified) || merged === verified ||
       !git(root,['show-ref','--verify','--quiet',target]).ok ||
       !git(root,['merge-base','--is-ancestor',merged,target]).ok) reject();
+  // Delivery is a real merge of the verified revision, whatever the resulting tree looks like.
+  const listed = git(root,['rev-list','--parents','-n','1',merged]);
+  const parents = listed.out.split(' ').slice(1);
+  if (!listed.ok || parents.length < 2 || !git(root,['merge-base','--is-ancestor',verified,merged]).ok) reject();
   const checkedTree = git(root,['rev-parse',verified+'^{tree}']);
   const mergedTree = git(root,['rev-parse',merged+'^{tree}']);
   if (!checkedTree.ok || !mergedTree.ok) reject();
   if (checkedTree.out !== mergedTree.out) {
-    const parents = git(root,['show','-s','--format=%P',merged]).out.split(' ');
     if (parents.length !== 2 || parents[1] !== verified) reject();
     const upstream = parents[0];
     const base = git(root,['merge-base',verified,upstream]);
@@ -348,6 +352,7 @@ export function proveDelivery(root: string, run: WorkflowRun, merged: string, ta
     throw new ForgeError('STALE_GATE_EVIDENCE', 2, 'Verification differs from the shipping decision');
   }
   verifyDeliveryTree(root, merged, target, verified.head_sha);
+  requireIndependentEvaluations(root, run);
   const audit = validateDeliveryAudit(root, run);
   return {
     target, merged, verified_head: verified.head_sha, merge_tree_sha: git(root, ['rev-parse', merged + '^{tree}']).out,
@@ -423,11 +428,13 @@ export async function runOverdrive(root: string, harness: string, opts: Overdriv
           projectHotfixDebt(root, harness, id);
           return workflowResult(run);
         }
+        if (run.risk_tier === 'tier-0') saveReconcilePrepare(root, run);
         run = move(root, run, run.risk_tier === 'tier-0' ? 'READY_TO_SHIP' : 'EVALUATING', live, 'All declared checks passed', {gateId: 'acceptance', gatePassed: true},
           {coverage_complete: true});
         break;
       }
       case 'EVALUATING':
+        saveReconcilePrepare(root, run);
         run = move(root, run, 'READY_TO_SHIP', live, 'Exit predicate satisfied');
         break;
       case 'READY_TO_SHIP':
@@ -807,13 +814,6 @@ export interface TrailAuditReceipt {
   attention_flags: string[];
 }
 
-const modelFamily = (name: unknown): string | undefined => {
-  if (typeof name !== 'string') return undefined;
-  if (/claude|anthropic|sonnet|opus|haiku|fable/i.test(name)) return 'anthropic';
-  if (/openai|codex|gpt|^o[134](?:$|-)/i.test(name)) return 'openai';
-  if (/gemini|google/i.test(name)) return 'google';
-  return undefined;
-};
 
 function corroboratesReview(root: string, review: AuditFields | undefined, expected: string[]) {
   if (!review || !auditObject(review.response) || review.response.verdict !== 'PASS' ||
@@ -968,7 +968,8 @@ export function validateDeliveryAudit(root: string, run: WorkflowRun) {
   const binding = fs.existsSync(pointer) ? JSON.parse(fs.readFileSync(pointer,'utf8')) : undefined;
   if (binding && (typeof binding.transcript !== 'string' || binding.decisions_tsv_sha256 !== recorded.decisions_tsv_sha256)) return reject();
   const fresh = auditTrail(root, run.change_id, {reviewerModel: recorded.reviewed_by_model,transcriptPath:binding?.transcript}, false);
-  if (!['VERIFIED', 'DEGRADED_SINGLE_VENDOR'].includes(fresh.audit_status) || !fresh.audited_run_ids.includes(run.run_id) ||
+  // A single-vendor audit stays recordable as degraded, but only a cross-family audit can deliver.
+  if (fresh.audit_status !== 'VERIFIED' || recorded.audit_status !== 'VERIFIED' || !fresh.audited_run_ids.includes(run.run_id) ||
       !fresh.verified_rows || !fresh.transcript_sha256 ||
       jcsSha256({...fresh, audited_at: recorded.audited_at}) !== jcsSha256(recorded)) return reject();
   return recorded;

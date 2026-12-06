@@ -6,7 +6,7 @@ import { createHash, randomBytes, createPublicKey, verify } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, readdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
-import { tmpdir, userInfo } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { canonicalizeJcs, jcsSha256 } from '../pure/jcs.ts';
 import { ForgeError } from '../contracts.ts';
 import { parseYaml } from './yaml.ts';
@@ -373,6 +373,18 @@ export interface SandboxOptions {
   timeoutMs?: number;
   input?: string;
   env?: NodeJS.ProcessEnv;
+  /** Directories the command may never write, even through an otherwise writable grant. */
+  denyWriteDirs?: string[];
+  /** Lets a real model CLI read its install and login state and reach HTTPS; writes stay confined. */
+  allowModelCliAccess?: boolean;
+}
+
+// A model CLI keeps its login and session state under the evaluator's home directory.
+const MODEL_CLI_STATE = ['.codex', '.claude', '.config/claude', '.cache/claude', '.local/state/claude', 'Library/Caches/claude-cli-nodejs'];
+const MODEL_CLI_READS = ['.local', '.nvm', '.config', 'Library/Keychains', 'Library/Preferences'];
+const MODEL_CLI_ENV = ['USER', 'LOGNAME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS'];
+function evaluatorHome(opts: SandboxOptions) {
+  return realpathSync(opts.env?.FORGE_EVALUATOR_HOME ?? homedir());
 }
 
 // Enumerate names only. The empty read-only mounts hide underlying data even from native children.
@@ -405,14 +417,24 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions): st
     throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Cannot grant access to an environment file.');
   if (process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec')) {
     const subpath = (p: string) => '(subpath ' + JSON.stringify(p) + ')';
+    const home = opts.allowModelCliAccess ? evaluatorHome(opts) : undefined;
+    const literal = (p: string) => '(literal ' + JSON.stringify(p) + ')';
+    // Claude Code also keeps per-user scratch state in a fixed /tmp directory.
+    const cliState = home ? [...MODEL_CLI_STATE.map(p => join(home, p)), '/private/tmp/claude-' + userInfo().uid] : [];
     const read = [
       '/System', '/Library/Apple', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
       '/private/var/db/timezone', '/private/etc/ssl', '/private/etc/openssl',
       dirname(dirname(realpathSync(process.execPath))), ...projectReads, writeDir, temp,
+      ...(home ? ['/Applications', '/Library/Keychains', '/Library/Preferences', '/private/etc', '/private/var/run',
+        '/private/var/db/mds', '/private/var/folders', ...MODEL_CLI_READS.map(p => join(home, p)), ...cliState] : []),
     ];
+    const denied = [...new Set([...(opts.readOnlyWorktree || home ? [realpathSync(opts.cwd)] : []),
+      ...(opts.denyWriteDirs ?? []).map(p => realpathSync(p))])];
     const profile = [
       '(version 1)', '(allow default)', '(deny network*)',
       ...(opts.allowLocalhost ? ['(allow network-outbound (remote ip "localhost:*"))'] : []),
+      ...(home ? ['(allow network-outbound (remote tcp "*:443"))', '(allow network-outbound ' + literal('/private/var/run/mDNSResponder') + ')',
+        '(allow file-read-data ' + literal(home) + ' ' + literal(join(home, '.claude.json')) + ')'] : []),
       '(deny file-read-data)', '(allow file-read-data (literal "/") ' + read.map(subpath).join(' ') + ' ' +
         readFiles.map(path => '(literal ' + JSON.stringify(path) + ')').join(' ') + ')',
       '(deny file-read-data (regex #"/[.]env[^/]*($|/)"))',
@@ -420,11 +442,14 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions): st
         '(deny file-read-data (regex #"/[.]forge/(run|cache|bin|staged-plugins)(/|$)" #"/[.]forge/evidence/(last-)?verify[.]json$" #"/changes/CHG-[0-9]+/([.]epochs|state[.]lock|evidence|reviews|state[.]json|decisions[.]tsv|trail-audit(-input)?[.]json|transcript[.]jsonl)(/|$)"))',
       ] : []),
       '(deny file-write*)', '(allow file-write* ' + subpath(writeDir) + ' ' + subpath(temp) + ' (literal "/dev/null"))',
+      ...(home ? ['(allow file-write* ' + cliState.map(subpath).join(' ') + ' (regex #"^' + home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/[.]claude[.]json"))'] : []),
+      // The project stays read-only regardless of any earlier grant.
+      ...(denied.length ? ['(deny file-write* ' + denied.map(subpath).join(' ') + ')'] : []),
     ].join('\n');
     return ['/usr/bin/sandbox-exec', '-p', profile];
   }
   if (process.platform === 'linux' && existsSync('/usr/bin/bwrap')) {
-    const args = ['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session'];
+    const args = ['/usr/bin/bwrap', '--unshare-all', ...(opts.allowModelCliAccess ? ['--share-net'] : []), '--die-with-parent', '--new-session'];
     if (opts.isolatedInputs) {
       for (const dir of ['/usr', '/bin', '/lib', '/lib64', '/sbin'].filter(existsSync)) args.push('--ro-bind', dir, dir);
     } else args.push('--ro-bind', '/', '/');
@@ -435,6 +460,13 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions): st
     for (const dir of reads) args.push('--ro-bind', dir, dir);
     for (const file of readFiles) args.push('--ro-bind', file, file);
     args.push('--dev', '/dev', '--proc', '/proc', '--bind', writeDir, writeDir, '--bind', temp, temp);
+    if (opts.allowModelCliAccess) {
+      const home = evaluatorHome(opts);
+      for (const dir of MODEL_CLI_READS.map(p => join(home, p)).filter(existsSync)) args.push('--ro-bind', dir, dir);
+      for (const dir of MODEL_CLI_STATE.map(p => join(home, p)).filter(existsSync)) args.push('--bind', dir, dir);
+      for (const file of ['/etc/resolv.conf', '/etc/hosts', '/etc/ssl', '/etc/ca-certificates'].filter(existsSync)) args.push('--ro-bind', file, file);
+    }
+    for (const dir of opts.denyWriteDirs ?? []) if (existsSync(dir)) args.push('--ro-bind', realpathSync(dir), realpathSync(dir));
     const emptyDirectory = mkdtempSync(join(temp, 'mask-'));
     args.push(...linuxEnvironmentMasks([...projectReads, writeDir], emptyDirectory));
     for (const dir of privateRoots) args.push('--remount-ro', dir);
@@ -457,7 +489,11 @@ export async function runSandboxedCommand(argv: readonly string[], opts: Sandbox
     const env = safeEnv(temp, { TMPDIR: temp, TMP: temp, TEMP: temp });
     for (const key of ['GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME',
       'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL', 'FORGE_EVALUATOR_ROLE', 'FORGE_REVIEW_INPUTS_SHA256',
-      'FORGE_CHANGE_ID', 'FORGE_EVAL_PHASE']) if (opts.env?.[key]) env[key] = opts.env[key];
+      'FORGE_CHANGE_ID', 'FORGE_EVAL_PHASE', 'FORGE_AUTHOR_MODEL_FAMILY']) if (opts.env?.[key]) env[key] = opts.env[key];
+    if (opts.allowModelCliAccess) {
+      env.HOME = evaluatorHome(opts);
+      for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
+    }
     const prefix = sandboxPrefix(writeDir, temp, opts);
     const probeBackend = () => {
       if (!prefix) return;

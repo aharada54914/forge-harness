@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef FORGE_HARNESS_ROOT
@@ -84,13 +85,51 @@ static int valid_antigravity(const buf_t *out) {
   return 1;
 }
 
-static int fallback_error(void) {
-  const char *json = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"hook_fallback_error\"}}\n";
-  if (!strcmp(hook_host, "antigravity")) json = "{\"decision\":\"deny\",\"reason\":\"hook_fallback_error\"}\n";
-  if (!strcmp(hook_host, "codex")) json = "{\"permissionDecision\":\"deny\",\"reason\":\"hook_fallback_error\"}\n";
-  if (!strcmp(hook_host, "copilot")) json = "{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"hook_fallback_error\"}\n";
-  if (write_all(STDOUT_FILENO, json, strlen(json))) return 2;
-  return !strcmp(hook_host, "antigravity") ? 0 : 2;
+/* Host-specific fail-closed denial: Antigravity reads exit 0 plus an explicit deny, the others exit 2. */
+static int fallback_deny(const char *reason) {
+  const char *json;
+  int antigravity = !strcmp(hook_host, "antigravity");
+  if (antigravity) json = "{\"decision\":\"deny\",\"reason\":\"%s\"}\n";
+  else if (!strcmp(hook_host, "codex")) json = "{\"permissionDecision\":\"deny\",\"reason\":\"%s\"}\n";
+  else if (!strcmp(hook_host, "copilot")) json = "{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"%s\"}\n";
+  else json = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"%s\"}}\n";
+  char out[256];
+  int n = snprintf(out, sizeof out, json, reason);
+  if (n < 0 || (size_t)n >= sizeof out || write_all(STDOUT_FILENO, out, (size_t)n)) return 2;
+  if (!antigravity) {
+    n = snprintf(out, sizeof out, "HOOK_FAIL_CLOSED: %s\n", reason);
+    if (n < 0 || (size_t)n >= sizeof out || write_all(STDERR_FILENO, out, (size_t)n)) return 2;
+  }
+  return antigravity ? 0 : 2;
+}
+static int fallback_error(void) { return fallback_deny("hook_fallback_error"); }
+
+/* Total wall-clock budget for the cold hook path, from FORGE_HOOK_TIMEOUT_MS (default 5000 ms). */
+static long long hook_timeout_ms(void) {
+  const char *raw = getenv("FORGE_HOOK_TIMEOUT_MS");
+  if (!raw || !*raw) return 5000;
+  char *end;
+  errno = 0;
+  long long value = strtoll(raw, &end, 10);
+  if (errno || *end || value < 1 || value > 600000) return 5000;
+  return value;
+}
+
+/* Nanoseconds on the monotonic clock, or -1 when the clock is unavailable (treated as an expired deadline). */
+static long long monotonic_ns(void) {
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+  return (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
+}
+
+/* Milliseconds left before the deadline, rounded up so a positive remainder never polls for zero. */
+static int remaining_ms(long long deadline_ns) {
+  long long now = monotonic_ns();
+  if (now < 0) return 0;
+  long long left = deadline_ns - now;
+  if (left <= 0) return 0;
+  long long ms = (left + 999999LL) / 1000000LL;
+  return ms > INT_MAX ? INT_MAX : (int)ms;
 }
 
 static void put(buf_t *b, const char *s, size_t n) {
@@ -224,8 +263,16 @@ static int supervise_hook(char *script) {
       !posix_spawn_file_actions_addclose(&actions, channels[i][1]);
   }
   char *args[] = {"node", script, "--host", (char *)hook_host, NULL};
-  pid_t child;
-  ok = ok && !posix_spawnp(&child, "node", &actions, NULL, args, environ);
+  /* The child leads its own process group so a deadline can kill everything it started. */
+  posix_spawnattr_t attr;
+  int attr_ok = !posix_spawnattr_init(&attr);
+  ok = ok && attr_ok && !posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP) && !posix_spawnattr_setpgroup(&attr, 0);
+  long long start = monotonic_ns();
+  ok = ok && start >= 0;
+  long long deadline = start + hook_timeout_ms() * 1000000LL;
+  pid_t child = -1;
+  ok = ok && !posix_spawnp(&child, "node", &actions, &attr, args, environ);
+  if (attr_ok) posix_spawnattr_destroy(&attr);
   posix_spawn_file_actions_destroy(&actions);
   struct pollfd readers[2];
   for (int i = 0; i < 2; i++) {
@@ -234,13 +281,19 @@ static int supervise_hook(char *script) {
   }
   if (!ok) {
     for (int i = 0; i < 2; i++) if (readers[i].fd != -1) close(readers[i].fd);
+    if (child > 0) { kill(-child, SIGKILL); kill(child, SIGKILL); while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {} }
     return fallback_error();
   }
   buf_t output[2] = {{0}, {0}};
+  int timed_out = 0;
+  /* Read loop: every poll waits only for the time left before the single total deadline. */
   while (ok && (readers[0].fd >= 0 || readers[1].fd >= 0)) {
-    int ready = poll(readers, 2, 10000);
+    int wait_ms = remaining_ms(deadline);
+    if (!wait_ms) { ok = 0; timed_out = 1; break; }
+    int ready = poll(readers, 2, wait_ms);
     if (ready < 0 && errno == EINTR) continue;
-    if (ready <= 0) { ok = 0; break; }
+    if (ready < 0) { ok = 0; break; }
+    if (!ready) continue;
     for (int i = 0; i < 2; i++) {
       if (!readers[i].revents) continue;
       char chunk[8192];
@@ -252,10 +305,24 @@ static int supervise_hook(char *script) {
     }
   }
   for (int i = 0; i < 2; i++) if (readers[i].fd != -1) close(readers[i].fd);
-  if (!ok) kill(child, SIGKILL);
+  /* Exit loop: the child may close its pipes and keep running, so reaping is non-blocking until the deadline. */
   int status = 0;
-  pid_t result;
-  do { result = waitpid(child, &status, 0); } while (result < 0 && errno == EINTR);
+  pid_t result = 0;
+  while (ok) {
+    result = waitpid(child, &status, WNOHANG);
+    if (result < 0 && errno == EINTR) continue;
+    if (result != 0) break;
+    int wait_ms = remaining_ms(deadline);
+    if (!wait_ms) { ok = 0; timed_out = 1; break; }
+    poll(NULL, 0, wait_ms < 5 ? wait_ms : 5);
+  }
+  if (!ok) {
+    kill(-child, SIGKILL);
+    kill(child, SIGKILL);
+    do { result = waitpid(child, &status, 0); } while (result < 0 && errno == EINTR);
+    for (int i = 0; i < 2; i++) free(output[i].p);
+    return timed_out ? fallback_deny("hook_fallback_timeout") : fallback_error();
+  }
   int code = result == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   ok = ok && (code == 0 || code == 2);
   if (!strcmp(hook_host, "antigravity"))

@@ -779,3 +779,82 @@ export const generateSqlHandoff = (contractPath: string, migrationsDir: string |
   const findings = targetVerified ? [] : [sf('SQL_TARGET_ENGINE_UNVERIFIED', localVerified, 'Run the command verifier against the pinned isolated target engine before handoff.')];
   return { diagnostic: makeDiagnostic('forge sql handoff', 'sql-verify', findings, v.repoRoot, { status: targetVerified ? 'PASS' : 'BLOCKED', extra: { evidence_path: rel(v.repoRoot, jsonPath), evidence_sha256: digest } }), jsonPath, markdownPath, bundleSha256: digest };
 };
+
+export interface SqlObserveOptions {
+  baselineRef?: string;
+  /** Read-only command that reports the migrations a database has applied; it never applies or repairs. */
+  observerCommand?: string;
+}
+
+/**
+ * Observe a database after an unknown outcome without changing it. The observer receives the
+ * declared migrations on stdin and returns `{input_sha256, engine:{family,version}, applied:[path]}`.
+ * Without an observer the real state stays UNKNOWN; local evidence is reported but never stands in for it.
+ */
+export const observeSqlState = async (contractPath: string, migrationsDir: string | undefined, harnessRoot: string,
+  opts: SqlObserveOptions = {}): Promise<{ diagnostic: Diagnostic; observation?: Record<string, unknown> }> => {
+  const command = 'forge sql observe';
+  const v = validateSqlContract(contractPath, migrationsDir, harnessRoot, opts);
+  if (v.diagnostic.status !== 'PASS') return { diagnostic: { ...v.diagnostic, command } };
+  const c = v.contract!;
+  const migrations = v.migrations.map(file => ({ path: rel(v.repoRoot, file), sha256: sha256File(file) }));
+  const dir = evidenceDir(v.repoRoot);
+  let local_evidence: { status: string; receipt_sha256?: string; current: boolean } = { status: 'MISSING', current: false };
+  try {
+    const digest = JSON.parse(readFileSync(join(dir, 'verify-latest.json'), 'utf8')).receipt_sha256;
+    const body = readFileSync(join(dir, 'verify-' + digest + '.json'), 'utf8');
+    const receipt = JSON.parse(body);
+    const artifacts: Array<{ path: string; sha256: string }> = receipt.binding?.artifacts ?? [];
+    const current = sha256(body) === digest && receipt.binding?.revision === gitHead(v.repoRoot) &&
+      migrations.every(m => artifacts.some(a => a.path === m.path && a.sha256 === m.sha256));
+    local_evidence = { status: sha256(body) === digest ? receipt.status : 'TAMPERED', receipt_sha256: digest, current };
+  } catch { /* No local verification receipt. */ }
+  const findings: Finding[] = [];
+  let db_state = 'UNKNOWN';
+  let applied: string[] | undefined;
+  let observer: ReturnType<typeof verifierIdentity> | undefined;
+  if (!opts.observerCommand) {
+    findings.push(sf('SQL_OBSERVER_REQUIRED', 'No read-only observer was supplied, so the database state is unknown.',
+      'Supply --observer with a read-only command for the target database before any retry.'));
+  } else {
+    const home = mkdtempSync(join(tmpdir(), 'forge-sql-observe-'));
+    try {
+      const payload = { schema: 'forge-sql-observe/v1', engine: c.engine, migrations };
+      const input_sha256 = jcsSha256(payload);
+      observer = verifierIdentity(tokenize(opts.observerCommand));
+      const result = await runSandboxedCommand(observer.command, { cwd: home, env: safeEnv(home), allowLocalhost: true,
+        allowedReadFiles: observer.files.map(f => f.path),
+        input: JSON.stringify({ ...payload, input_sha256 }), timeoutMs: Math.min(c.execution_limits.statement_timeout_ms, 60000) });
+      let report: { input_sha256?: unknown; engine?: { family?: unknown; version?: unknown }; applied?: unknown } | undefined;
+      try { report = JSON.parse(result.stdout); } catch { report = undefined; }
+      if (result.exitCode !== 0 || result.timedOut || result.truncated || report?.input_sha256 !== input_sha256 ||
+          !Array.isArray(report.applied) || !report.applied.every(p => typeof p === 'string')) {
+        findings.push(sf('SQL_STATE_UNKNOWN', 'The observer did not return a bound, well-formed observation.', 'Repair the observer and observe again before any retry.'));
+      } else if (report.engine?.family !== c.engine.family || report.engine?.version !== c.engine.version) {
+        db_state = 'ENGINE_MISMATCH';
+        findings.push(sf('SQL_ENGINE_MISMATCH', 'The observed engine differs from the contract.', 'Point the observer at the declared target engine.'));
+      } else {
+        applied = report.applied as string[];
+        const declared = migrations.map(m => m.path);
+        const prefix = applied.every((path, i) => declared[i] === path);
+        db_state = !prefix ? 'DRIFTED' : applied.length === declared.length ? 'IN_SYNC' : 'PENDING';
+        if (!prefix) findings.push(sf('SQL_STATE_DRIFT', 'Applied migrations are not a prefix of the declared order.', 'Reconcile the database with the migration history; never auto-repair.'));
+      }
+    } catch (error) {
+      findings.push(sf('SQL_STATE_UNKNOWN', 'The observer could not run: ' + String(error), 'Repair the observer and observe again before any retry.'));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+  const status = db_state === 'IN_SYNC' || db_state === 'PENDING' ? 'PASS' : db_state === 'UNKNOWN' ? 'UNKNOWN' : 'FAIL';
+  const observation = { ...scrubReceipt({ schema: 'forge-sql-observation/v1', observed_at: nowIso(), db_state, migrations,
+    ...(applied && { applied, pending: migrations.slice(applied.length).map(m => m.path) }), local_evidence,
+    ...(observer && { observer: observer.files }) }), secrets_scrubbed: true };
+  const body = JSON.stringify(observation, null, 2) + '\n';
+  mkdirSync(dir, { recursive: true });
+  const digest = sha256(body);
+  const path = join(dir, 'observe-' + digest + '.json');
+  writeAtomic(path, body);
+  return { observation, diagnostic: makeDiagnostic(command, 'sql-verify', findings, v.repoRoot, { status,
+    extra: { evidence_path: rel(v.repoRoot, path), evidence_sha256: digest } }) };
+};

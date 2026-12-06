@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { GUARDED_TOOLS, verifyHookRegistration } from '../hostgen/sync.ts';
-import { activeWaiver, isScannableSource, scanAntiAlibi } from './anti-alibi.ts';
+import { activeWaiver, executableCode, isScannableSource, scanAntiAlibi } from './anti-alibi.ts';
 export { scanAntiAlibi } from './anti-alibi.ts';
 import { parseYaml } from '../packs/yaml.ts';
 import * as fs from 'node:fs';
@@ -298,11 +298,32 @@ const tamper = (label: string, target: string): Violation => ({
   remediation: 'Use the forge CLI (or a human CODEOWNERS PR) for control-plane updates.',
 });
 
-const testDeletion = (target: string): Violation => ({
+const testDeletion = (target: string, detail = `deleting test file ${target} is not approved`): Violation => ({
   code: 'TEST_DELETION_UNAPPROVED',
-  detail: `deleting test file ${target} is not approved`,
+  detail,
   remediation: 'Register the retirement in .forge/approved-test-retirements.json via a human PR first.',
 });
+
+// Definitions in executable code only: comments and string contents cannot pad the count.
+const TEST_DEFINITION = /(?:^|[^\w$.])(?:test|it)\s*\(|^[ \t]*(?:async[ \t]+)?def[ \t]+test\w*[ \t]*\(|^[ \t]*func[ \t]+Test\w*[ \t]*\(|@Test\b|#\[(?:tokio::)?test\]/gm;
+
+export function testDefinitionCount(rel: string, text: string): number {
+  return (executableCode(rel, text).match(TEST_DEFINITION) ?? []).length;
+}
+
+/** A test edit is allowed when it keeps or adds test definitions; a reduction is a partial retirement. */
+function testReduction(rel: string, before: string, after: string, ctx: GuardContext): Violation | undefined {
+  if (!TEST_FILE.test(rel)) return undefined;
+  const was = testDefinitionCount(rel, before);
+  const now = testDefinitionCount(rel, after);
+  if (now >= was || testDeletionApproved(rel, ctx)) return undefined;
+  return testDeletion(rel, `editing test file ${rel} reduces its test definitions from ${was} to ${now}`);
+}
+
+function testOverwrite(raw: string, rel: string, ctx: GuardContext): Violation | undefined {
+  if (!TEST_FILE.test(rel) || !fs.existsSync(targetPath(raw, ctx)) || testDeletionApproved(rel, ctx)) return undefined;
+  return testDeletion(rel, `overwriting test file ${rel} with uninspected content is not approved`);
+}
 
 // ---------------------------------------------------------------------------------------------------
 // Anti-Alibi (specs/05 §6, specs/01 §5.2)
@@ -340,6 +361,7 @@ interface PatchFile {
   file: string;
   added: string[];
   removed: string[];
+  movedAway?: boolean;
 }
 
 function parsePatch(text: string): PatchFile[] {
@@ -353,6 +375,7 @@ function parsePatch(text: string): PatchFile[] {
       files.push(current);
     } else if (move) {
       if (!current || current.op !== 'update') throw new Error('Unexpected move');
+      current.movedAway = true;
       files.push({ op: 'move', file: move[1].trim(), added: [], removed: [] });
     } else if (current && line.startsWith('+')) {
       current.added.push(line.slice(1));
@@ -371,7 +394,22 @@ function checkPatch(text: string, ctx: GuardContext): Violation | undefined {
     const rel = normalizePath(f.file, ctx, true);
     const label = protectedReason(rel, ctx);
     if (label) return tamper(label, rel);
-    if ((f.op !== 'add' || fs.existsSync(targetPath(f.file, ctx))) && TEST_FILE.test(rel) && !testDeletionApproved(rel, ctx)) return testDeletion(rel);
+    if (TEST_FILE.test(rel)) {
+      const exists = fs.existsSync(targetPath(f.file, ctx));
+      if ((f.op === 'delete' || f.movedAway) && !testDeletionApproved(rel, ctx)) return testDeletion(rel);
+      if (f.op === 'move') {
+        const v = testOverwrite(f.file, rel, ctx);
+        if (v) return v;
+      }
+      if (f.op === 'add' && exists) {
+        const v = testReduction(rel, readFileCached(targetPath(f.file, ctx)) ?? '', f.added.join('\n'), ctx);
+        if (v) return v;
+      }
+      if (f.op === 'update' && !f.movedAway) {
+        const v = testReduction(rel, f.removed.join('\n'), f.added.join('\n'), ctx);
+        if (v) return v;
+      }
+    }
     if (f.added.length) {
       const v = alibiViolation(rel, f.added.join('\n'), f.removed.join('\n'), ctx, f.op === 'add');
       if (v) return v;
@@ -400,6 +438,20 @@ const READ_ONLY_HEADS = new Set([
   'write-host', 'pwd', 'get-location', 'true', 'false', 'forge', 'forge-fast', 'forge-hook',
 ]);
 const READ_ONLY_GIT = new Set(['status', 'diff', 'log', 'show', 'ls-files', 'blame', 'rev-parse', 'grep', 'cat-file', 'check-ignore']);
+// Local history operations. Their path operands are still checked; clean, reset and config are excluded
+// because they can delete untracked control-plane files or install executable configuration.
+const LOCAL_GIT = new Set(['add', 'commit', 'checkout', 'switch', 'merge', 'branch', 'stash', 'restore', 'tag', 'init',
+  'fetch', 'pull', 'worktree', 'cherry-pick', 'merge-base', 'rev-list', 'describe', 'shortlog', 'reflog', 'remote']);
+// Project toolchains. Their effects are not inspectable, so every argument, redirection and inline script is
+// checked against the control plane instead.
+const DEV_HEADS = new Set(['node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'tsc', 'cc', 'clang', 'gcc', 'make',
+  'python', 'python3', 'pytest', 'go', 'cargo']);
+const INLINE_FLAG = /^(?:-[a-z]*[ecp]|--eval(?:=.*)?|--print(?:=.*)?|--command(?:=.*)?|-c)$/i;
+const INLINE_PROTECTED = /changes\/[^\s]*(?:state\.json|\.epochs|state\.lock|change\.ya?ml|decisions\.tsv)|\.forge(?![\w-])|\.claude\/settings|\.codex\/(?:hooks\.json|config\.toml)|\.github\/hooks|\.agents\/hooks\.json|(?:^|[^\w-])schemas\/|domain\/domain\.ya?ml|(?:^|\/)agents\.md|copilot-instructions\.md|workflow-improvements\/wfi-/i;
+const INLINE_OBFUSCATION = /fromcharcode|\batob\(|base64|\\x[0-9a-f]{2}|\\u\{?[0-9a-f]{4}|\beval\(|\bfunction\(|newfunction|string\.raw|decodeuri|codecs\.|__import__|\bexec\(|\bcompile\(|getattr\(|chr\(/i;
+const MOVE_HEADS = new Set(['mv', 'move', 'move-item', 'mi', 'rename-item', 'ren', 'rni']);
+const COPY_HEADS = new Set(['cp', 'copy', 'copy-item', 'cpi']);
+const OVERWRITE_HEADS = new Set(['tee', 'truncate', 'set-content', 'out-file', 'new-item', 'ni']);
 const DELETE_HEADS = new Set(['rm', 'unlink', 'rmdir', 'del', 'erase', 'rd', 'remove-item', 'ri', 'shred', 'trash']);
 const WRAPPER_HEADS = new Set(['command', '&', '.']);
 const FILE_COMMANDS = new Set(['cp', 'mv', 'mkdir', 'touch', 'tee', 'truncate', 'copy', 'move', 'copy-item', 'cpi',
@@ -482,13 +534,27 @@ function isReadOnlyStatement(head: string, rest: string[], statement: string): b
   return true;
 }
 
-function redirectTargets(statement: string): string[] {
+function redirectTargets(statement: string, overwriteOnly = false): string[] {
   const out: string[] = [];
-  const re = /(?:^|[^<>&-])(?:[0-9*]|&)?>>?\|?\s*("[^"]+"|'[^']+'|[^\s;|&<>"']+)/g;
+  const re = /(?:^|[^<>&-])(?:[0-9*]|&)?(>>?)\|?\s*("[^"]+"|'[^']+'|[^\s;|&<>"']+)/g;
   for (let m = re.exec(statement); m; m = re.exec(statement)) {
-    if (!/^&[0-9]$/.test(m[1]) && m[1] !== '/dev/null' && m[1].toLowerCase() !== '$null') out.push(m[1].replace(/^["']|["']$/g, ''));
+    if (overwriteOnly && m[1] === '>>') continue;
+    if (!/^&[0-9]$/.test(m[2]) && m[2] !== '/dev/null' && m[2].toLowerCase() !== '$null') out.push(m[2].replace(/^["']|["']$/g, ''));
   }
   return out;
+}
+
+/** Inline interpreter scripts (node -e, python -c, ...) may not name or assemble control-plane paths. */
+function inlineScriptViolation(head: string, words: string[], statement: string): Violation | undefined {
+  if (!DEV_HEADS.has(head) || !words.some(w => INLINE_FLAG.test(w))) return undefined;
+  if (INLINE_OBFUSCATION.test(statement)) {
+    return { code: 'OBFUSCATED_COMMAND', detail: `${head} inline script assembles or decodes code at run time`,
+      remediation: 'Put the script in a project file so its arguments and outputs can be inspected.' };
+  }
+  const plain = statement.toLowerCase().replace(/[\\,]/g, '/').replace(/["'`+\s]/g, '');
+  const hit = INLINE_PROTECTED.exec(plain);
+  if (!hit) return undefined;
+  return tamper('the control plane from an inline ' + head + ' script', hit[0].replace(/^[^\w.]/, ''));
 }
 
 function currentBranch(cwd: string): string | undefined {
@@ -639,10 +705,10 @@ function composedTargets(head: string, args: string[], ctx: GuardContext): strin
 /** Permit commands whose effects can be checked without executing repository code. */
 function inspectable(head: string, args: string[], words: string[]): boolean {
   if (head === 'git') {
-    return (READ_ONLY_GIT.has(args[0]) || ['push', 'rm', 'mv'].includes(args[0])) &&
-      !args.some(a => /^(?:--(?:exec|ext-diff|textconv|upload-pack|receive-pack|output|config|no-index|open-files-in-pager|paginate)|-O|-P$)/.test(a));
+    return (READ_ONLY_GIT.has(args[0]) || LOCAL_GIT.has(args[0]) || ['push', 'rm', 'mv'].includes(args[0])) &&
+      !args.some(a => /^(?:--(?:exec|ext-diff|textconv|upload-pack|receive-pack|output|config|no-index|open-files-in-pager|paginate|template|git-dir|work-tree)|-O|-P$)/.test(a));
   }
-  if (head === 'forge' || head === 'forge-fast' || head === 'forge-hook') return true;
+  if (head === 'forge' || head === 'forge-fast' || head === 'forge-hook' || DEV_HEADS.has(head)) return true;
   if (head === 'find') return !args.some(w => /^-(?:exec|ok|fprint|fprintf|fls|delete)/i.test(w));
   if (head === 'rg') return !args.some(w => /^--(?:pre|hostname-bin|search-zip)/.test(w)) && !args.includes('-z');
   if (['awk', 'sed', 'yq', 'jq', 'less', 'more', 'ag'].includes(head)) return false;
@@ -676,41 +742,58 @@ function checkStatement(statement: string, ctx: GuardContext, depth: number): Vi
   const door = checkOneWayDoors(head, rest, words, statement, ctx);
   if (door) return door;
   if (!inspectable(head, rest, words)) throw new Error('Unsupported shell command');
+  const inline = inlineScriptViolation(head, words, statement);
+  if (inline) return inline;
 
+  const overwritten = new Set(redirectTargets(statement, true));
   for (const target of redirectTargets(statement)) {
     if (/[*?`$%~]/.test(target)) throw new Error('Dynamic redirection target');
     const rel = normalizePath(target, ctx, true);
     const label = protectedReason(rel, ctx);
     if (label) return tamper(label, rel);
-    if (TEST_FILE.test(rel) && fs.existsSync(targetPath(target, ctx)) && !testDeletionApproved(rel, ctx)) return testDeletion(rel);
+    if (overwritten.has(target)) {
+      const v = testOverwrite(target, rel, ctx);
+      if (v) return v;
+    }
   }
+  const git = head === 'git' ? gitSubcommand(rest) : undefined;
   const targets = [...pathTokens(statement).filter(t => !t.startsWith('-')), ...composedTargets(head, rest, ctx)];
   const mutating = !isReadOnlyStatement(head, rest, statement);
-  const rels = targets.map(t => normalizePath(t, ctx, mutating));
+  // Hard-link ambiguity matters for files the command itself rewrites, not for toolchain arguments.
+  const fileMutation = mutating && (FILE_COMMANDS.has(head) || DELETE_HEADS.has(head));
+  const rels = targets.map(t => normalizePath(t, ctx, fileMutation));
   if (mutating) {
+    // Quoted '*' and '?' are literal text (for example a commit message), not globs.
+    const unquoted = (statement.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map(w => w.replace(/"[^"]*"|'[^']*'/g, ''));
     if (/(?:^|[\s"'=])(?:~|\$(?!\{?pwd\}?[/\\])|%[a-z0-9_]+%)/i.test(statement) ||
-        rest.some(w => /[*?]/.test(w))) throw new Error('Dynamic command arguments');
+        unquoted.slice(1).some(w => /[*?]/.test(w))) throw new Error('Dynamic command arguments');
     for (const rel of rels) {
       const label = protectedReason(rel, ctx);
       if (label) return tamper(label, rel);
     }
   }
-  const deleting =
-    DELETE_HEADS.has(head) || FILE_COMMANDS.has(head) ||
-    (head === 'git' && gitSubcommand(rest).sub === 'rm') ||
-    (head === 'find' && /\s-delete\b/i.test(statement));
-  if (deleting) {
-    if (DELETE_HEADS.has(head) || ['mv', 'move-item', 'move', 'mi', 'rename-item', 'ren', 'rni'].includes(head) ||
-        (head === 'git' && ['rm', 'mv'].includes(rest[0]))) {
-      const operands = rest.filter(t => !t.startsWith('-'));
-      const sources = DELETE_HEADS.has(head) || head === 'git' && rest[0] === 'rm' ? operands : operands.slice(0, -1);
-      for (const target of sources) {
-        const nested = inspectDirectory(target, ctx);
-        if (nested) return nested;
-      }
+  const operands = (git ? git.args : rest).filter(t => !t.startsWith('-'));
+  if (DELETE_HEADS.has(head) || MOVE_HEADS.has(head) || git?.sub === 'rm' || git?.sub === 'mv') {
+    const sources = DELETE_HEADS.has(head) || git?.sub === 'rm' ? operands : operands.slice(0, -1);
+    for (const target of sources) {
+      const nested = inspectDirectory(target, ctx);
+      if (nested) return nested;
+      const rel = normalizePath(target, ctx);
+      if (TEST_FILE.test(rel) && fs.existsSync(targetPath(target, ctx)) && !testDeletionApproved(rel, ctx)) return testDeletion(rel);
     }
-    const test = rels.find((rel) => TEST_FILE.test(rel) && fs.existsSync(path.resolve(ctx.cwd, rel)) && !testDeletionApproved(rel, ctx));
-    if (test) return testDeletion(test);
+  }
+  // Commands that replace an existing file's bytes cannot show what remains, so a test file needs approval.
+  const replaced: string[] = [];
+  if (MOVE_HEADS.has(head) || COPY_HEADS.has(head) || git?.sub === 'mv') {
+    replaced.push(...operands.slice(-1), ...composedTargets(head, rest, ctx));
+  } else if (OVERWRITE_HEADS.has(head) && !rest.some(w => /^-{1,2}a(?:ppend)?$/i.test(w))) {
+    replaced.push(...operands);
+  } else if (git && ['checkout', 'restore'].includes(git.sub)) {
+    replaced.push(...operands);
+  }
+  for (const target of replaced) {
+    const v = testOverwrite(target, normalizePath(target, ctx), ctx);
+    if (v) return v;
   }
   return undefined;
 }
@@ -765,14 +848,22 @@ function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation 
     command = spelling.text;
     ambiguous = spelling.ambiguous;
   }
-  // Braces in quoted cmdlet arguments are data. Keep all expansion syntax visible.
-  const syntax = ctx.ps
-    ? command.replace(/"[^"$]*"|'[^']*'/g, literal => literal.replace(/[{}]/g, ''))
-    : command;
+  // Braces in quoted arguments are data in both shells (no brace expansion inside quotes). Keep all
+  // expansion syntax ($, backticks, process substitution) visible.
+  const syntax = command.replace(/"[^"$`]*"|'[^']*'/g, literal => literal.replace(/[{}]/g, ''));
   if (/\$\(|\$\{|[{}]|(?:^|\s)[<>]\(|\\\r?\n/.test(syntax) || (!ctx.ps && command.includes('`')))
     throw new Error('Uninspectable shell expansion');
   if (/^(?:[^"']|"(?:\\.|[^"\\])*"|'[^']*')*$/.test(command) === false)
     throw new Error('Unbalanced command quotes');
+  // A leading `cd DIR &&` scopes the rest of the command (it runs only if the change succeeded), so
+  // relative paths resolve from DIR. A `;` separator would run the rest from the original directory.
+  const leadingCd = /^\s*(?:cd|chdir|set-location|pushd|push-location)\s+("[^"$`]+"|'[^']+'|[^\s;&|"'$`~%*?]+)\s*&&\s*(\S[\s\S]*)$/i.exec(command);
+  if (leadingCd) {
+    if (depth >= MAX_DECODE_DEPTH) throw new Error('Excessive nested commands');
+    const dir = fs.realpathSync.native(targetPath(leadingCd[1].replace(/^["']|["']$/g, ''), ctx));
+    if (!fs.statSync(dir).isDirectory()) throw new Error('Invalid working directory');
+    return checkCommand(leadingCd[2], { ...ctx, toolCwd: dir }, depth + 1);
+  }
   if (/(?:^|[;&|]\s*)(?:cd|chdir|set-location|pushd|push-location)\s+[^;&|]+[;&|]/i.test(command))
     throw new Error('Use a structured working directory');
   if (/(?:^|[;|&]\s*)(?:iex|invoke-expression|start-process|saps)(?=\s|$)/i.test(command) ||
@@ -876,6 +967,30 @@ function checkMcp(server: string, tool: string): Violation | undefined {
 // Direct file tools
 // ---------------------------------------------------------------------------------------------------
 
+/** The file text after a full write or a sequence of exact replacements; undefined when it cannot be derived. */
+function editedText(args: Record<string, unknown>, edits: Record<string, unknown>[], before: string): string | undefined {
+  const pairs: Array<{ old?: string; next: string; all: boolean }> = [];
+  for (const source of [args, ...edits]) {
+    const olds = stringsAt(source, OLD_CONTENT_KEYS);
+    const news = stringsAt(source, NEW_CONTENT_KEYS);
+    if (!olds.length && !news.length) continue;
+    if (olds.length > 1 || news.length !== 1) return undefined;
+    pairs.push({ old: olds[0], next: news[0], all: source.replace_all === true || source.AllowMultiple === true });
+  }
+  if (!pairs.length) return undefined;
+  let text = before;
+  for (const { old, next, all } of pairs) {
+    if (old === undefined) {
+      if (pairs.length !== 1) return undefined;
+      text = next;
+    } else {
+      if (!old || !text.includes(old)) return undefined;
+      text = all ? text.split(old).join(next) : text.replace(old, () => next);
+    }
+  }
+  return text;
+}
+
 function checkFileTool(call: NormalizedCall, ctx: GuardContext): Violation | undefined {
   const name = call.toolName.toLowerCase();
   const edits = nestedEdits(call.args);
@@ -894,7 +1009,15 @@ function checkFileTool(call: NormalizedCall, ctx: GuardContext): Violation | und
       const nested = inspectDirectory(raw, ctx);
       if (nested) return nested;
     }
-    if ((DELETE_TOOLS.has(name) || /move|rename/.test(name) || fs.existsSync(targetPath(raw, ctx))) && TEST_FILE.test(rel) && !testDeletionApproved(rel, ctx)) return testDeletion(rel);
+    if (!TEST_FILE.test(rel)) continue;
+    if (DELETE_TOOLS.has(name) || moving) {
+      if (!testDeletionApproved(rel, ctx)) return testDeletion(rel);
+    } else if (fs.existsSync(targetPath(raw, ctx))) {
+      const before = readFileCached(targetPath(raw, ctx)) ?? '';
+      const after = paths.length === 1 ? editedText(call.args, edits, before) : undefined;
+      const v = after === undefined ? testOverwrite(raw, rel, ctx) : testReduction(rel, before, after, ctx);
+      if (v) return v;
+    }
   }
   const added = contents.join('\n');
   if (!added || paths.length === 0) return undefined;

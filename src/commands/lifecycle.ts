@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { ForgeError, type RiskTier, type WorkflowRun } from '../contracts.ts';
 import { readState } from '../ledger/epoch-store.ts';
@@ -9,6 +9,7 @@ import { validateDomain } from '../packs/ddd.ts';
 import { validateSqlContract } from '../packs/sql.ts';
 import { planAndValidateCloud } from '../packs/cloud.ts';
 import { classifyRestack } from '../pure/transitions.ts';
+import { saveReconcilePrepare } from '../ledger/quality-evidence.ts';
 
 type Parser = (args: string[], definition: { strings?: string[]; flags?: string[]; repeated?: string[]; max?: number }) =>
   { pos: string[]; get(key: string): string | undefined; flag(key: string): boolean; all(key: string): string[]; need(key: string): string };
@@ -176,9 +177,8 @@ export async function runLifecycle(command: string, argv: string[], root: string
   if (command === 'reconcile') {
     const proposal = {change_id:run.change_id, head_sha:gitHead(root), living_spec_refs:refs, impact:impact(root,run.history[0].git_sha)};
     if (a.flag('prepare')) {
-      const path = projectPath(root, join('changes',run.change_id,'evidence','reconcile-proposal.json'));
-      writeFileSync(path, JSON.stringify(proposal,null,2) + '\n');
-      return {status:'PREPARED', proposal, path};
+      const {receipt, path} = saveReconcilePrepare(root, run);
+      return {status:'PREPARED', proposal, path, receipt};
     }
     if (run.state === 'RECONCILING') return runOverdrive(root,harness,{goal:run.exit_predicate!.summary, changeId:run.change_id});
     return {status:refs.some(r => r.changed) ? 'NEEDS_RECONCILIATION' : 'CLEAN', proposal};

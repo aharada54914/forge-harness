@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { chmodSync, symlinkSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, realpathSync, symlinkSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
-import { validPerspectiveReview, inCheckCheckout } from '../../src/ledger/quality-evidence.ts';
+import { gateEvidence, requireIndependentEvaluations, validPerspectiveReview, inCheckCheckout } from '../../src/ledger/quality-evidence.ts';
 import { initChangeLedger, readState } from '../../src/ledger/epoch-store.ts';
 import { computeWorktreeStateDigest } from '../../src/ledger/worktree-digest.ts';
 import { verifyDeliveryTree } from '../../src/overdrive/engine.ts';
 import { requiredGateReceipts } from '../../src/pure/transitions.ts';
 import { sha256Hex } from '../../src/pure/jcs.ts';
-import { date, put, runFixture, sha, tempRepo } from './fixtures.ts';
+import { date, put, reviewSigner, runFixture, sha, tempRepo } from './fixtures.ts';
 
 test('Tier 2 shipping requires verification, gate review and interrogation', () => {
   assert.deepEqual(requiredGateReceipts('EVALUATING','READY_TO_SHIP','tier-2'),['verify','eval-gate','interrogate']);
@@ -83,11 +83,30 @@ test('delivery requires target ancestry, verified tree and clean checkout', asyn
   const root = tempRepo(t);
   const git = (...args: string[]) => execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim();
   git('init','-qb','main'); git('config','user.name','Test'); git('config','user.email','test@localhost');
+  put(root,'readme','base');
+  git('add','.'); git('commit','-qm','base');
+  git('switch','-qc','feature');
   const file = put(root,'orders','accepted');
   git('add','.'); git('commit','-qm','verified');
   const verified = git('rev-parse','HEAD');
-  verifyDeliveryTree(root,verified,'refs/heads/main',verified);
-  assert.throws(()=>verifyDeliveryTree(root,verified,'refs/heads/missing',verified),{code:'UNVERIFIED_MERGE'});
+  git('switch','-q','main');
+  // A fast-forward places the verified commit on the target without any merge commit.
+  git('branch','-q','fast-forward','feature');
+  assert.throws(()=>verifyDeliveryTree(root,verified,'refs/heads/fast-forward',verified),{code:'UNVERIFIED_MERGE'});
+  put(root,'unrelated','other work');
+  git('add','.'); git('commit','-qm','main moves on');
+  git('switch','-qc','side');
+  put(root,'side','side');
+  git('add','.'); git('commit','-qm','side');
+  git('switch','-q','main');
+  git('merge','--no-ff','-qm','merge without the verified revision','side');
+  assert.throws(()=>verifyDeliveryTree(root,git('rev-parse','HEAD'),'refs/heads/main',verified),{code:'UNVERIFIED_MERGE'});
+  git('reset','-q','--hard','HEAD^');
+  git('merge','--no-ff','-qm','deliver','feature');
+  const merged = git('rev-parse','HEAD');
+  verifyDeliveryTree(root,merged,'refs/heads/main',verified);
+  assert.throws(()=>verifyDeliveryTree(root,merged,'refs/heads/feature',verified),{code:'UNVERIFIED_MERGE'});
+  assert.throws(()=>verifyDeliveryTree(root,merged,'refs/heads/missing',verified),{code:'UNVERIFIED_MERGE'});
   await inCheckCheckout(root,verified,new Set(), async cwd => {
     const before = computeWorktreeStateDigest(cwd);
     writeFileSync(join(cwd,'orders'),'changed in evaluation');
@@ -95,13 +114,13 @@ test('delivery requires target ancestry, verified tree and clean checkout', asyn
     assert.equal(readFileSync(file,'utf8'),'accepted');
   });
   writeFileSync(file,'different');
-  assert.throws(()=>verifyDeliveryTree(root,verified,'refs/heads/main',verified),{code:'VERIFY_INCOMPLETE'});
+  assert.throws(()=>verifyDeliveryTree(root,merged,'refs/heads/main',verified),{code:'VERIFY_INCOMPLETE'});
   git('commit','-qam','different tree');
   assert.throws(()=>verifyDeliveryTree(root,git('rev-parse','HEAD'),'refs/heads/main',verified),{code:'UNVERIFIED_MERGE'});
 });
 
 
-test('CLI evaluation refuses changed checkouts, stale inputs and split perspectives', t => {
+test('CLI evaluation is write-denied, current, complete and independent of the author model family', t => {
   const root = tempRepo(t);
   const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args]);
   git('init', '-qb', 'main');
@@ -111,9 +130,14 @@ test('CLI evaluation refuses changed checkouts, stale inputs and split perspecti
     const role = process.env.FORGE_EVALUATOR_ROLE;
     const keys = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'];
     if (mode === 'mutate') writeFileSync('review.mjs', 'altered');
+    if (mode === 'project-write') writeFileSync(${JSON.stringify(join(root,'review.mjs'))}, 'altered');
     const assessed = mode === 'half' ? keys.slice(role.endsWith('-a') ? 0 : 3, role.endsWith('-a') ? 3 : 6) : keys;
+    const model = mode === 'same' ? 'gemini-4-neon-low' : role.endsWith('-a') ? 'gpt-6.2-sol' : 'claude-opus-5-5';
+    const identity = mode === 'anonymous' ? {} : {evaluator_id: 'fixture-' + role, model_id: model,
+      model_family: model.startsWith('gpt') ? 'openai' : model.startsWith('claude') ? 'anthropic' : 'google',
+      author_model_family: process.env.FORGE_AUTHOR_MODEL_FAMILY};
     console.log(JSON.stringify({
-      role, verdict: 'PASS',
+      role, verdict: 'PASS', ...identity,
       review_inputs_sha256: mode === 'stale' ? 'stale' : process.env.FORGE_REVIEW_INPUTS_SHA256,
       perspectives: Object.fromEntries(assessed.map(key => [key, 'PASS'])),
     }));
@@ -125,14 +149,51 @@ test('CLI evaluation refuses changed checkouts, stale inputs and split perspecti
   const plan = forge('plan', 'Review the order specification', '--change', 'CHG-001', '--risk-tier', 'tier-2', '--check', 'node --test');
   assert.equal(plan.status, 0, plan.stdout + plan.stderr);
   const original = readFileSync(join(root, 'review.mjs'));
-  for (const [mode, expected] of [['mutate', 'EVALUATOR_MUTATED_WORKTREE'], ['stale', 'PERSPECTIVE_INCOMPLETE'], ['half', 'PERSPECTIVE_INCOMPLETE']]) {
-    const result = forge('eval', '--phase', 'spec', '--change', 'CHG-001',
-      '--evaluator-command', 'node review.mjs ' + mode + ' a', '--evaluator-command', 'node review.mjs ' + mode + ' b');
+  const evaluate = (mode: string, ...extra: string[]) => forge('eval', '--phase', 'spec', '--change', 'CHG-001', ...extra,
+    '--evaluator-command', 'node review.mjs ' + mode + ' a', '--evaluator-command', 'node review.mjs ' + mode + ' b');
+  const author = ['--author-model', 'gemini-4-neon-low'];
+  const missing = evaluate('pass');
+  assert.equal(missing.status, 2);
+  assert.match(missing.stdout + missing.stderr, /--author-model/);
+  for (const [mode, expected] of [['mutate', 'EVALUATOR_MUTATED_WORKTREE'], ['project-write','EVALUATOR_MUTATED_WORKTREE'], ['stale', 'PERSPECTIVE_INCOMPLETE'], ['half', 'PERSPECTIVE_INCOMPLETE'],
+    ['anonymous', 'EVALUATOR_IDENTITY_REQUIRED'], ['same', 'EVALUATOR_NOT_INDEPENDENT']]) {
+    const result = evaluate(mode, ...author);
     assert.equal(result.status, 2, result.stdout + result.stderr);
-    assert.equal(JSON.parse(result.stdout).code, expected);
+    assert.equal(JSON.parse(result.stdout).code, expected, mode);
     assert.deepEqual(readFileSync(join(root, 'review.mjs')), original);
     assert.equal(JSON.parse(readFileSync(join(root, 'changes/CHG-001/evidence/eval-spec.json'), 'utf8')).status, 'BLOCKED');
   }
+  const signReview = reviewSigner(t,root);
+  const issue = (mode: string) => {
+    const inputs = forge('eval','--phase','spec','--change','CHG-001','--print-inputs');
+    for (const suffix of ['a','b']) {
+      const row = execFileSync(process.execPath,['review.mjs',mode,suffix],{cwd:root,encoding:'utf8',env:{
+        FORGE_EVALUATOR_ROLE:'spec-reviewer-'+suffix,FORGE_AUTHOR_MODEL_FAMILY:'google',
+        FORGE_REVIEW_INPUTS_SHA256:JSON.parse(inputs.stdout).inputs_sha256,
+      }});
+      signReview(JSON.parse(row));
+    }
+  };
+  assert.equal(JSON.parse(evaluate('pass',...author).stdout).code,'EVALUATOR_IDENTITY_UNVERIFIED');
+  issue('pass');
+  const passed = evaluate('pass', ...author);
+  assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+  const receipt = JSON.parse(passed.stdout);
+  assert.equal(receipt.independence, 'INDEPENDENT');
+  assert.equal(receipt.author_model_family, 'google');
+  assert.deepEqual(receipt.sandbox, {read_only_worktree: true, model_cli_access: false});
+  assert.deepEqual(receipt.evaluators.map((row: {model_family: string}) => row.model_family), ['openai', 'anthropic']);
+  // A declared single-vendor fallback records the degradation instead of passing as independent.
+  writeFileSync(join(root, 'forge-manifest.json'), JSON.stringify({runtime: {allowSingleVendorFallback: true}}));
+  issue('same');
+  const degraded = evaluate('same', ...author);
+  assert.equal(degraded.status, 0, degraded.stdout + degraded.stderr);
+  assert.equal(JSON.parse(degraded.stdout).independence, 'DEGRADED_SINGLE_VENDOR');
+  const run = readState(realpathSync(root), 'CHG-001');
+  assert.throws(() => requireIndependentEvaluations(realpathSync(root), run), {code: 'EVALUATOR_NOT_INDEPENDENT'});
+  issue('pass');
+  assert.equal(evaluate('pass', ...author).status, 0);
+  requireIndependentEvaluations(realpathSync(root), run);
 });
 
 test('worktree fingerprint uses file content, executable mode, symlink text and Git metadata without Git on PATH', t => {
@@ -169,4 +230,40 @@ test('worktree fingerprint uses file content, executable mode, symlink text and 
   }
   rmSync(file);
   assert.notEqual(computeWorktreeStateDigest(root),before);
+});
+
+test('every path to READY_TO_SHIP needs a reconcile-prepare receipt bound to the change, revision and spec baseline', t => {
+  const root = realpathSync(tempRepo(t));
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', ...args]);
+  const forge = (...args: string[]) => {
+    const result = spawnSync(process.execPath, [join(import.meta.dirname, '../../bin/forge.mjs'), ...args, '--json'], {cwd: root, encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  git('init', '-qb', 'main');
+  put(root, 'app.js', 'export const total = 1;\n');
+  git('add', '-A'); git('commit', '-qm', 'Baseline');
+  forge('plan', 'Ship a tier 0 fix', '--risk-tier', 'tier-0', '--check', 'node --test');
+  git('add', '-A'); git('commit', '-qm', 'Track the change');
+  const run = readState(root, 'CHG-001');
+  assert.equal(run.risk_tier, 'tier-0');
+  // No other gate applies to this edge, so the reconciliation receipt alone decides it.
+  assert.throws(() => gateEvidence(root, run, 'READY_TO_SHIP'), {code: 'GATE_EVIDENCE_REQUIRED'});
+  const prepared = forge('reconcile', 'CHG-001', '--prepare');
+  assert.equal(prepared.status, 'PREPARED');
+  assert.equal(prepared.path, join(root, 'changes/CHG-001/evidence/reconcile-prepare.json'));
+  assert.equal(prepared.receipt.change_id, 'CHG-001');
+  assert.equal(prepared.receipt.spec_baseline_sha256, run.spec_baseline_sha256);
+  assert.equal(prepared.receipt.head_sha, git('rev-parse', 'HEAD').toString().trim());
+  assert.ok(gateEvidence(root, run, 'READY_TO_SHIP')['reconcile-prepare']);
+  const original = readFileSync(prepared.path, 'utf8');
+  writeFileSync(prepared.path, original.replace(prepared.receipt.spec_baseline_sha256, 'f'.repeat(64)));
+  assert.throws(() => gateEvidence(root, run, 'READY_TO_SHIP'), {code: 'GATE_EVIDENCE_INVALID'});
+  writeFileSync(prepared.path, original);
+  assert.throws(() => gateEvidence(root, {...run, run_id: 'another-run'}, 'READY_TO_SHIP'), {code: 'GATE_EVIDENCE_INVALID'});
+  put(root, 'app.js', 'export const total = 2;\n');
+  git('commit', '-qam', 'Later revision');
+  assert.throws(() => gateEvidence(root, run, 'READY_TO_SHIP'), {code: 'STALE_GATE_EVIDENCE'});
+  forge('reconcile', 'CHG-001', '--prepare');
+  assert.ok(gateEvidence(root, run, 'READY_TO_SHIP')['reconcile-prepare']);
 });
