@@ -205,7 +205,7 @@ const sourceFile = isScannableSource;
 
 type WatchInput = (path: string) => void;
 
-function verifyChange(root: string, id: string, watch?: WatchInput) {
+function verifyChange(root: string, id: string, projections: Map<string, WorkflowRun>, watch?: WatchInput) {
   const name = 'ledger:' + id;
   const dir = join(root, 'changes', id);
   try {
@@ -216,6 +216,7 @@ function verifyChange(root: string, id: string, watch?: WatchInput) {
       }
     }
     const run = verifyCommittedProjection(root, id);
+    projections.set(id, run);
     const request = object(readYamlFile(join(dir, 'change.yaml')));
     const validation = validateAgainstSchemaFile('change-request.schema.json', request, HARNESS);
     if (!validation.valid) throw new Error(validation.errors.join(', '));
@@ -265,19 +266,21 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
   if (scope === 'all') {
     const dir = join(root,'changes');
     const ids = existsSync(dir) ? readdirSync(dir).filter(name => /^CHG-\d{3,}$/.test(name) && existsSync(join(dir,name,'state.json'))) : [];
-    const active = id ? [readState(root,changeId(id))] : ids.map(name => readState(root,name)).filter(r => !['DELIVERED','RECONCILED'].includes(r.state));
-    if (active.length > 1) usage('Select the change with --change CHG-NNN');
-    run = active[0];
-    if ((run?.consecutive_same_gate_failures ?? 0) >= 2) {
-      throw new ForgeError('PREMISE_ATTACK_REQUIRED', 2, 'Run forge diagnose --attack-premise for gate ' + run!.last_failed_gate_id);
-    }
+    const projections = new Map<string, WorkflowRun>();
     const sync = JSON.parse((await checkedHostSync(root)).stdout);
     checks.push({ name: 'manifest', exitCode: sync.ok ? 0 : 1, detail: sync });
     const changes = join(root, 'changes');
     watch?.(changes);
     if (existsSync(changes)) {
       for (const schema of ['workflow-ledger', 'change-request']) watch?.(join(HARNESS, 'schemas', schema + '.schema.json'));
-      for (const id of readdirSync(changes).filter(id => /^CHG-\d{3,}$/.test(id)).sort()) checks.push(verifyChange(root, id, watch));
+      for (const id of readdirSync(changes).filter(id => /^CHG-\d{3,}$/.test(id)).sort()) checks.push(verifyChange(root, id, projections, watch));
+    }
+    const selected = (name: string) => projections.get(name) ?? readState(root, name);
+    const active = id ? [selected(changeId(id))] : ids.map(selected).filter(r => !['DELIVERED','RECONCILED'].includes(r.state));
+    if (active.length > 1) usage('Select the change with --change CHG-NNN');
+    run = active[0];
+    if ((run?.consecutive_same_gate_failures ?? 0) >= 2) {
+      throw new ForgeError('PREMISE_ATTACK_REQUIRED', 2, 'Run forge diagnose --attack-premise for gate ' + run!.last_failed_gate_id);
     }
   }
   if (scope === 'app' || scope === 'all') {
@@ -570,7 +573,7 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       argumentsFor(args);
       if (!existsSync(join(root,'.mutations'))) throw new ForgeError('MUTATION_CATALOG_REQUIRED',2,'Gate calibration requires the project catalog '+join(root,'.mutations'));
       const runner = join(HARNESS,'tests/mutations/run-mutations.ts');
-      const raw = execFileSync(process.execPath,[runner,'--root',root],{cwd:HARNESS,encoding:'utf8',timeout:600000});
+      const raw = execFileSync(process.execPath,[runner,'--root',root,'--write-receipt'],{cwd:HARNESS,encoding:'utf8',timeout:600000});
       return send(JSON.parse(raw));
     }
     case 'overdrive': {

@@ -25,7 +25,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:native": "node ./src/daemon/kernel-daemon.ts --build-native",
-    "test": "node --test \"tests/unit/*.test.ts\" \"tests/adversarial/*.test.ts\" tests/mutations/contracts.test.ts && node tests/mutations/run-mutations.ts"
+    "test": "node --test --test-reporter=tap tests/mutations/authorization.test.ts && node --test \"tests/unit/*.test.ts\" \"tests/adversarial/*.test.ts\" tests/mutations/contracts.test.ts && node tests/mutations/run-mutations.ts"
   },
   "dependencies": {
     "typescript": "5.9.3"

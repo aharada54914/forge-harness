@@ -1,9 +1,11 @@
+import { privateSocketDirectory } from '../daemon/socket-directory.ts';
+import { requestNestedCommand, serveNestedCommands, unavailable, validBrokerSocket } from './seatbelt-broker.ts';
 import { gitWorktree } from '../ledger/git-head.ts';
 // Shared plumbing for packs / overdrive / dashboard: diagnostics, git, hashing, scrubbing,
 // shell-free process execution with process-tree reaping.
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, createPublicKey, verify } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, readdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { type Dirent, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { homedir, tmpdir, userInfo } from 'node:os';
@@ -164,8 +166,10 @@ export const walk = (root: string, accept: (relPath: string) => boolean, skip: R
   const out: string[] = [];
   const visit = (dir: string): void => {
     watch?.(dir);
-    if (!existsSync(dir)) return;
-    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    let entries: Dirent[];
+    try { entries = readdirSync(dir, { withFileTypes: true }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const ent of entries) {
       if (skip.has(ent.name) || ent.name.startsWith('.env')) continue;
       const p = join(dir, ent.name);
@@ -200,7 +204,7 @@ export function authenticatedReceipt(repoRoot: string, role: string, file: strin
   catch { return null; }
 }
 
-export function authenticatedAttestation(repoRoot: string, role: string, envelope: unknown) {
+export function authenticatedAttestation(repoRoot: string, role: string, envelope: unknown, approverPublicKey?: string) {
   if (!/^[a-z][a-z0-9-]*$/.test(role)) return null;
   try {
     const root = realpathSync(repoRoot);
@@ -208,7 +212,9 @@ export function authenticatedAttestation(repoRoot: string, role: string, envelop
     const scoped = join(store, 'projects', sha256(root), role + '.pem');
     const trust = realpathSync(existsSync(scoped) ? scoped : join(store, role + '.pem'));
     if (trust === root || trust.startsWith(root + sep)) return null;
-    const key = createPublicKey(readFileSync(trust));
+    const pinned = createPublicKey(readFileSync(trust));
+    const key = approverPublicKey === undefined ? pinned : createPublicKey(approverPublicKey);
+    if (!key.equals(pinned)) return null;
     const { signature, ...payload } = envelope as Record<string, any>;
     if (key.asymmetricKeyType !== 'ed25519' || payload.role !== role || payload.repository !== root ||
         typeof signature !== 'string' || !verify(null, Buffer.from(canonicalizeJcs(payload)), key, Buffer.from(signature, 'base64'))) return null;
@@ -290,6 +296,13 @@ const SAFE_ENV_WIN: readonly string[] = ['PATH', 'SystemRoot', 'SystemDrive', 'C
 export const safeEnv = (sandboxHome: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = {};
   for (const k of process.platform === 'win32' ? SAFE_ENV_WIN : SAFE_ENV_POSIX) if (process.env[k] !== undefined) env[k] = process.env[k];
+  const socketDir = process.env.FORGE_SOCKET_DIR;
+  if (socketDir && privateSocketDirectory(socketDir)) env.FORGE_SOCKET_DIR = socketDir;
+  if (process.env.FORGE_OS_SANDBOX_ACTIVE === '1') {
+    env.FORGE_OS_SANDBOX_ACTIVE = '1';
+    const broker = process.env.FORGE_SANDBOX_BROKER_SOCK;
+    if (broker && validBrokerSocket(broker)) env.FORGE_SANDBOX_BROKER_SOCK = broker;
+  }
   env.HOME = sandboxHome;
   if (process.platform === 'win32') Object.assign(env, { USERPROFILE: sandboxHome, APPDATA: sandboxHome, LOCALAPPDATA: sandboxHome });
   return { ...env, ...extra };
@@ -316,7 +329,7 @@ export const killProcessTree = (pid: number): void => {
 
 export const runCommand = (
   argv: readonly string[],
-  opts: { cwd: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; input?: string },
+  opts: { cwd: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; input?: string; signal?: AbortSignal },
 ): Promise<CmdResult> =>
   new Promise((resolve) => {
     const started = performance.now();
@@ -355,9 +368,13 @@ export const runCommand = (
       timedOut = true;
       if (child.pid) killProcessTree(child.pid);
     }, opts.timeoutMs ?? 600_000);
+    const cancel = () => { if (child.pid) killProcessTree(child.pid); };
+    opts.signal?.addEventListener('abort', cancel, {once:true});
+    if (opts.signal?.aborted) cancel();
     const finish = (exitCode: number, err: string): void => {
       if (settled) return;
       settled = true;
+      opts.signal?.removeEventListener('abort', cancel);
       clearTimeout(timer);
       if (child.pid) killProcessTree(child.pid);
       resolve({ argv: [...argv], exitCode: timedOut ? 124 : exitCode, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() + err, timedOut, truncated, durationMs: Math.round(performance.now() - started) });
@@ -374,6 +391,7 @@ export interface SandboxOptions {
   allowedReadFiles?: string[];
   isolatedInputs?: boolean;
   allowLocalhost?: boolean;
+  denyLoopback?: boolean;
   requireOsSandbox?: boolean;
   timeoutMs?: number;
   input?: string;
@@ -414,20 +432,37 @@ function linuxEnvironmentMasks(roots: string[], emptyDirectory: string): string[
   return args;
 }
 
-function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions): string[] | null {
+interface SeatbeltScope {
+  writes: string[];
+  denied: string[];
+  readLimit: string;
+  masks: string[];
+  localhost: boolean;
+}
+
+interface BrokerContext {
+  directory: string;
+  firstSocket: string;
+  socket: string;
+  ancestors: SeatbeltScope[];
+}
+
+const subpath = (p: string) => '(subpath ' + JSON.stringify(p) + ')';
+const literal = (p: string) => '(literal ' + JSON.stringify(p) + ')';
+const within = (dir: string, path: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+
+function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, context?: BrokerContext, scopes?: SeatbeltScope[]): string[] | null {
   const projectReads = [realpathSync(opts.cwd), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
     ...(opts.allowedReadDirs ?? []).map(p => realpathSync(p))];
   const readFiles = (opts.allowedReadFiles ?? []).map(path => realpathSync(path));
   if (readFiles.some(file => file.split(sep).some(part => part.startsWith('.env'))))
     throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Cannot grant access to an environment file.');
   if (process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec')) {
-    const subpath = (p: string) => '(subpath ' + JSON.stringify(p) + ')';
     const home = opts.allowModelCliAccess ? evaluatorHome(opts) : undefined;
-    const literal = (p: string) => '(literal ' + JSON.stringify(p) + ')';
     // Claude Code also keeps per-user scratch state in a fixed /tmp directory.
     const cliState = home ? [...MODEL_CLI_STATE.map(p => join(home, p)), '/private/tmp/claude-' + userInfo().uid] : [];
     const read = [
-      '/System', '/Library/Apple', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
+      '/System', '/Library/Apple', '/Library/Developer/CommandLineTools', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
       '/private/var/db/timezone', '/private/etc/ssl', '/private/etc/openssl',
       dirname(dirname(realpathSync(process.execPath))), ...projectReads, writeDir, temp,
       ...(home ? ['/Applications', '/Library/Keychains', '/Library/Preferences', '/private/etc', '/private/var/run',
@@ -435,21 +470,46 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions): st
     ];
     const denied = [...new Set([...(opts.readOnlyWorktree || home ? [realpathSync(opts.cwd)] : []),
       ...(opts.denyWriteDirs ?? []).map(p => realpathSync(p))])];
+    const ancestors = context?.ancestors ?? [];
+    const masks = (opts.readOnlyWorktree ? [
+        '(deny file-read-data (require-all (require-any ' + projectReads.map(subpath).join(' ') + ')' +
+          ' (regex #"/([.]git|[.]DS_Store)/(.*/)?node_modules(/|$)" #"/[.]forge/(run|cache|bin|staged-plugins)(/|$)" #"/[.]forge/evidence/(last-)?verify[.]json(/|$)" #"/changes/CHG-[0-9]+/([.]epochs|state[.]lock|evidence|reviews|state[.]json|decisions[.]tsv|trail-audit(-input)?[.]json|transcript[.]jsonl)(/|$)")))',
+      ] : []);
+    const scope = {
+      writes: [writeDir, temp], denied, masks,
+      readLimit: '(require-any ' + [literal('/'), ...read.map(subpath), ...readFiles.map(literal)].join(' ') + ')',
+      localhost: !opts.denyLoopback && opts.allowLocalhost !== false,
+    };
+    scopes?.push(scope);
     const profile = [
       '(version 1)', '(allow default)', '(deny network*)',
-      ...(opts.allowLocalhost ? ['(allow network-outbound (remote ip "localhost:*"))'] : []),
+      ...(!scope.localhost || ancestors.some(s => !s.localhost) ? [] : [
+        '(allow network-bind network-inbound (local ip "localhost:*"))',
+        '(allow network-outbound (remote ip "localhost:*"))',
+      ]),
+      '(allow network* ' + subpath(temp) + ')',
       ...(home ? ['(allow network-outbound (remote tcp "*:443"))', '(allow network-outbound ' + literal('/private/var/run/mDNSResponder') + ')',
         '(allow file-read-data ' + literal(home) + ' ' + literal(join(home, '.claude.json')) + ')'] : []),
       '(deny file-read-data)', '(allow file-read-data (literal "/") ' + read.map(subpath).join(' ') + ' ' +
         readFiles.map(path => '(literal ' + JSON.stringify(path) + ')').join(' ') + ')',
       '(deny file-read-data (regex #"/[.]env[^/]*($|/)"))',
-      ...(opts.readOnlyWorktree ? [
-        '(deny file-read-data (regex #"/[.]forge/(run|cache|bin|staged-plugins)(/|$)" #"/[.]forge/evidence/(last-)?verify[.]json$" #"/changes/CHG-[0-9]+/([.]epochs|state[.]lock|evidence|reviews|state[.]json|decisions[.]tsv|trail-audit(-input)?[.]json|transcript[.]jsonl)(/|$)"))',
-      ] : []),
+      ...masks,
       '(deny file-write*)', '(allow file-write* ' + subpath(writeDir) + ' ' + subpath(temp) + ' (literal "/dev/null"))',
       ...(home ? ['(allow file-write* ' + cliState.map(subpath).join(' ') + ' (regex #"^' + home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/[.]claude[.]json"))'] : []),
       // The project stays read-only regardless of any earlier grant.
       ...(denied.length ? ['(deny file-write* ' + denied.map(subpath).join(' ') + ')'] : []),
+      ...ancestors.flatMap(parent => [
+        '(deny file-read-data (require-not ' + parent.readLimit + '))',
+        '(deny file-write* (require-not (require-any ' + [...parent.writes.map(subpath), literal('/dev/null')].join(' ') + ')))',
+        ...parent.masks,
+        ...(parent.denied.length ? ['(deny file-write* ' + parent.denied.map(subpath).join(' ') + ')'] : []),
+      ]),
+      ...(context ? [
+        '(deny file-write* ' + subpath(context.directory) + ' ' + literal(context.firstSocket) + ')',
+        '(deny file-write-unlink ' + literal(dirname(context.firstSocket)) + ')',
+        '(deny network* ' + subpath(context.directory) + ' ' + literal(context.firstSocket) + ')',
+        '(allow network-outbound ' + literal(context.socket) + ')',
+      ] : []),
     ].join('\n');
     return ['/usr/bin/sandbox-exec', '-p', profile];
   }
@@ -482,54 +542,173 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions): st
   return null;
 }
 
+// Each exec starts a new process and module instance. Cache the kernel result for
+// repeated checks in the daemon. Every actual command still installs a new profile.
+let kernelSeatbelt: boolean | undefined;
+
+/** Ask the kernel about this process. The launcher marker alone is not proof. */
+export function seatbeltActive(): boolean {
+  if (process.platform !== 'darwin') return false;
+  if (kernelSeatbelt !== undefined) return kernelSeatbelt;
+  const probe = spawnSync('/usr/bin/python3', ['-I', '-S', '-c',
+    "import ctypes, os, sys; check = ctypes.CDLL('/usr/lib/libsandbox.1.dylib').sandbox_check; " +
+    "sys.exit(0 if check(os.getppid(), None, 0) == 1 else 1)"],
+    {cwd:'/', env:safeEnv(tmpdir()), timeout:5_000});
+  if (probe.status !== 0 && probe.status !== 1) throw unavailable('Cannot query kernel Seatbelt status.');
+  return kernelSeatbelt = probe.status === 0;
+}
+
 /** Backend failures never retry outside the kernel sandbox. */
 export async function runSandboxedCommand(argv: readonly string[], opts: SandboxOptions): Promise<CmdResult> {
-  const tempBase = opts.readOnlyWorktree && process.platform === 'darwin' ? '/private/tmp' : tmpdir();
-  const temp = realpathSync(mkdtempSync(join(tempBase, 'forge-sandbox-')));
+  const darwin = process.platform === 'darwin';
+  const active = darwin && seatbeltActive();
+  const broker = process.env.FORGE_SANDBOX_BROKER_SOCK;
+  if (darwin && !active && process.env.FORGE_OS_SANDBOX_ACTIVE === '1') throw unavailable('Cannot confirm inherited Seatbelt.');
+  if (active && (process.env.FORGE_OS_SANDBOX_ACTIVE !== '1' || !broker || !validBrokerSocket(broker))) {
+    throw unavailable('Active Seatbelt has no trusted broker for a narrower command.');
+  }
+  const base = darwin && !active ? '/private/tmp' : tmpdir();
+  const temp = realpathSync(mkdtempSync(join(base, 'fg-')));
   try {
-    const writeDir = opts.readOnlyWorktree ? temp : realpathSync(opts.allowedWriteDir ?? opts.cwd);
-    if (opts.readOnlyWorktree && (temp === realpathSync(opts.cwd) || temp.startsWith(realpathSync(opts.cwd) + sep))) {
-      throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Scratch directory must be outside the worktree.');
+    if (darwin) mkdirSync(join(temp, 's'), {mode:0o700});
+    if (active) {
+      const forwarded = Object.fromEntries(Object.entries(opts.env ?? {}).filter(([key]) => commandEnv.includes(key)));
+      return await requestNestedCommand(broker!, {argv:[...argv], opts:{...opts, env:forwarded}, temp, path:process.env.PATH ?? ''});
     }
-    const env = safeEnv(temp, { TMPDIR: temp, TMP: temp, TEMP: temp });
-    for (const key of ['GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME',
-      'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL', 'FORGE_EVALUATOR_ROLE', 'FORGE_REVIEW_INPUTS_SHA256',
-      'FORGE_CHANGE_ID', 'FORGE_EVAL_PHASE', 'FORGE_AUTHOR_MODEL_FAMILY']) if (opts.env?.[key]) env[key] = opts.env[key];
-    if (opts.allowModelCliAccess) {
-      env.HOME = evaluatorHome(opts);
-      for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
+    let context: BrokerContext | undefined;
+    if (darwin && !opts.allowModelCliAccess) {
+      const directory = join(temp,'b');
+      mkdirSync(directory, {mode:0o700});
+      const socket = join(temp,'b.sock');
+      context = {directory,firstSocket:socket,socket,ancestors:[]};
     }
-    const prefix = sandboxPrefix(writeDir, temp, opts);
-    const probeBackend = () => {
-      if (!prefix) return;
-      const probe = spawnSync(prefix[0], [...prefix.slice(1), '/usr/bin/true'], {
-        cwd: opts.cwd, env, timeout: 5000, encoding: 'utf8',
+    return await launchSandbox(argv, opts, temp, context);
+  } finally { rmSync(temp, {recursive:true,force:true}); }
+}
+
+const commandEnv = ['GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME',
+  'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL', 'FORGE_EVALUATOR_ROLE', 'FORGE_REVIEW_INPUTS_SHA256',
+  'FORGE_CHANGE_ID', 'FORGE_EVAL_PHASE', 'FORGE_AUTHOR_MODEL_FAMILY'];
+
+async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp: string, context?: BrokerContext,
+  callerPath?: string, signal?: AbortSignal): Promise<CmdResult> {
+  const writeDir = opts.readOnlyWorktree ? temp : realpathSync(opts.allowedWriteDir ?? opts.cwd);
+  if (opts.readOnlyWorktree && within(realpathSync(opts.cwd), temp)) throw unavailable('Scratch must be outside the worktree.');
+  const ancestors = context?.ancestors ?? [];
+  if (ancestors.some(parent => [writeDir, temp].some(p =>
+    !parent.writes.some(dir => within(dir,p)) || parent.denied.some(dir => within(dir,p))))) {
+    throw unavailable('Nested write grant exceeds its parent.');
+  }
+  const env = safeEnv(temp, { TMPDIR: temp, TMP: temp, TEMP: temp });
+  if (process.platform === 'darwin') env.FORGE_SOCKET_DIR = join(temp,'s');
+  if (callerPath !== undefined) env.PATH = callerPath;
+  if (context) env.FORGE_SANDBOX_BROKER_SOCK = context.socket;
+  for (const key of commandEnv) if (opts.env?.[key]) env[key] = opts.env[key];
+  if (opts.allowModelCliAccess) {
+    env.HOME = evaluatorHome(opts);
+    for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
+  }
+  const scopes: SeatbeltScope[] = [];
+  const prefix = sandboxPrefix(writeDir, temp, opts, context, scopes);
+  if (prefix?.[0] === '/usr/bin/sandbox-exec') {
+    env.FORGE_OS_SANDBOX_ACTIVE = '1';
+    if (opts.readOnlyWorktree) env.FORGE_OS_SANDBOX_PROTECTED_ROOT = realpathSync(opts.cwd);
+  }
+  const probeBackend = () => {
+    if (!prefix) return;
+    const probe = spawnSync(prefix[0], [...prefix.slice(1), '/usr/bin/true'], {
+      cwd: ancestors.length ? '/' : opts.cwd, env, timeout: 5000, encoding: 'utf8',
+    });
+    if (probe.status !== 0) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Kernel sandbox preflight failed. ' + (probe.stderr || probe.error?.message || probe.signal));
+  };
+  // Seatbelt installs the profile before exec. A successful check proves that launch worked.
+  const probeOnFailure = opts.readOnlyWorktree && process.platform === 'darwin';
+  if (!probeOnFailure) probeBackend();
+  if (!prefix && (opts.readOnlyWorktree || opts.requireOsSandbox !== false)) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'No supported kernel sandbox.');
+  let command = [...argv];
+  // Node's isolated test worker propagates an empty --allow-fs-read when discovery has no path.
+  // An explicit current directory uses Node's own default test-file pattern and process isolation.
+  if (/^node(?:\.exe)?$/i.test(basename(command[0] ?? '')) && command.includes('--test') &&
+      command.slice(1).every(arg => arg.startsWith('-')) && !command.includes('--')) command.push('.');
+  if (/^node(?:\.exe)?$/i.test(basename(command[0] ?? '')) && !command.includes('--permission')) {
+    const read = [realpathSync(opts.cwd), writeDir, temp, ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
+      ...(opts.allowedReadDirs ?? []), ...(opts.allowedReadFiles ?? []), ...(context ? [context.socket] : [])];
+    const args = ['--permission', ...read.map(p => '--allow-fs-read=' + p),
+      '--allow-fs-write=' + writeDir, '--allow-fs-write=' + temp];
+    // Test runners can spawn workers and subprocesses inside the same kernel sandbox.
+    if (prefix) args.push('--allow-child-process', '--allow-worker');
+    const localNetwork = process.platform === 'darwin' || opts.allowLocalhost; // Seatbelt enforces IP policy and permits local IPC.
+    if (prefix && localNetwork && process.allowedNodeEnvironmentFlags.has('--allow-net')) args.push('--allow-net');
+    command = [process.execPath, ...args, ...command.slice(1)];
+  }
+  let close: (() => Promise<void>) | undefined;
+  try {
+    if (context) {
+      close = await serveNestedCommands(context.socket, async (req, cancel) => {
+        if (ancestors.length >= 6 || signal?.aborted || cancel.aborted) throw unavailable('Broker lifetime exceeded.');
+        const childTemp = realpathSync.native(req.temp);
+        if (childTemp !== req.temp || !childTemp.startsWith(temp + sep) || within(context.directory,childTemp)) {
+          throw unavailable('Nested scratch outside parent scratch.');
+        }
+        const child = {...context, socket:join(context.directory, randomBytes(12).toString('hex')),
+          ancestors:[...ancestors,...scopes]};
+        const options = {...req.opts, cwd:realpathSync.native(req.opts.cwd), requireOsSandbox:true,
+          timeoutMs:Math.min(req.opts.timeoutMs ?? 600000, opts.timeoutMs ?? 600000)};
+        return launchSandbox(req.argv, options, childTemp, child, req.path, cancel);
       });
-      if (probe.status !== 0) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Kernel sandbox preflight failed. ' + (probe.stderr || probe.error?.message || probe.signal));
-    };
-    // Seatbelt installs the profile before exec. A successful check proves that launch worked.
-    const probeOnFailure = opts.readOnlyWorktree && process.platform === 'darwin';
-    if (!probeOnFailure) probeBackend();
-    if (!prefix && (opts.readOnlyWorktree || opts.requireOsSandbox !== false)) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'No supported kernel sandbox.');
-    let command = [...argv];
-    // Node's isolated test worker propagates an empty --allow-fs-read when discovery has no path.
-    // An explicit current directory uses Node's own default test-file pattern and process isolation.
-    if (/^node(?:\.exe)?$/i.test(basename(command[0] ?? '')) && command.includes('--test') &&
-        command.slice(1).every(arg => arg.startsWith('-')) && !command.includes('--')) command.push('.');
-    if (/^node(?:\.exe)?$/i.test(basename(command[0] ?? '')) && !command.includes('--permission')) {
-      const read = [realpathSync(opts.cwd), writeDir, temp, ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
-        ...(opts.allowedReadDirs ?? []), ...(opts.allowedReadFiles ?? [])];
-      const args = ['--permission', ...read.map(p => '--allow-fs-read=' + p),
-        '--allow-fs-write=' + writeDir, '--allow-fs-write=' + temp];
-      // Test runners can spawn workers and subprocesses inside the same kernel sandbox.
-      if (prefix) args.push('--allow-child-process', '--allow-worker');
-      if (prefix && opts.allowLocalhost && process.allowedNodeEnvironmentFlags.has('--allow-net')) args.push('--allow-net');
-      command = [process.execPath, ...args, ...command.slice(1)];
     }
-    const result = await runCommand([...(prefix ?? []), ...command], { ...opts, env });
+    // Resolve the working directory and command only after the kernel installs the profile.
+    const launched = ancestors.length ? ['/bin/sh','-c','cd "$1" && shift && exec /usr/bin/env -- "$@"','forge',opts.cwd,...command] : command;
+    const result = await runCommand([...(prefix ?? []), ...launched], {cwd:ancestors.length ? '/' : opts.cwd,
+      input:opts.input, timeoutMs:opts.timeoutMs, env, signal});
     if (probeOnFailure && result.exitCode !== 0) probeBackend();
     return { ...result, argv: [...argv] };
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    await close?.();
+    // A CLI may have started its daemon in a separate process group. Send shutdown
+    // inside this command's kernel profile before its scratch directory disappears.
+    const dir = join(temp, 's');
+    if (prefix?.[0] === '/usr/bin/sandbox-exec' && privateSocketDirectory(dir) &&
+        readdirSync(dir, {withFileTypes:true}).some(entry => entry.isSocket())) {
+      const cleaned = await runCommand([...prefix, process.execPath, '--input-type=module', '-e',
+        'await (' + stopScratchDaemons.toString() + ')()'], {cwd:'/', env, timeoutMs:3000});
+      if (cleaned.exitCode !== 0) throw unavailable('Could not stop scratch daemons.');
+    }
+  }
+}
+
+// Executed with a clean environment by the trusted Node binary under the same Seatbelt.
+async function stopScratchDaemons() {
+  const fs = await import('node:fs');
+  const net = await import('node:net');
+  const dir = process.env.FORGE_SOCKET_DIR!;
+  for (const name of fs.readdirSync(dir)) {
+    if (!/^k-[0-9a-f]{12}\.sock$/.test(name)) continue;
+    const path = dir + '/' + name;
+    const st = fs.lstatSync(path, {throwIfNoEntry:false});
+    if (!st?.isSocket() || st.uid !== process.getuid!() || (st.mode & 0o077)) continue;
+    let connected = false;
+    await new Promise<void>((done, fail) => {
+      const socket = net.createConnection(path);
+      socket.setTimeout(1000, () => socket.destroy(new Error('Shutdown timeout')));
+      socket.on('connect', () => {
+        connected = true;
+        socket.write('{"op":"shutdown"}\n');
+      });
+      socket.on('error', error => {
+        if (!['ENOENT','ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? '')) fail(error);
+      });
+      socket.resume();
+      socket.once('close', () => done());
+    });
+    if (connected) {
+      const deadline = performance.now() + 1000;
+      while (fs.existsSync(path) || fs.existsSync(path + '.lock')) {
+        if (performance.now() >= deadline) throw new Error('Daemon did not release its socket');
+        await new Promise(done => setTimeout(done, 10));
+      }
+    }
+  }
 }
 
 export const runShellFree = (cmd: string, opts: SandboxOptions): Promise<CmdResult> =>

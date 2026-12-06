@@ -17,6 +17,7 @@ export interface CalibrationMutant {
 
 export interface MutationTrial {
   id: string;
+  executed_command?: string;
   classification: 'KILLED' | 'SURVIVED' | 'INVALID_MUTANT';
   exit: number;
   baseline_output_sha256: string;
@@ -39,13 +40,22 @@ const gateSources: Record<string, string[]> = {
   'host-registration': ['src/hostgen/sync.ts', 'src/overdrive/engine.ts'],
   'overdrive-evidence': ['src/packs/support.ts', 'src/packs/cloud.ts', 'src/ledger/worktree-digest.ts', 'src/ledger/git-head.ts', 'src/ledger/quality-evidence.ts', 'src/overdrive/engine.ts', 'src/cli.ts', 'src/pure/transitions.ts'],
 };
-const RUNNER_FILES = ['tests/mutations/run-mutations.ts', 'src/ledger/gate-calibration.ts'];
+const RUNNER_FILES = ['tests/mutations/run-mutations.ts', 'src/ledger/gate-calibration.ts',
+  'src/packs/support.ts', 'src/packs/seatbelt-broker.ts', 'src/daemon/socket-directory.ts'];
 const PROJECT_FILE = /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/;
 const CONTROL_PLANE = /^(?:changes|node_modules)\//;
 
 /** A mutant may only name a project-relative file outside the control plane. */
 export function calibrationPath(path: unknown): path is string {
   return typeof path === 'string' && PROJECT_FILE.test(path) && !CONTROL_PLANE.test(path);
+}
+
+/** Named gates with a focused TAP trial grant no authority to run their label as a command. */
+export function acceptanceCommand(m: CalibrationMutant, selected?: string): string | undefined {
+  if (m.check_command) return m.check_command;
+  if (selected === m.gate_id) return selected;
+  if (!/\.test\.(?:ts|mts|js|mjs|cjs)$/.test(m.test) || /[\s/]/.test(m.gate_id)) return m.gate_id;
+  return undefined;
 }
 
 export function mutationCatalog(root: string): CalibrationMutant[] {
@@ -82,6 +92,9 @@ export function calibrationReceipt(root: string, trials: MutationTrial[], inputs
   const digest = /^[a-f0-9]{64}$/;
   for (const m of catalog) {
     const row = trials.find(t => t.id === m.id);
+    const command = acceptanceCommand(m, row?.executed_command);
+    if (command && row?.executed_command !== command)
+      throw new Error('UNCALIBRATED_GATE: ' + command);
     if (!row || row.classification !== m.expected || !Number.isInteger(row.exit) || row.exit <= 0 ||
         !digest.test(row.baseline_output_sha256) || !digest.test(row.mutant_output_sha256)) throw new Error('Unproven mutant ' + m.id);
   }
@@ -92,7 +105,7 @@ export function calibrationReceipt(root: string, trials: MutationTrial[], inputs
     const valid = mutants.filter(m => m.expected === 'KILLED');
     if (!valid.length) throw new Error('No semantic mutants for ' + gate_id);
     const proofs = mutants.map(m => trials.find(t => t.id === m.id)!);
-    const check_commands = [...new Set(valid.map(m => m.check_command ?? gate_id))].sort();
+    const check_commands = [...new Set(valid.flatMap(m => acceptanceCommand(m, proofs.find(t => t.id === m.id)?.executed_command) ?? []))].sort();
     for (const cmd of check_commands) {
       if (owners.has(cmd)) throw new Error('Ambiguous command calibration: ' + cmd);
       owners.set(cmd,gate_id);

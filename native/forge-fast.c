@@ -25,15 +25,40 @@
 static const char *hook_host;
 typedef struct { char *p; size_t n, cap; } buf_t;
 
-static int write_all(int fd, const char *p, size_t n) {
+static long long deadline_ns = -1;
+static int remaining_ms(long long deadline);
+
+static _Noreturn void output_timeout(void) {
+  _exit(hook_host && !strcmp(hook_host, "antigravity") ? 0 : 2);
+}
+
+static int write_all_deadline(int fd, const char *p, size_t n, long long deadline) {
+  if (!n) return 0;
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK)) return -1;
+  int result = 0;
   while (n) {
+    /* A timeout denial gets one immediate, non-blocking delivery attempt. */
     ssize_t w = write(fd, p, n);
-    if (w < 0 && errno == EINTR) continue;
-    if (w <= 0) return -1;
-    p += w;
-    n -= (size_t)w;
+    if (w > 0) {
+      p += w;
+      n -= (size_t)w;
+      if (!n) break;
+    } else if (w == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+      result = -1;
+      break;
+    }
+    int ms = deadline < 0 ? -1 : remaining_ms(deadline);
+    struct pollfd io = {fd, POLLOUT, 0};
+    int ready = ms ? poll(&io, 1, ms) : 0;
+    if (!ready || (deadline >= 0 && !remaining_ms(deadline))) {
+      fcntl(fd, F_SETFL, flags);
+      output_timeout();
+    }
+    if (ready < 0 && errno != EINTR) { result = -1; break; }
   }
-  return 0;
+  if (fcntl(fd, F_SETFL, flags)) return -1;
+  return result;
 }
 
 #define WHY "HOOK_FAIL_CLOSED: forge-fast could not complete the request."
@@ -54,8 +79,8 @@ static _Noreturn void fail(void) {
             "\"permissionDecisionReason\":\"" WHY "\"}}\n";
     }
   }
-  if (msg && write_all(STDOUT_FILENO, msg, strlen(msg)) < 0) code = 2;
-  if (code && write_all(STDERR_FILENO, WHY "\n", sizeof(WHY)) < 0) code = 2;
+  if (msg && write_all_deadline(STDOUT_FILENO, msg, strlen(msg), deadline_ns) < 0) code = 2;
+  if (code && write_all_deadline(STDERR_FILENO, WHY "\n", sizeof(WHY), deadline_ns) < 0) code = 2;
   exit(code);
 }
 
@@ -94,10 +119,10 @@ static int fallback_deny(const char *reason) {
   else json = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"%s\"}}\n";
   char out[256];
   int n = snprintf(out, sizeof out, json, reason);
-  if (n < 0 || (size_t)n >= sizeof out || write_all(STDOUT_FILENO, out, (size_t)n)) return 2;
+  if (n < 0 || (size_t)n >= sizeof out || write_all_deadline(STDOUT_FILENO, out, (size_t)n, deadline_ns)) return 2;
   if (!antigravity) {
     n = snprintf(out, sizeof out, "HOOK_FAIL_CLOSED: %s\n", reason);
-    if (n < 0 || (size_t)n >= sizeof out || write_all(STDERR_FILENO, out, (size_t)n)) return 2;
+    if (n < 0 || (size_t)n >= sizeof out || write_all_deadline(STDERR_FILENO, out, (size_t)n, deadline_ns)) return 2;
   }
   return antigravity ? 0 : 2;
 }
@@ -201,7 +226,15 @@ static int connect_daemon(const char *cwd, long long deadline) {
   if (sock_path[len - 1] == '\n') len--;
   if (memchr(sock_path, 0, len)) return -1;
   sock_path[len] = 0;
-  n = snprintf(owner_dir, sizeof owner_dir, "/tmp/forge-uid%lu", (unsigned long)getuid());
+  const char *configured = getenv("FORGE_SOCKET_DIR");
+  if (configured) {
+    char canonical[PATH_MAX];
+    if (*configured != '/' || strlen(configured) + sizeof "/k-000000000000.sock" > 104 ||
+        !realpath(configured, canonical) || strcmp(configured, canonical)) return -1;
+    n = snprintf(owner_dir, sizeof owner_dir, "%s", configured);
+  } else {
+    n = snprintf(owner_dir, sizeof owner_dir, "/tmp/forge-uid%lu", (unsigned long)getuid());
+  }
   if (n < 0 || (size_t)n >= sizeof owner_dir) fail();
   size_t prefix = (size_t)n;
   if (len != prefix + 3 + 12 + 5 || strncmp(sock_path, owner_dir, prefix) ||
@@ -285,7 +318,7 @@ static int roundtrip(int fd, const buf_t *req, long long deadline) {
   size_t out = (size_t)frame_number(&body, MAX_FRAME);
   size_t err = (size_t)frame_number(&body, MAX_FRAME);
   if (res.n - (size_t)(body - res.p) != out + err) fail();
-  if (write_all(STDOUT_FILENO, body, out) || write_all(STDERR_FILENO, body + out, err)) {
+  if (write_all_deadline(STDOUT_FILENO, body, out, deadline_ns) || write_all_deadline(STDERR_FILENO, body + out, err, deadline_ns)) {
     /* A partial verdict cannot safely be followed by a second JSON document. */
     return 2;
   }
@@ -294,6 +327,18 @@ static int roundtrip(int fd, const buf_t *req, long long deadline) {
 }
 
 extern char **environ;
+
+static void kill_and_reap(pid_t child, long long deadline) {
+  kill(-child, SIGKILL);
+  kill(child, SIGKILL);
+  for (;;) {
+    pid_t result = waitpid(child, NULL, WNOHANG);
+    if (result == child || (result < 0 && errno != EINTR)) return;
+    int ms = remaining_ms(deadline);
+    if (!ms) _exit(fallback_deny("hook_fallback_timeout"));
+    poll(NULL, 0, ms > 2 ? 2 : ms);
+  }
+}
 
 static int supervise_hook(char *script, long long deadline) {
   int channels[2][2] = {{-1, -1}, {-1, -1}};
@@ -323,7 +368,7 @@ static int supervise_hook(char *script, long long deadline) {
   }
   if (!ok) {
     for (int i = 0; i < 2; i++) if (readers[i].fd != -1) close(readers[i].fd);
-    if (child > 0) { kill(-child, SIGKILL); kill(child, SIGKILL); while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {} }
+    if (child > 0) kill_and_reap(child, deadline);
     return fallback_error();
   }
   buf_t output[2] = {{0}, {0}};
@@ -359,9 +404,7 @@ static int supervise_hook(char *script, long long deadline) {
     poll(NULL, 0, wait_ms < 5 ? wait_ms : 5);
   }
   if (!ok) {
-    kill(-child, SIGKILL);
-    kill(child, SIGKILL);
-    do { result = waitpid(child, &status, 0); } while (result < 0 && errno == EINTR);
+    kill_and_reap(child, deadline);
     for (int i = 0; i < 2; i++) free(output[i].p);
     return timed_out ? fallback_deny("hook_fallback_timeout") : fallback_error();
   }
@@ -369,8 +412,8 @@ static int supervise_hook(char *script, long long deadline) {
   ok = ok && (code == 0 || code == 2);
   if (!strcmp(hook_host, "antigravity"))
     ok = ok && code == 0 && valid_antigravity(&output[0]);
-  if (ok && (write_all(STDOUT_FILENO, output[0].p, output[0].n) ||
-             write_all(STDERR_FILENO, output[1].p, output[1].n))) code = 2;
+  if (ok && (write_all_deadline(STDOUT_FILENO, output[0].p, output[0].n, deadline_ns) ||
+             write_all_deadline(STDERR_FILENO, output[1].p, output[1].n, deadline_ns))) code = 2;
   for (int i = 0; i < 2; i++) free(output[i].p);
   return ok ? code : fallback_error();
 }
@@ -378,7 +421,7 @@ static int supervise_hook(char *script, long long deadline) {
 int main(int argc, char **argv) {
   int hook = argc > 1 && !strcmp(argv[1], "hook");
   long long start = hook ? monotonic_ns() : 0;
-  const long long deadline_ns = !hook ? -1 : start < 0 ? 0 : start + hook_timeout_ms() * 1000000LL;
+  deadline_ns = !hook ? -1 : start < 0 ? 0 : start + hook_timeout_ms() * 1000000LL;
   signal(SIGPIPE, SIG_IGN);
   int batch = argc > 1 && !strcmp(argv[1], "batch");
   const char *op, *cwd_arg, *payload = NULL;

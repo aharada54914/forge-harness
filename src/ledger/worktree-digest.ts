@@ -38,16 +38,33 @@ const LOCKFILES = ['Cargo.lock', 'Gemfile.lock', 'Pipfile.lock', 'bun.lock', 'bu
 function checkDependencyLink(root: string, file: string, rel: string) {
   const target = path.relative(root, fs.realpathSync(file));
   const parts = target.split(path.sep);
-  const modulesAt = parts.indexOf('node_modules');
-  if (parts[0] === '..' || path.isAbsolute(target) || parts.some((part, i) =>
-    part.startsWith('.env') || part !== 'node_modules' && excludedWorktreeInput(parts.slice(0,i+1).join('/'),part) ||
-    part === '.cache' && modulesAt >= 0 && modulesAt < i)) {
+  if (!target || parts[0] === '..' || path.isAbsolute(target) || parts.some((part, i) =>
+    part.startsWith('.env') || part !== 'node_modules' && excludedWorktreeInput(parts.slice(0,i+1).join('/'),part))) {
     throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY',EXIT_CODES.BLOCKED,rel);
   }
+  return target;
+}
+
+// A workspace link also exposes the contents of its target as dependency inputs.
+function fingerprintWorkspaceTarget(root: string, rel: string, deps: string[], seen: Set<string>) {
+  if (seen.has(rel) || rel.split(path.sep).includes('node_modules')) return;
+  seen.add(rel);
+  const file = path.join(root, rel);
+  const name = path.basename(rel);
+  if (name.startsWith('.env') || excludedWorktreeInput(rel, name))
+    throw new ForgeError('UNSUPPORTED_WORKSPACE_DEPENDENCY', EXIT_CODES.BLOCKED, rel);
+  const stat = fs.lstatSync(file, {bigint:true});
+  if (stat.isDirectory()) {
+    deps.push(JSON.stringify([rel, 'directory', Number(stat.mode & 0o777n)]));
+    for (const child of fs.readdirSync(file)) fingerprintWorkspaceTarget(root, path.join(rel, child), deps, seen);
+  } else if (stat.isFile() || stat.isSymbolicLink()) {
+    deps.push(JSON.stringify([rel, stat.isSymbolicLink() ? 'link' : Number(stat.mode & 0o777n), contentHash(file,stat,dependencyHashes)]));
+    if (stat.isSymbolicLink()) fingerprintWorkspaceTarget(root, checkDependencyLink(root,file,rel), deps, seen);
+  } else throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY', EXIT_CODES.BLOCKED, rel);
 }
 
 // Share directory enumeration and lockfile reads when verification needs both digests.
-function scanTree(root: string, dir: string, prefix: string, work?: string[], deps?: string[], insideModules = false) {
+function scanTree(root: string, dir: string, prefix: string, work?: string[], deps?: string[], insideModules = false, workspaceTargets = new Set<string>()) {
   for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
     const name = entry.name;
     const rel = prefix + name;
@@ -56,16 +73,17 @@ function scanTree(root: string, dir: string, prefix: string, work?: string[], de
       if (!deps) continue;
       if (!entry.isDirectory()) throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY',EXIT_CODES.BLOCKED,rel);
       deps.push(JSON.stringify([rel, 'directory', fs.statSync(file).mode & 0o777]));
-      scanTree(root, file, rel + '/', undefined, deps, true);
+      scanTree(root, file, rel + '/', undefined, deps, true, workspaceTargets);
       continue;
     }
-    if (excludedWorktreeInput(rel, name) || insideModules && name === '.cache') continue;
+    if (!insideModules && excludedWorktreeInput(rel, name)) continue;
     if (name.startsWith('.env')) {
       if (work || insideModules) throw new ForgeError('ENV_FILE_PRESENT', EXIT_CODES.BLOCKED, 'Cannot fingerprint an environment file');
       continue;
     }
     if (entry.isDirectory()) {
-      scanTree(root, file, rel + '/', work, deps, insideModules);
+      if (insideModules) deps!.push(JSON.stringify([rel, 'directory', fs.statSync(file).mode & 0o777]));
+      scanTree(root, file, rel + '/', work, deps, insideModules, workspaceTargets);
       continue;
     }
     const dependency = deps && (insideModules || LOCKFILES.includes(name));
@@ -74,7 +92,7 @@ function scanTree(root: string, dir: string, prefix: string, work?: string[], de
     if (!stat.isFile() && !stat.isSymbolicLink()) throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY',EXIT_CODES.BLOCKED,rel);
     if (dependency && stat.isSymbolicLink()) {
       if (!insideModules) throw new ForgeError('UNSUPPORTED_DEPENDENCY_LOCKFILE',EXIT_CODES.BLOCKED,rel);
-      checkDependencyLink(root,file,rel);
+      fingerprintWorkspaceTarget(root,checkDependencyLink(root,file,rel),deps,workspaceTargets);
     }
     const mode = stat.isSymbolicLink() ? 'link' : Number(stat.mode & 0o777n);
     const row = JSON.stringify([rel, mode, contentHash(file,stat,dependency ? dependencyHashes : fileHashes)]);

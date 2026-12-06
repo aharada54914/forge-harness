@@ -1,0 +1,10 @@
+{
+  "exit_predicate": {
+    "summary": "Resolve the seven d545d22 audit findings",
+    "check_commands": [
+      "npm test",
+      "npm run typecheck"
+    ]
+  },
+  "playbook": "auto"
+}

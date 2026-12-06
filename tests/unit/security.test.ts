@@ -8,14 +8,22 @@ import { runSandboxedCommand } from '../../src/packs/support.ts';
 import { planAndValidateCloud } from '../../src/packs/cloud.ts';
 import { runIsolationPreflight, scanAntiAlibi } from '../../src/security/hook-guard.ts';
 import { activeWaiver, executableCode, snippetSha256, waiverErrors } from '../../src/security/anti-alibi.ts';
-import { jcsSha256 } from '../../src/pure/jcs.ts';
-import { harness, put, reviewSigner, schema, tempRepo } from './fixtures.ts';
+import { jcsSha256, sha256Hex } from '../../src/pure/jcs.ts';
+import { harness, put, reviewSigner, reviewTrust, schema, tempRepo } from './fixtures.ts';
 
-function signWaiver(t: TestContext, root: string, waiver: {approved_by: string}, teams: string[] = []) {
+function signWaiver(t: TestContext, root: string, waiver: {approved_by: string}, teams: string[] = [], fields = {}) {
   const role = 'github-pr-review';
+  const ownerFile = existsSync(join(root,'.github/CODEOWNERS')) ? '.github/CODEOWNERS' : 'CODEOWNERS';
+  const git = (...args: string[]) => execFileSync('git', args, {cwd:root, encoding:'utf8'}).trim();
+  git('init', '-q');
+  git('add', ownerFile);
+  git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','Ownership policy','--allow-empty');
   const review = {role, mechanism: role, pr_number: 42, review_id: 712, approver: waiver.approved_by,
-    approver_teams: teams, approved_commit_sha: 'a'.repeat(40), waivers_sha256: jcsSha256(waiver), verified: true};
-  reviewSigner(t, root)(review);
+    approver_teams: teams, approved_commit_sha: git('rev-parse', 'HEAD'), base_branch: 'main',
+    branch_protection: {require_code_owner_reviews:true, required_approving_review_count:1},
+    codeowners_sha256: sha256Hex(readFileSync(join(root,ownerFile))), waivers_sha256: jcsSha256(waiver), verified: true, ...fields};
+  const public_key = reviewSigner(t, root)(review);
+  put(root, '.forge/approvers.json', {approvers:{['@' + waiver.approved_by]:{public_key}}});
   return JSON.parse(readFileSync(join(root, 'changes/CHG-001/reviews', role + '.json'), 'utf8'));
 }
 
@@ -59,6 +67,38 @@ test('Seatbelt verification runs in the source worktree with only scratch writab
     {cwd, readOnlyWorktree:true, isolatedInputs:true});
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal(existsSync(join(cwd, 'output')), false);
+});
+
+test('Seatbelt shuts down a background daemon before removing its scratch', {skip:process.platform !== 'darwin'}, async t => {
+  const cwd = tempRepo(t);
+  const result = await runSandboxedCommand([process.execPath, join(harness,'bin/forge.mjs'), 'daemon','start'], {cwd});
+  assert.equal(result.exitCode,0,result.stderr);
+  const {socketPath} = JSON.parse(result.stdout);
+  assert.equal(existsSync(socketPath),false);
+  assert.equal(existsSync(join(cwd,'.forge/run/socket.path')),false);
+});
+
+test('nested Seatbelt retains outer file masks, denied writes and disabled IP loopback', {skip:process.platform !== 'darwin'}, async t => {
+  const root = tempRepo(t);
+  put(root, '.forge/cache/private', 'synthetic runtime input');
+  put(root, 'nested.mjs', [
+    "import assert from 'node:assert/strict';",
+    "import {join} from 'node:path';",
+    "import {runSandboxedCommand as run} from " + JSON.stringify(join(harness, 'src/packs/support.ts')) + ";",
+    "const root = process.cwd(), work = process.env.TMPDIR;",
+    "await assert.rejects(run(['/usr/bin/true'], {cwd:root}), {code:'SANDBOX_UNAVAILABLE'});",
+    "const opts = {cwd:work, allowedReadDirs:[root], allowLocalhost:true};",
+    "assert.equal((await run(['/usr/bin/touch','permitted'],opts)).exitCode,0);",
+    "assert.notEqual((await run(['/bin/cat',join(root,'.forge/cache/private')],opts)).exitCode,0);",
+    "assert.notEqual((await run(['/usr/bin/touch',join(root,'denied')],opts)).exitCode,0);",
+    `const listen = "require('net').createServer().on('error',e=>process.exit(e.code==='EPERM'?0:2)).listen(0,'127.0.0.1',()=>process.exit(1))";`,
+    "const ip = await run([process.execPath,'-e',listen],opts);",
+    "assert.equal(ip.exitCode,0,ip.stderr);",
+    "await assert.rejects(run(['/usr/bin/true'], {...opts,allowModelCliAccess:true}), {code:'SANDBOX_UNAVAILABLE'});",
+  ].join('\n'));
+  const result = await runSandboxedCommand([process.execPath, 'nested.mjs'], {cwd:root, allowedReadDirs:[harness],
+    readOnlyWorktree:true, isolatedInputs:true, denyLoopback:true});
+  assert.equal(result.exitCode,0,result.stderr);
 });
 
 test('cloud validation isolates the project synth executable and preserves its verified output', async t => {
@@ -154,11 +194,12 @@ test('scanner recognizes real casts, template expressions, directives and code b
 
 test('diff scanner keeps lexical context and honors only unexpired path, rule and line matches', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'scan-contract-'));
+  const accountArgs = reviewTrust(t);
   const cli = resolve(import.meta.dirname, '../../bin/forge.mjs');
   const file = join(cwd, 's.ts');
   const base = '// @ts-ignore\nconst text = `line\n';
   const run = () => {
-    const result = spawnSync(process.execPath, [cli, 'comment-sicko', '--diff', '--json'], {cwd, encoding:'utf8'});
+    const result = spawnSync(process.execPath, [...accountArgs, cli, 'comment-sicko', '--diff', '--json'], {cwd, encoding:'utf8'});
     return JSON.parse(result.stdout).findings.map((f: {line:number}) => f.line);
   };
   try {
@@ -226,17 +267,22 @@ test('YAML literal and folded scalars end on dedent, preserving real header and 
 
 test('waivers require human provenance, tracking, a current window and the exact source line', t => {
   const cwd = tempRepo(t);
+  reviewTrust(t);
   const now = Date.parse('2026-06-01T00:00:00Z');
   const hit = scanAntiAlibi('s.ts', 'const n = value as any;\n')[0];
   const valid = {waiver_id:'W-7', path:'s.ts', rule:hit.rule, reason:'Upstream SDK publishes no types', tracking_id:'ORD-12',
     approved_by:'dana', approved_at:'2026-05-01T00:00:00Z', expires_at:'2026-07-01T00:00:00Z', snippet_sha256:hit.snippet_sha256};
-  const approval = signWaiver(t, cwd, valid, ['@example/security']);
   const active = (entry: unknown) => activeWaiver([entry], 's.ts', hit, now, cwd);
-  assert.equal(active({waiver: valid, approval}), false, 'no CODEOWNERS');
+  assert.equal(active(valid), false, 'no CODEOWNERS');
   put(cwd, 'CODEOWNERS', '/.forge/waivers.json @dana\n');
   put(cwd, '.github/CODEOWNERS', '* @example/security\n/.forge/waivers.json @elsewhere\n');
-  assert.equal(active({...valid, approval}), false, 'last matching rule and preferred file');
+  assert.equal(active({...valid, approval: signWaiver(t,cwd,valid,['@example/security'])}), false, 'last matching rule and preferred file');
   put(cwd, '.github/CODEOWNERS', '/.forge/ @example/security\n');
+  for (const fields of [{branch_protection:{required_approving_review_count:1}}, {base_branch:'other'},
+    {approved_commit_sha:'a'.repeat(40)}, {codeowners_sha256:'0'.repeat(64)}]) {
+    assert.equal(active({...valid,approval:signWaiver(t,cwd,valid,['@example/security'],fields)}),false);
+  }
+  const approval = signWaiver(t, cwd, valid, ['@example/security']);
   assert.equal(active(valid), false, 'name alone');
   assert.equal(active({...valid, approval: {...approval, signature: ''}}), false, 'unauthenticated attestation');
   assert.equal(active({...valid, reason: 'An entirely different exception', approval}), false, 'unsigned edit');

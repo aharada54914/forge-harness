@@ -448,3 +448,8 @@ const FORMATS: Record<string, (v: string) => boolean> = {
   uri: (v) => /^[A-Za-z][A-Za-z0-9+.-]*:[^\s"<>\\^`{|}]*$/.test(v),
   'uri-reference': (v) => /^[^\s"<>\\^`{|}]*$/.test(v),
 };
+
+/** Parse a calendar-valid ISO timestamp with an explicit time zone. */
+export function parseIsoInstant(value: unknown): number {
+  return typeof value === 'string' && FORMATS['date-time'](value) ? Date.parse(value) : NaN;
+}

@@ -1,3 +1,4 @@
+import { parseIsoInstant } from '../pure/schema-validator.ts';
 // pack-sql: contract validation, expand-contract destructive-DDL enforcement, planted-mutation
 // applicability (role/constraint always, RLS iff tenant-scoped, PII iff classified) and hand-off bundle.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
@@ -16,6 +17,7 @@ interface SqlContract {
   schema: 'forge-sql-contract/v1';
   engine: { family: Family; version: string };
   target_product: string;
+  database_id?: string;
   migration_owner: { tool: string; tool_version: string; source_dir: string; owned_objects: string[] };
   domain_refs?: Array<{ aggregate_id: string; domain_sha256: string }>;
   change_kind: string;
@@ -787,25 +789,6 @@ export interface SqlObserveOptions {
   db?: string;
 }
 
-// Run integrity_check in a killable child. The read transaction binds integrity,
-// catalog, lock marker and migration history to the same SQLite snapshot.
-const SQLITE_OBSERVER = `
-import { DatabaseSync } from 'node:sqlite';
-const db = new DatabaseSync(process.argv[1], { readOnly: true, allowExtension: false });
-try {
-  db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN');
-  const integrity = db.prepare('PRAGMA integrity_check').all();
-  if (integrity.length !== 1 || integrity[0].integrity_check !== 'ok') throw Error('Database integrity check failed');
-  const schema_objects = db.prepare('SELECT name, type, sql FROM sqlite_master ORDER BY name').all();
-  if (!schema_objects.some(o => o.type === 'table' && o.name === '_forge_migrations')) throw Error('Missing migration history');
-  const applied_migrations = db.prepare('SELECT path FROM _forge_migrations ORDER BY rowid').all().map(row => row.path);
-  const lock = schema_objects.find(o => o.name === 'partial_ddl_lock');
-  if (lock && lock.type !== 'table') throw Error('Unexpected partial DDL marker');
-  const partial_ddl_detected = !!lock && !!db.prepare('SELECT 1 FROM partial_ddl_lock LIMIT 1').get();
-  const engine = {family: 'sqlite', version: db.prepare('SELECT sqlite_version() AS version').get().version};
-  console.log(JSON.stringify({engine, integrity_check: 'ok', schema_objects, applied_migrations, partial_ddl_detected}));
-} finally { db.close(); }`;
-
 function observationInput(path: string, root: string) {
   const file = realpathSync(resolve(root, path));
   if (file.split(sep).some(p => p.startsWith('.env')) || !statSync(file).isFile())
@@ -814,25 +797,30 @@ function observationInput(path: string, root: string) {
 }
 
 interface SqlTelemetry {
-  engine?: { family?: string; version?: string };
-  input_sha256?: string;
+  engine: string | SqlContract['engine'];
+  database_id: string;
+  migrations_sha256: string;
+  observed_at: string;
+  input_sha256: string;
   schema_objects: unknown[];
   applied_migrations: string[];
   partial_ddl_detected: boolean;
-  active_queries?: unknown[];
-  open_transactions?: unknown[];
-  blocking_locks?: unknown[];
-  invalid_indexes?: unknown[];
-  integrity_check?: string;
+  active_queries: unknown[];
+  open_transactions: unknown[];
+  blocking_locks: unknown[];
+  invalid_indexes: unknown[];
 }
 
-function decodeTelemetry(json: string, sqlite: boolean): SqlTelemetry {
+function decodeTelemetry(json: string, c: SqlContract, migrationsHash: string): SqlTelemetry {
   const r = JSON.parse(json);
-  if (!Array.isArray(r?.schema_objects) || !Array.isArray(r.applied_migrations) ||
-      !r.applied_migrations.every((p: unknown) => typeof p === 'string' && p.length > 0) ||
-      typeof r.partial_ddl_detected !== 'boolean' || (sqlite ? r.integrity_check !== 'ok' :
-        !['active_queries', 'open_transactions', 'blocking_locks', 'invalid_indexes'].every(k => Array.isArray(r[k]))))
-    throw new Error('Missing or invalid engine telemetry');
+  if (!c.database_id?.trim() || r?.database_id !== c.database_id || r.migrations_sha256 !== migrationsHash ||
+      !(r.engine === c.engine.family || r.engine?.family === c.engine.family && r.engine.version === c.engine.version) ||
+      !Number.isFinite(parseIsoInstant(r.observed_at)) || typeof r.partial_ddl_detected !== 'boolean' ||
+      !['applied_migrations', 'schema_objects', 'active_queries', 'open_transactions', 'blocking_locks', 'invalid_indexes']
+        .every(k => Array.isArray(r[k])) ||
+      !r.applied_migrations.every((path: unknown) => typeof path === 'string' && path.length > 0)) {
+    throw new Error('Missing telemetry or mismatched target database, engine or migration digest');
+  }
   return r;
 }
 
@@ -866,7 +854,11 @@ export const observeSqlState = async (contractPath: string, migrationsDir: strin
   } else {
     const home = mkdtempSync(join(tmpdir(), 'forge-sql-observe-'));
     try {
-      const payload = { schema: 'forge-sql-observe/v1', engine: c.engine, migrations };
+      // Every engine supported by the contract schema is a server database.
+      if (opts.db) throw new Error('SQLite --db cannot observe a ' + c.engine.family + ' contract');
+      const migrationsHash = jcsSha256(migrations);
+      const payload = { schema: 'forge-sql-observe/v1', engine: c.engine, database_id: c.database_id,
+        migrations, migrations_sha256: migrationsHash };
       const input_sha256 = jcsSha256(payload);
       const timeoutMs = Math.min(c.execution_limits.statement_timeout_ms, 60000);
       let json: string;
@@ -876,34 +868,25 @@ export const observeSqlState = async (contractPath: string, migrationsDir: strin
         json = readFileSync(file, 'utf8');
       } else {
         const options = { cwd: home, env: safeEnv(home), timeoutMs };
-        let result;
-        if (opts.db) {
-          const db = observationInput(opts.db, v.repoRoot);
-          result = await runCommand([process.execPath, '--input-type=module', '-e', SQLITE_OBSERVER, '--', db], options);
-        } else {
-          observer = verifierIdentity(tokenize(opts.observerCommand!));
-          result = await runSandboxedCommand(observer.command, { ...options, allowLocalhost: true,
-            allowedReadFiles: observer.files.map(f => f.path), input: JSON.stringify({ ...payload, input_sha256 }) });
-        }
+        observer = verifierIdentity(tokenize(opts.observerCommand!));
+        const result = await runSandboxedCommand(observer.command, { ...options, allowLocalhost: true,
+          allowedReadFiles: observer.files.map(f => f.path), input: JSON.stringify({ ...payload, input_sha256 }) });
         if (result.exitCode !== 0 || result.timedOut || result.truncated) throw new Error('Database observer failed or timed out');
         json = result.stdout;
       }
-      const report = decodeTelemetry(json, !!opts.db);
-      if ((opts.observerCommand || report.input_sha256 !== undefined) && report.input_sha256 !== input_sha256)
+      const report = decodeTelemetry(json, c, migrationsHash);
+      if (report.input_sha256 !== input_sha256)
         throw new Error('Telemetry does not match the requested migration set');
-      catalog = { source: opts.db ? 'sqlite' : opts.observationFile ? 'observation-file' : 'observer-command',
+      catalog = { source: opts.observationFile ? 'observation-file' : 'observer-command',
+        database_id: report.database_id, migrations_sha256: migrationsHash, observed_at: report.observed_at,
         engine: report.engine, schema_objects: report.schema_objects.length, schema_sha256: jcsSha256(report.schema_objects),
-        partial_ddl_detected: report.partial_ddl_detected, ...(opts.db ? { integrity_check: report.integrity_check } :
-          { active_queries: report.active_queries!.length, open_transactions: report.open_transactions!.length,
-            blocking_locks: report.blocking_locks!.length, invalid_indexes: report.invalid_indexes!.length }) };
+        partial_ddl_detected: report.partial_ddl_detected, active_queries: report.active_queries.length,
+        open_transactions: report.open_transactions.length, blocking_locks: report.blocking_locks.length,
+        invalid_indexes: report.invalid_indexes.length };
       if (report.partial_ddl_detected || report.invalid_indexes?.length || report.blocking_locks?.length ||
           report.open_transactions?.length || report.active_queries?.length) {
         findings.push(sf('SQL_STATE_UNKNOWN', 'The database reports activity, locks, invalid indexes or partially applied DDL.',
           'Resolve the observed condition and observe again before any retry.'));
-      } else if (!opts.db && (opts.observerCommand || report.engine) &&
-                 (report.engine?.family !== c.engine.family || report.engine?.version !== c.engine.version)) {
-        db_state = 'ENGINE_MISMATCH';
-        findings.push(sf('SQL_ENGINE_MISMATCH', 'The observed engine differs from the contract.', 'Point the observer at the declared target engine.'));
       } else {
         applied = report.applied_migrations;
         const declared = migrations.map(m => m.path);

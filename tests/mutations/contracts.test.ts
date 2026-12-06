@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
+import { safeEnv } from '../../src/packs/support.ts';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import test from 'node:test';
-import { reviewSigner } from '../unit/fixtures.ts';
+import test, {type TestContext} from 'node:test';
+import { reviewSigner, reviewTrust } from '../unit/fixtures.ts';
 import { renderStatechart } from '../../src/packs/ddd.ts';
-import { isAuthorizedToProceed, requiredGateReceipts, validateExitPredicate } from '../../src/pure/transitions.ts';
+import { requiredGateReceipts, validateExitPredicate } from '../../src/pure/transitions.ts';
 import { evaluatePreToolHook, scanAntiAlibi } from '../../src/security/hook-guard.ts';
-import type { WorkflowRun } from '../../src/contracts.ts';
 
 const fixtures = join(import.meta.dirname, 'fixtures');
 
@@ -16,17 +16,6 @@ test('the project typecheck accepts the declared execution mode', () => {
   const cwd = resolve(import.meta.dirname, '../..');
   const result = spawnSync('npm', ['run', 'typecheck'], {cwd, encoding:'utf8', timeout:60_000});
   assert.equal(result.status, 0, result.stdout + result.stderr);
-});
-
-test('a governed run requires verified approval', () => {
-  const run = { execution_mode: 'governed', risk_tier: 'tier-1' } as WorkflowRun;
-  assert.deepEqual(isAuthorizedToProceed(run, 'SPEC_APPROVED').ok, false);
-  assert.equal(isAuthorizedToProceed(run, 'SCOPING').ok, true);
-});
-
-test('a one-way boundary pauses even before approval is due', () => {
-  const run = { execution_mode: 'governed', risk_tier: 'tier-1' } as WorkflowRun;
-  assert.equal(isAuthorizedToProceed(run, 'SCOPING', true).code, 'IRREVERSIBLE_BOUNDARY_PAUSE');
 });
 
 test('the Antigravity denial uses a successful exit and an explicit deny', () => {
@@ -91,14 +80,15 @@ test('the Tier 2 shipping gate consumes independent interrogation evidence', () 
   assert.deepEqual(requiredGateReceipts('EVALUATING', 'READY_TO_SHIP', 'tier-2'), ['verify', 'eval-gate', 'interrogate']);
 });
 
-test('Overdrive retains SPEC_EVALUATING when the review receipt is absent', t => {
+function startSpecReview(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), 'forge-spec-gate-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const command = (executable: string, args: string[]) => spawnSync(executable, args, {
     cwd, encoding: 'utf8', timeout: 30_000,
-    env: { PATH: process.env.PATH, HOME: cwd, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: '1' },
+    env: safeEnv(cwd, { GIT_CONFIG_NOSYSTEM: '1' }),
   });
-  const forge = (...args: string[]) => command(process.execPath, [resolve(import.meta.dirname, '../../bin/forge.mjs'), ...args, '--json']);
+  const accountArgs = reviewTrust(t);
+  const forge = (...args: string[]) => command(process.execPath, [...accountArgs, resolve(import.meta.dirname, '../../bin/forge.mjs'), ...args, '--json']);
   assert.equal(command('git', ['init', '--quiet', '-b', 'main']).status, 0);
   writeFileSync(join(cwd, 'review.mjs'), `
     console.log(JSON.stringify({
@@ -117,6 +107,11 @@ test('Overdrive retains SPEC_EVALUATING when the review receipt is absent', t =>
   // This fixture runs without a host-owned Codex profile. The three other installed hosts remain active.
   rmSync(join(cwd, '.codex'), { recursive: true });
   const result = forge('overdrive', 'Validate review receipt', '--risk-tier', 'tier-2', '--check', 'node --test');
+  return {cwd, forge, command, result};
+}
+
+test('Overdrive retains SPEC_EVALUATING when the review receipt is absent', t => {
+  const {cwd, command, result} = startSpecReview(t);
   assert.equal(result.status, 2, result.stdout + result.stderr);
   assert.equal(JSON.parse(result.stdout).code, 'GATE_EVIDENCE_REQUIRED');
   const state = JSON.parse(readFileSync(join(cwd, 'changes/CHG-001/state.json'), 'utf8'));
@@ -128,6 +123,10 @@ test('Overdrive retains SPEC_EVALUATING when the review receipt is absent', t =>
   for (const output of ['state.json', 'decisions.tsv', 'evidence/verify.json']) {
     assert.equal(command('git', ['check-ignore', '--quiet', changes + output]).status, 0);
   }
+});
+
+test('Overdrive resumes implementation after both signed spec reviews pass', t => {
+  const {cwd, forge} = startSpecReview(t);
   const signReview = reviewSigner(t,cwd);
   const inputs = JSON.parse(forge('eval','--change','CHG-001','--phase','spec','--print-inputs').stdout);
   for (const suffix of ['a','b']) {

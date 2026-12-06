@@ -47,8 +47,8 @@ test('load the installed formatter', () => {
   forge(['plan', 'Verify the formatter dependency', '--check', check]);
   git(linked, 'add', '-A');
   git(linked, 'commit', '-qm', 'Track the change');
-  forge(['gate-calibration']);
   put(linked, dep, 'stable');
+  forge(['gate-calibration']);
   const verify = ['verify', '--change', 'CHG-001'];
   assert.equal(forge(verify).status, 'PASS');
   assert.equal(forge(verify).cached_test_execution, true);

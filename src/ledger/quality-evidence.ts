@@ -117,7 +117,7 @@ function copyInstalledDependencies(root: string, cwd: string, prefix = '') {
       if (existsSync(dirname(to)) && !existsSync(to)) {
         if (realpathSync(dirname(to)) !== resolve(realpathSync(cwd),relative(cwd,dirname(to)))) blocked('EXTERNAL_DEPENDENCY_DIRECTORY',rel);
         cpSync(from,to,{recursive:true,verbatimSymlinks:true,
-          filter: file => !relative(from,file).split(sep).some(part => part.startsWith('.env') || part === '.cache')});
+          filter: file => !relative(from,file).split(sep).some(part => part.startsWith('.env'))});
       }
     } else if (entry.isDirectory() && !entry.name.startsWith('.env') && !excludedWorktreeInput(rel,entry.name)) {
       copyInstalledDependencies(root,cwd,rel);
@@ -178,14 +178,14 @@ function verificationGit(root: string, cwd: string, head: string) {
   return [objects];
 }
 
-function copyWorkingInputs(from: string, to: string, prefix = '') {
+function copyWorkingInputs(from: string, to: string, prefix = '', insideModules = false) {
   for (const entry of readdirSync(from,{withFileTypes:true})) {
     const name = entry.name, rel = prefix + name;
-    if (name.startsWith('.env') || name !== 'node_modules' && excludedWorktreeInput(rel,name)) continue;
+    if (name.startsWith('.env') || !insideModules && name !== 'node_modules' && excludedWorktreeInput(rel,name)) continue;
     const input = join(from,name), out = join(to,name);
     if (entry.isDirectory()) {
       mkdirSync(out,{mode:0o700});
-      copyWorkingInputs(input,out,rel+'/');
+      copyWorkingInputs(input,out,rel+'/',insideModules || name === 'node_modules');
       chmodSync(out,lstatSync(input).mode & 0o777);
     } else if (entry.isFile()) copyFileSync(input,out);
     else if (entry.isSymbolicLink()) symlinkSync(readlinkSync(input),out);

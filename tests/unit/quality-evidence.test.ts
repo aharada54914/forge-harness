@@ -9,7 +9,7 @@ import { computeWorktreeStateDigest } from '../../src/ledger/worktree-digest.ts'
 import { verifyDeliveryTree } from '../../src/overdrive/engine.ts';
 import { requiredGateReceipts } from '../../src/pure/transitions.ts';
 import { sha256Hex } from '../../src/pure/jcs.ts';
-import { date, put, reviewSigner, runFixture, sha, tempRepo } from './fixtures.ts';
+import { date, put, reviewSigner, reviewTrust, runFixture, sha, tempRepo } from './fixtures.ts';
 
 test('Tier 2 shipping requires verification, gate review and interrogation', () => {
   assert.deepEqual(requiredGateReceipts('EVALUATING','READY_TO_SHIP','tier-2'),['verify','eval-gate','interrogate']);
@@ -164,7 +164,8 @@ test('CLI evaluation is write-denied, current, complete and independent of the a
   `);
   git('add', 'review.mjs');
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'review fixture');
-  const forge = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, '../../bin/forge.mjs'), ...args, '--json'],
+  const accountArgs = reviewTrust(t);
+  const forge = (...args: string[]) => spawnSync(process.execPath, [...accountArgs, join(import.meta.dirname, '../../bin/forge.mjs'), ...args, '--json'],
     { cwd: root, encoding: 'utf8' });
   const plan = forge('plan', 'Review the order specification', '--change', 'CHG-001', '--risk-tier', 'tier-2', '--check', 'node --test');
   assert.equal(plan.status, 0, plan.stdout + plan.stderr);

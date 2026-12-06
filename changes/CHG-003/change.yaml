@@ -1,0 +1,25 @@
+title: Resolve the seven d545d22 audit findings
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-003/exit-predicate.json
+    baseline_sha256: dd67537576cd3eff5e22524faf327cd13d2d7874d034f68dca0dffc01788951e
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+defect_layer: code-defect
+diagnosis_ref: "git:d545d228e1084388eced8903aabbdee6fd3247b6"
+schema: forge-change-request/v1
+change_id: CHG-003
+execution_mode: overdrive
+change_kind: bugfix
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-003/decisions.tsv

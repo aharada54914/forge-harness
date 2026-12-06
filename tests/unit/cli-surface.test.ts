@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { jcsSha256 } from '../../src/pure/jcs.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { runCloudStage } from '../../src/packs/cloud.ts';
@@ -82,6 +83,7 @@ function project(t: import('node:test').TestContext) {
 test('sql observe reports the database state read-only and never guesses it', t => {
   const {root, git, forge} = project(t);
   const contract = schema('sql-contract').examples[0];
+  contract.database_id = 'billing-production';
   put(root, 'db/sql-contract.yaml', contract);
   put(root, 'db/migrations/001.sql', 'CREATE TABLE public.invoices (id integer, memo text);');
   put(root, 'db/migrations/002.sql', 'CREATE TABLE public.invoice_lines (id integer, invoice_id integer);');
@@ -95,7 +97,8 @@ process.stdin.on('data', chunk => input += chunk).on('end', () => {
   const applied = mode === 'synced' ? request.migrations.map(m => m.path) : mode === 'pending' ? [request.migrations[0].path] : ['db/migrations/002.sql'];
   const telemetry = mode === 'history-only' ? {applied} : {active_queries: [], open_transactions: [], blocking_locks: [],
     invalid_indexes: [], partial_ddl_detected: false, applied_migrations: applied, schema_objects: [{name: 'invoices', type: 'table'}]};
-  console.log(JSON.stringify({input_sha256: request.input_sha256, engine: request.engine, ...telemetry}));
+  console.log(JSON.stringify({input_sha256: request.input_sha256, database_id: request.database_id, migrations_sha256: request.migrations_sha256,
+    engine: request.engine.family, observed_at: new Date().toISOString(), ...telemetry}));
 });
 `);
   git('add', '-A'); git('commit', '-qm', 'Invoices');
@@ -116,9 +119,15 @@ process.stdin.on('data', chunk => input += chunk).on('end', () => {
   assert.equal(observe('history-only', 3).observation.db_state, 'UNKNOWN');
   assert.equal(forge(['sql', 'observe', '--observer-cmd', 'node observer.mjs synced'], 0).observation.db_state, 'IN_SYNC');
 
-  const snapshot = {active_queries: [], open_transactions: [], blocking_locks: [], invalid_indexes: [],
+  const migrations = ['db/migrations/001.sql', 'db/migrations/002.sql'].map(path =>
+    ({path, sha256:createHash('sha256').update(readFileSync(join(root,path))).digest('hex')}));
+  const input_sha256 = jcsSha256({schema:'forge-sql-observe/v1', engine:contract.engine, database_id:contract.database_id,
+    migrations, migrations_sha256:jcsSha256(migrations)});
+  const snapshot = {input_sha256, engine:'postgresql', database_id: contract.database_id, migrations_sha256:jcsSha256(migrations),
+    observed_at:new Date().toISOString(), active_queries: [], open_transactions: [], blocking_locks: [], invalid_indexes: [],
     schema_objects: [{name: 'invoices', type: 'table'}], applied_migrations: ['db/migrations/001.sql'], partial_ddl_detected: false};
-  for (const hazard of [{partial_ddl_detected: true}, {blocking_locks: ['waiting']}, {invalid_indexes: ['invalid']}]) {
+  for (const hazard of [...Object.keys(snapshot).map(key => ({[key]:undefined})), {database_id:'another-db'},
+    {engine:'mysql'}, {input_sha256:'0'.repeat(64)}, {migrations_sha256:'0'.repeat(64)}, {observed_at:'2025-02-30T00:00:00Z'}, {partial_ddl_detected: true}, {blocking_locks: ['waiting']}, {invalid_indexes: ['invalid']}]) {
     put(root, 'telemetry.json', {...snapshot, ...hazard});
     assert.equal(forge(['sql', 'observe', '--observation-file', 'telemetry.json'], 3).observation.db_state, 'UNKNOWN');
   }
@@ -130,17 +139,9 @@ process.stdin.on('data', chunk => input += chunk).on('end', () => {
   assert.equal(existsSync(join(root, 'target.sqlite')), false);
   const db = new DatabaseSync(join(root, 'target.sqlite'));
   t.after(() => db.close());
-  assert.equal(sqlite(3).db_state, 'UNKNOWN'); // Missing history table.
   db.exec("CREATE TABLE _forge_migrations (path TEXT); CREATE TABLE invoices (id INTEGER, memo TEXT);");
-  db.prepare('INSERT INTO _forge_migrations VALUES (?)').run('db/migrations/001.sql');
-  const partial = sqlite(0);
-  assert.equal(partial.db_state, 'PENDING');
-  assert.equal(partial.catalog.schema_objects, 2);
-  db.exec('CREATE TABLE invoice_lines (id INTEGER, invoice_id INTEGER)');
-  db.prepare('INSERT INTO _forge_migrations VALUES (?)').run('db/migrations/002.sql');
-  assert.equal(sqlite(0).db_state, 'IN_SYNC');
-  db.exec("CREATE TABLE partial_ddl_lock (reason TEXT); INSERT INTO partial_ddl_lock VALUES ('incomplete');");
-  assert.equal(sqlite(3).db_state, 'UNKNOWN');
+  for (const {path} of migrations) db.prepare('INSERT INTO _forge_migrations VALUES (?)').run(path);
+  assert.equal(sqlite(3).db_state, 'UNKNOWN', 'SQLite history cannot satisfy a PostgreSQL contract');
   assert.equal(readFileSync(join(root, 'db/migrations/001.sql'), 'utf8'), 'CREATE TABLE public.invoices (id integer, memo text);');
 });
 
@@ -154,7 +155,10 @@ test('cloud stages bind CI signatures, artifacts, human approval, and live provi
   put(root, 'observe.mjs', `let body = ''; for await (const chunk of process.stdin) body += chunk;
 const mode = process.argv[2], request = JSON.parse(body);
 console.log(JSON.stringify({...request, environment: mode === 'wrong' ? 'prod' : request.environment,
-  ...(mode === 'during-deploy' && {observed_at: request.applied_at}),
+  observed_at: mode === 'during-deploy' ? request.applied_at : mode === 'stale' ? '2000-01-01T00:00:00Z' : new Date().toISOString(),
+  ...(mode === 'no-preview' && {preview_sha256:undefined}),
+  ...(mode === 'wrong-source' && {source_revision:'0'.repeat(40)}),
+  ...(mode === 'wrong-resource' && {provider_resource_id:'other'}),
   stack_status: 'UPDATE_COMPLETE', in_progress_operations: mode === 'busy' ? ['updating'] : [],
   drift_status: 'IN_SYNC', resource_health: 'HEALTHY', contract_outputs_verified: mode !== 'bad-outputs'}));`);
   git('add', '-A'); git('commit', '-qm', 'Billing stack');
@@ -198,7 +202,7 @@ process.exit(JSON.parse(fs.readFileSync(${JSON.stringify(signatures)})).includes
   assert.ok(codes(forge(['cloud', 'observe'], 3)).includes('CLOUD_STATE_UNKNOWN'));
   assert.equal(observe('busy', 3).observations[0].state, 'UNKNOWN');
   assert.equal(observe('wrong', 3).observations[0].state, 'UNKNOWN');
-  assert.equal(observe('steady', 0).observations[0].state, 'IN_SYNC');
+  assert.equal(observe('steady', 3).observations[0].state, 'UNKNOWN');
   assert.ok(codes(forge(['cloud', 'verify'], 1)).includes('CLOUD_NOT_APPLIED'));
   const synthHash = record(synth);
   const attestedHash = record({...synth, predecessor_receipt_sha256s:[synthHash]});
@@ -251,8 +255,13 @@ process.exit(JSON.parse(fs.readFileSync(${JSON.stringify(signatures)})).includes
     predecessor_receipt_sha256s:[previewDigest], applied_at:new Date(Date.now()-30_000).toISOString(), issued_at:new Date(Date.now()-10_000).toISOString()};
   const appliedHash = record(applied);
   allow(attestedHash,previewDigest,appliedHash);
-  assert.equal(forge(['cloud','verify'],3).diagnostic.status,'UNKNOWN');
-  assert.equal(observe('during-deploy',3,'verify').diagnostic.status,'UNKNOWN');
+  assert.equal(observe('steady',0).observations[0].state,'IN_SYNC');
+  for (const mode of ['no-preview','stale','wrong-source','wrong-resource','busy','wrong']) {
+    assert.equal(observe(mode,3).diagnostic.status,'UNKNOWN');
+    assert.equal(observe(mode,1,'verify').diagnostic.status,'FAIL');
+  }
+  assert.equal(forge(['cloud','verify'],1).diagnostic.status,'FAIL');
+  assert.equal(observe('during-deploy',1,'verify').diagnostic.status,'FAIL');
   assert.ok(codes(observe('bad-outputs',1,'verify')).includes('CLOUD_CONTRACT_FAILED'));
   assert.equal(observe('steady',0,'verify').diagnostic.status,'PASS');
 });

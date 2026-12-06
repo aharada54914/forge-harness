@@ -1,3 +1,4 @@
+import { parseIsoInstant } from '../pure/schema-validator.ts';
 // pack-cloud: cloud-intent validation, IaC / OIDC trust-policy lint, local synth, schema-valid
 // forge-cloud-receipt/v1 emission and the 4-job (synth / attest / preview / apply) CI workflow.
 import { cpSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -1297,7 +1298,7 @@ const hasApproval = (raw: unknown, environment: string, approver: string, previe
 const providerObservation = async (root: string, intent: CloudIntent, receipt: CloudReceipt | undefined,
   opts: CloudStageOptions, verify: boolean): Promise<'UNKNOWN' | 'IN_SYNC' | 'DRIFTED' | 'CONTRACT_FAILED'> => {
   const request = { unit_id: intent.unit_id, environment: intent.environment, provider: intent.provider,
-    source_revision: receipt?.source_revision, preview_sha256: receipt?.preview_sha256, applied_at: receipt?.applied_at };
+    provider_resource_id: receipt?.provider_change_ref, source_revision: receipt?.source_revision, preview_sha256: receipt?.preview_sha256, applied_at: receipt?.applied_at };
   let observation: Obj;
   try {
     if (!!opts.observerCommand === !!opts.observationFile) return 'UNKNOWN';
@@ -1310,14 +1311,13 @@ const providerObservation = async (root: string, intent: CloudIntent, receipt: C
       if (!signed) return 'UNKNOWN';
       observation = signed.payload;
     }
-    if (!opts.observerCommand || observation.observed_at !== undefined) {
-      const issued = Date.parse(String(observation.observed_at));
-      const now = opts.now ?? Date.now();
-      if (!Number.isFinite(issued) || issued > now || now - issued > 300_000 ||
-          (verify && issued < Date.parse(receipt!.issued_at))) return 'UNKNOWN';
-    }
-    if (verify && !opts.observerCommand && (observation.preview_sha256 !== receipt!.preview_sha256 ||
-        observation.source_revision !== receipt!.source_revision)) return 'UNKNOWN';
+    const issued = parseIsoInstant(observation.observed_at);
+    const now = opts.now ?? Date.now();
+    if (!receipt || !Number.isFinite(issued) || issued > now || now - issued > 300_000 ||
+        !(issued >= parseIsoInstant(receipt.applied_at)) || verify && !(issued >= parseIsoInstant(receipt.issued_at)) ||
+        !receipt.provider_change_ref?.trim() || observation.provider_resource_id !== receipt.provider_change_ref ||
+        !receipt.preview_sha256 || observation.preview_sha256 !== receipt.preview_sha256 ||
+        observation.source_revision !== receipt.source_revision || receipt.source_revision !== gitHead(root)) return 'UNKNOWN';
     const stacks = intent.provider === 'aws' ? ['CREATE_COMPLETE', 'UPDATE_COMPLETE', 'IMPORT_COMPLETE'] : ['Succeeded', 'SUCCEEDED'];
     if (observation.unit_id !== intent.unit_id || observation.environment !== intent.environment ||
         !Array.isArray(observation.in_progress_operations) || observation.in_progress_operations.length ||
@@ -1351,7 +1351,7 @@ export const runCloudStage = async (repoRoot: string, harnessRoot: string, stage
   if (loaded.findings.length) return done(loaded.findings);
   if (!loaded.intents.length) return done([cf('CLOUD_NO_INTENT', 'No matching infra/**/cloud-intent.yaml found.', 'Declare a cloud intent per infra unit.')], 'BLOCKED');
   const locals = loaded.intents.map(({ intent, path: intentFile }) => {
-    const evidence: LocalReceipt = stage === 'observe' ? { problems: [] } : localReceipt(repoRoot, harnessRoot, intent);
+    const evidence: LocalReceipt = localReceipt(repoRoot, harnessRoot, intent);
     return { intent, intentFile, ...evidence };
   });
   const receipts = locals.flatMap(l => l.receipt ? [{ unit: l.intent.unit_id, path: l.path!, receipt: l.receipt }] : []);
@@ -1397,6 +1397,13 @@ export const runCloudStage = async (repoRoot: string, harnessRoot: string, stage
   const observations: NonNullable<CloudResult['observations']> = [];
   let unknown = false;
   for (const { intent, intentFile, receipt, path, problems } of locals) {
+    if (stage === 'observe' && (problems.length || receipt?.receipt_kind !== 'apply' || receipt.cloud_state !== 'APPLIED' ||
+        receipt.intent_sha256 !== sha256File(intentFile))) {
+      unknown = true;
+      observations.push({ unit_id: intent.unit_id, environment: intent.environment, state: 'UNKNOWN' });
+      findings.push(cf('CLOUD_STATE_UNKNOWN', 'Missing or invalid applied receipt for ' + intent.unit_id, 'Import the current apply receipt.'));
+      continue;
+    }
     if (stage === 'verify') {
       for (const [code, message] of problems) findings.push(cf(code, message, 'Import signed apply evidence.'));
       if (receipt?.receipt_kind !== 'apply' || receipt.cloud_state !== 'APPLIED') {
@@ -1425,5 +1432,5 @@ export const runCloudStage = async (repoRoot: string, harnessRoot: string, stage
       findings.push(cf('CLOUD_' + state, 'Provider verification failed for ' + intent.unit_id + '.', 'Check resource health, drift, and contract outputs.'));
     }
   }
-  return { ...done(findings, unknown ? 'UNKNOWN' : undefined, receipts), observations };
+  return { ...done(findings, unknown ? stage === 'verify' ? 'FAIL' : 'UNKNOWN' : undefined, receipts), observations };
 };

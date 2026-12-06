@@ -94,6 +94,11 @@
         }
       ]
     },
+    "database_id": {
+      "description": "Identity of the database targeted by observation.",
+      "type": "string",
+      "minLength": 1
+    },
     "target_product": {
       "enum": [
         "local-container",

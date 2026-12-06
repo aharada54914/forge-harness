@@ -6,6 +6,7 @@ import { userInfo } from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EXIT_CODES, ForgeError, HOST_IDS, type HostId } from '../contracts.ts';
+import { socketDirectory } from './socket-directory.ts';
 import { sha256Hex } from '../pure/jcs.ts';
 import { evaluatePreToolHook, fileCacheStats } from '../security/hook-guard.ts';
 
@@ -47,7 +48,7 @@ export function getSocketPath(cwd: string): string {
   const hash = sha256Hex(fs.realpathSync.native(cwd)).slice(0, 12);
   return process.platform === 'win32'
     ? `\\\\.\\pipe\\forge-${sha256Hex(userInfo().homedir).slice(0, 16)}-${hash}`
-    : `/tmp/forge-uid${process.getuid!()}/k-${hash}.sock`;
+    : path.join(socketDirectory(), `k-${hash}.sock`);
 }
 
 function pointerFile(root: string): string {
@@ -280,6 +281,7 @@ export async function ensureDaemonRunning(cwd: string, harnessRoot: string): Pro
   if (await ping(socketPath)) return socketPath;
   const child = spawn(process.execPath, [THIS_FILE, '--serve', fs.realpathSync.native(cwd), '--harness-root', harnessRoot], {
     detached: true,
+    env: process.env.FORGE_SOCKET_DIR ? {...process.env, FORGE_SOCKET_DIR:path.dirname(socketPath)} : process.env,
     stdio: 'ignore',
     cwd,
     windowsHide: true,

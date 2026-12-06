@@ -2,7 +2,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { realpathSync } from 'node:fs';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { canonicalizeJcs, sha256Hex } from '../../src/pure/jcs.ts';
-import { tmpdir, userInfo } from 'node:os';
+import os, { tmpdir } from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import type { TestContext } from 'node:test';
 import type { WorkflowRun } from '../../src/contracts.ts';
@@ -34,11 +36,29 @@ export function runFixture(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   };
 }
 
+// Receipt validation uses the account database. Give the verifier and its fixture
+// CLI the same disposable account without changing production trust discovery.
+export function reviewTrust(t: TestContext) {
+  const home = tempRepo(t);
+  const account = os.userInfo();
+  const mock = t.mock.method(os, 'userInfo', () => ({...account, homedir:home}));
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const preload = put(home, 'account.mjs', [
+    "import os from 'node:os';",
+    "import {syncBuiltinESMExports} from 'node:module';",
+    "const account = os.userInfo();",
+    "os.userInfo = () => ({...account, homedir:import.meta.dirname});",
+    "syncBuiltinESMExports();",
+  ].join('\n'));
+  return ['--import', pathToFileURL(preload).href];
+}
+
 export function reviewSigner(t: TestContext, project: string) {
   const repository = realpathSync(project);
-  const store = join(userInfo().homedir,'.config/forge/domain-trust/projects',sha256Hex(repository));
+  const store = join(os.userInfo().homedir,'.config/forge/domain-trust/projects',sha256Hex(repository));
   mkdirSync(dirname(store),{recursive:true});
-  mkdirSync(store,{mode:0o700});
+  mkdirSync(store,{mode:0o700,recursive:true});
   t.after(() => rmSync(store,{recursive:true,force:true}));
   return (review: {role:string}) => {
     const {publicKey,privateKey} = generateKeyPairSync('ed25519');
@@ -47,5 +67,6 @@ export function reviewSigner(t: TestContext, project: string) {
     put(repository,'changes/CHG-001/reviews/'+review.role+'.json',{
       ...payload,signature:sign(null,Buffer.from(canonicalizeJcs(payload)),privateKey).toString('base64'),
     });
+    return publicKey.export({type:'spki',format:'pem'});
   };
 }

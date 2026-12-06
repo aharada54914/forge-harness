@@ -28,6 +28,7 @@ const rounds = 7;
 const feature = 'orders';
 const task = 'T-001';
 const realTest = 'node tests/check-order.test.mjs';
+const probe = 'sh tests/probe.sh';
 let appTest = realTest;
 let revision = 0;
 let expectCached = false;
@@ -83,7 +84,7 @@ function command(side: Side, op: Op): Call {
     return {...baseline('sdd-soft-guard', ['--emit', 'antigravity']), input};
   }
   if (op === 'hook') return {file: fast, args: ['hook', '--host', 'antigravity', project], input};
-  if (op === 'gate' && appTest === '/usr/bin/true') {
+  if (op === 'gate' && appTest === probe) {
     return {file:fast,args:['rpc','verify',project,JSON.stringify({args:['--force']})]};
   }
   return rpc(op === 'sync' ? 'sync-check' : op === 'gate' ? 'verify' : 'doctor');
@@ -164,7 +165,7 @@ function cycle(side: 'sdd' | 'forge'): Sample {
 }
 function batchCycle() {
   const start = performance.now();
-  const requests = batchOps.map(entry => entry.op === 'verify' && appTest === '/usr/bin/true' ? {...entry, force:true} : entry);
+  const requests = batchOps.map(entry => entry.op === 'verify' && appTest === probe ? {...entry, force:true} : entry);
   const r = launch({file:fast,args:['batch',project],input:JSON.stringify(requests)});
   assert.equal(r.status, 0, r.stderr);
   const verdicts = JSON.parse(r.stdout);
@@ -276,7 +277,7 @@ function prepare() {
   put('tests/check-order.test.mjs', [
     "import assert from 'node:assert/strict';",
     "import {lineCents,revision} from '../src/order.mjs';",
-    "const prices = () => assert.equal(lineCents(7,2),14);",
+    "const prices = () => assert.equal(lineCents(7,2),14,'prices every unit');",
     "const rejects = () => assert.throws(() => lineCents(250,0),RangeError);",
     "if (process.env.NODE_TEST_CONTEXT) {",
     "  const {test} = await import('node:test');",
@@ -284,19 +285,12 @@ function prepare() {
     "  test('rejects empty lines',rejects);",
     "} else { prices(); rejects(); console.log('revision ' + revision); }",
   ].join('\n')+'\n');
-  const probe = '/usr/bin/true';
-  // The pure regime measures a process exit. Its control replaces the successful probe with a failing process.
-  put('src/probe.mjs', 'export const command = ' + JSON.stringify(probe) + ';\n');
-  put('tests/probe.test.mjs', [
-    "import assert from 'node:assert/strict';",
-    "import test from 'node:test';",
-    "import {spawnSync} from 'node:child_process';",
-    "import {command} from '../src/probe.mjs';",
-    "test('probe process exits successfully', () => assert.equal(spawnSync(command).status, 0));",
-  ].join('\n')+'\n');
+  put('src/probe.sh', 'probe_status=0\n');
+  put('tests/probe.sh', '. ./src/probe.sh\nif [ "$probe_status" != 0 ]; then echo "probe status failed"; exit 1; fi\n');
   put('.mutations', [
-    {id:'rejected-probe',gate_id:'process-exit',check_command:probe,path:'src/probe.mjs',find:probe,replace:'/usr/bin/false',test:'tests/probe.test.mjs',title:'probe process exits successfully',expected:'KILLED'},
-    {id:'add-instead-of-multiply',check_command:realTest,path:'src/pricing.mjs',find:'unitCents * quantity',replace:'unitCents + quantity',test:'tests/check-order.test.mjs',title:'prices every unit',expected:'KILLED',gate_id:'pricing'},
+    {id:'rejected-probe',gate_id:'process-exit',check_command:probe,path:'src/probe.sh',find:'probe_status=0',replace:'probe_status=1',
+      test:'tests/probe.sh',title:'probe status',failure_marker:'probe status failed',expected:'KILLED'},
+    {id:'add-instead-of-multiply',check_command:realTest,failure_marker:'AssertionError [ERR_ASSERTION]: prices every unit',path:'src/pricing.mjs',find:'unitCents * quantity',replace:'unitCents + quantity',test:'tests/check-order.test.mjs',title:'prices every unit',expected:'KILLED',gate_id:'pricing'},
     {id:'accept-empty-line',path:'src/pricing.mjs',find:'quantity < 1',replace:'quantity < 0',test:'tests/check-order.test.mjs',title:'rejects empty lines',expected:'KILLED',gate_id:'pricing'},
     {id:'pricing-syntax-control',path:'src/pricing.mjs',find:"throw new RangeError('Invalid quantity');",replace:"throw new RangeError('Invalid quantity';",test:'tests/check-order.test.mjs',title:'rejects empty lines',expected:'INVALID_MUTANT',gate_id:'pricing'},
   ].map(row => JSON.stringify(row)).join('\n') + '\n');
@@ -442,7 +436,7 @@ try {
   for (const group of ['pure','real'] as const) {
     project = path.join(temp,group+'-forge');
     sddProject = path.join(temp,group+'-sdd');
-    appTest = group === 'pure' ? '/usr/bin/true' : realTest;
+    appTest = group === 'pure' ? probe : realTest;
     revision = 0;
     datasets.push(prepare());
     assert.equal(JSON.parse(ok(node('daemon','start'))).running,true);
@@ -536,7 +530,7 @@ try {
       limits:'Bounds use independently measured wall-time medians for the sandbox wrapper running true, 28 sequential true launches, and sandboxed Node acceptance. Shared-machine scheduling and filesystem caching can move them. The cold path fingerprints the current inputs before and after live sandboxed verification.',
       errors:'A nonzero child exit, missing verdict, wrong command, stale output, missing daemon request or invalid receipt aborts measurement. Policy denials are checked separately.',
       repetition:'Seven rounds per regime, alternating SDD first on even rounds and Forge first on odd rounds. Speedup is the ratio of wall-time medians.',
-      relevance:'One caller, small Orders repo and 25 hooks. Both pure regimes execute /usr/bin/true on every round; Forge forces verification and checks cached_test_execution is false. Incremental reuses a primed Node proof. Cold changes the unstaged revision before each pair. SDD executes its configured command every round.',
+      relevance:'One caller, small Orders repo and 25 hooks. Both pure regimes execute the calibrated shell probe on every round; Forge forces verification and checks cached_test_execution is false. Incremental reuses a primed Node proof. Cold changes the unstaged revision before each pair. SDD executes its configured command every round.',
       work:'Timers include creating the spec baseline, checking drift, doctor, generated manifest check, 20 reads and 5 write decisions, and receipt inspection. Batch uses one client for 30 operations. Per-spawn uses the production spec functions in the caller plus 28 client launches per side. Internal child processes are additional. Negative drift probes run outside timing.',
     },datasets,policy,validated_responses:checked,sdd_distinct_receipts:observed.size,load_before:loadBefore,load_after:hostLoad()};
   fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');

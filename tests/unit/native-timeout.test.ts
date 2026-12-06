@@ -7,6 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { socketDirectory } from '../../src/daemon/socket-directory.ts';
 
 function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
@@ -73,7 +74,7 @@ test('the native hook enforces a total deadline and kills a hung hook process gr
 
 test('a connected daemon that stalls returns a host-specific timeout within the hook budget', { skip: process.platform === 'win32' }, async t => {
   const { root, binary } = buildClient(t);
-  const dir = '/tmp/forge-uid' + process.getuid!();
+  const dir = socketDirectory();
   mkdirSync(dir, { mode: 0o700, recursive: true });
   const path = join(dir, 'k-' + randomBytes(6).toString('hex') + '.sock');
   const server = createServer({ allowHalfOpen: true });
@@ -104,5 +105,31 @@ test('a connected daemon that stalls returns a host-specific timeout within the 
     } finally {
       socket.destroy();
     }
+  }
+});
+
+test('a full stdout pipe cannot extend the hook deadline', {skip: process.platform === 'win32'}, t => {
+  const { root, binary } = buildClient(t);
+  mkdirSync(join(root, 'bin'));
+  writeFileSync(join(root, 'bin/forge-hook.mjs'), 'console.log(JSON.stringify({decision:"allow"}))');
+  // The read end stays open and idle. Pass the child a blocking, already-full write end.
+  const script = `
+import os, subprocess, sys, time
+r, w = os.pipe()
+os.set_blocking(w, False)
+for size in [4096, 1]:
+    try:
+        while True: os.write(w, b'x' * size)
+    except BlockingIOError: pass
+os.set_blocking(w, True)
+start = time.monotonic()
+p = subprocess.run([sys.argv[1], 'hook', '--host', sys.argv[2]], stdout=w, input=b'{}', timeout=2)
+assert p.returncode == (0 if sys.argv[2] == 'antigravity' else 2), p.returncode
+assert time.monotonic() - start < 0.75
+`;
+  for (const host of ['antigravity','codex']) {
+    const result = spawnSync('python3',['-c',script,binary,host], {cwd:root, encoding:'utf8',
+      env:{...process.env, FORGE_HOOK_TIMEOUT_MS:'150'}});
+    assert.equal(result.status,0,result.stderr);
   }
 });

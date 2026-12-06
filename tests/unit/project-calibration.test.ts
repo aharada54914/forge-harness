@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { runSandboxedCommand } from '../../src/packs/support.ts';
 import { verifiedCalibration } from '../../src/ledger/gate-calibration.ts';
 import { computeDependencyDigest } from '../../src/ledger/worktree-digest.ts';
 import { put, tempRepo } from './fixtures.ts';
@@ -52,6 +53,13 @@ test('verify needs the project catalog calibration and reruns tests when install
   assert.equal(unmeasured.failed_gate_id, 'gate-calibration', JSON.stringify(unmeasured));
 
   const calibration = forge(['gate-calibration']);
+  assert.equal(calibration.trials[0].executed_command, catalog[0].check_command);
+  const receiptPath = join(root,'.forge/evidence/gate-calibration.json');
+  const originalReceipt = readFileSync(receiptPath);
+  put(root,'.forge/evidence/gate-calibration.json',{...calibration,trials:calibration.trials.map((row: {id:string}) =>
+    row.id === catalog[0].id ? {...row,executed_command:'node --version'} : row)});
+  assert.equal(verifiedCalibration(root,harness,[catalog[0].check_command!]), undefined);
+  writeFileSync(receiptPath,originalReceipt);
   assert.equal(calibration.killed, 1);
   assert.equal(calibration.total_valid_mutants, 1);
   assert.deepEqual(calibration.gates.map((g: {gate_id: string}) => g.gate_id), ['pricing']);
@@ -75,7 +83,12 @@ test('verify needs the project catalog calibration and reruns tests when install
   assert.notEqual(rerun.dependency_digest, fresh.dependency_digest);
   assert.equal(rerun.worktree_digest, fresh.worktree_digest);
   assert.equal(verify().cached_test_execution, true);
-  put(root, 'packages/sub/node_modules/.cache/tool/state', 'scratch');
+  put(root, 'packages/sub/node_modules/.cache/foo', 'first');
+  const withCache = verify();
+  assert.equal(withCache.cached_test_execution, false);
+  put(root, 'packages/sub/node_modules/.cache/foo', 'other');
+  assert.notEqual(computeDependencyDigest(root), withCache.dependency_digest);
+  assert.equal(verify().cached_test_execution, false);
   assert.equal(verify().cached_test_execution, true);
 
   // A calibrated pricing test cannot vouch for a newly selected acceptance suite.
@@ -93,6 +106,25 @@ test('verify needs the project catalog calibration and reruns tests when install
   writeFileSync(source, readFileSync(source, 'utf8').replace('quantity < 1', 'quantity <= 0'));
   git('commit', '-qam', 'Equivalent guard');
   assert.equal(verify(2).failed_gate_id, 'gate-calibration');
+});
+
+test('in-place Seatbelt reads exactly fingerprinted cache and linked workspace inputs', {skip:process.platform !== 'darwin'}, async t => {
+  const root = tempRepo(t);
+  const cache = 'node_modules/.cache/item';
+  put(root, cache, 'cache-data');
+  put(root, 'packages/dep/index', 'workspace-data');
+  symlinkSync('../packages/dep', join(root,'node_modules/dep'));
+  put(root, '.git/aux/node_modules/private/index', 'synthetic metadata');
+  const receiptDependency = '.forge/evidence/verify.json/node_modules/private/index';
+  put(root, receiptDependency, 'synthetic receipt');
+  const read = (file: string) => runSandboxedCommand(['/bin/cat', file], {cwd:root, isolatedInputs:true, readOnlyWorktree:true});
+  assert.equal((await read(cache)).stdout, 'cache-data');
+  assert.equal((await read('node_modules/dep/index')).stdout, 'workspace-data');
+  assert.notEqual((await read('.git/aux/node_modules/private/index')).exitCode, 0);
+  assert.notEqual((await read(receiptDependency)).exitCode, 0);
+  const before = computeDependencyDigest(root);
+  put(root, 'packages/dep/index', 'updated');
+  assert.notEqual(computeDependencyDigest(root), before);
 });
 
 test('native acceptance commands kill their own semantic mutants and reject unrelated errors', {skip: process.platform !== 'darwin' && !existsSync('/usr/bin/bwrap')}, t => {
@@ -116,7 +148,7 @@ test('native acceptance commands kill their own semantic mutants and reject unre
       failure_marker:'shell price assertion failed', find:'price=15', replace:'price=10', expected:'KILLED'},
     {...price, id:'invalid-python', path:'check.py', find:'import sqlite3, sys', replace:'import )', expected:'INVALID_MUTANT'},
   ];
-  const measure = () => spawnSync(process.execPath,[join(harness,'tests/mutations/run-mutations.ts'),'--root',root],{encoding:'utf8'});
+  const measure = () => spawnSync(process.execPath,[join(harness,'tests/mutations/run-mutations.ts'),'--root',root,'--write-receipt'],{encoding:'utf8'});
   put(root,'.mutations',rows.map(row => JSON.stringify(row)).join('\n'));
   const measured = measure();
   assert.equal(measured.status,0,measured.stderr);
@@ -150,4 +182,23 @@ test('native acceptance commands kill their own semantic mutants and reject unre
   const stale = verify();
   assert.equal(stale.status,2,stale.stdout);
   assert.equal(JSON.parse(stale.stdout).code,'UNCALIBRATED_GATE');
+});
+
+test('read-only verification can run a mutation catalog without creating repository evidence', async t => {
+  const root = tempRepo(t);
+  put(root,'src/pricing.mjs',pricing);
+  put(root,'tests/pricing.test.mjs',suite);
+  put(root,'.mutations',catalog.map(row => JSON.stringify(row)).join('\n'));
+  const runner = join(harness,'tests/mutations/run-mutations.ts');
+  put(root,'package.json',{scripts:{test:'node ' + JSON.stringify(runner) + ' --root .'}});
+  const result = await runSandboxedCommand(['npm','test'],{cwd:root, readOnlyWorktree:true,
+    requireOsSandbox:true, isolatedInputs:true, allowedReadDirs:[harness]});
+  assert.equal(result.exitCode,0,result.stdout + result.stderr);
+  assert.match(result.stdout,/"killed": 1/);
+  assert.ok(result.stdout.includes(JSON.stringify(catalog[0].check_command)));
+  assert.equal(existsSync(join(root,'.forge')),false);
+  put(root,'.mutations',catalog.map(row => JSON.stringify({...row,check_command:'/usr/bin/true'})).join('\n'));
+  const unrelated = spawnSync(process.execPath,[runner,'--root',root],{encoding:'utf8'});
+  assert.notEqual(unrelated.status,0);
+  assert.match(unrelated.stderr,/Unproven mutant/);
 });

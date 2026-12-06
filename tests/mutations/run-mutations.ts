@@ -1,16 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import assert from 'node:assert/strict';
 
-import { calibrationPath, calibrationReceipt, mutationCatalog, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
+import { acceptanceCommand, calibrationPath, calibrationReceipt, mutationCatalog, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
 import { runSandboxedCommand, tokenize } from '../../src/packs/support.ts';
 import { sha256Hex } from '../../src/pure/jcs.ts';
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 
-const { values } = parseArgs({ options: { root: { type: 'string' } } });
+const { values } = parseArgs({ options: { root: { type: 'string' }, 'write-receipt': {type:'boolean'}, out: {type:'string'} } });
 const harness = resolve(import.meta.dirname, '../..');
 const project = realpathSync(values.root ?? harness);
 // Each project calibrates its own gate from its own catalog; the Harness's catalog never stands in.
@@ -36,18 +36,31 @@ const tapTest = /\.test\.(?:ts|mts|js|mjs|cjs)$/;
 const syntaxDiagnostic = /(?:SyntaxError:|syntax error(?: at or near|:| near|,)|Parse error near line \d+:[^\n]*syntax error)/i;
 const failureMarker = (m: Mutant) => m.failure_marker ?? 'FORGE_ASSERTION_FAILED: ' + m.title;
 
-async function trial(m: Mutant) {
-  if (tapTest.test(m.test)) {
-    const pattern = '^' + m.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$';
-    return run(['--test', '--test-reporter=tap', '--test-name-pattern=' + pattern, m.test]);
+const selectedCommands = new Set<string>();
+const changes = join(project, 'changes');
+if (existsSync(changes)) {
+  for (const entry of readdirSync(changes, {withFileTypes:true})) {
+    if (!entry.isDirectory() || !/^CHG-\d+$/.test(entry.name)) continue;
+    const predicate = join(changes, entry.name, 'exit-predicate.json');
+    if (!existsSync(predicate) || realpathSync(predicate) !== predicate) continue;
+    const commands = JSON.parse(readFileSync(predicate, 'utf8')).exit_predicate?.check_commands;
+    if (Array.isArray(commands)) for (const command of commands) selectedCommands.add(command);
   }
-  const command = tokenize(m.check_command ?? m.gate_id);
+}
+const selectedCommand = (m: Mutant) => acceptanceCommand(m, selectedCommands.has(m.gate_id) ? m.gate_id : undefined);
+
+async function trial(m: Mutant, exact = selectedCommand(m)) {
+  if (!exact) {
+    const pattern = '^' + m.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$';
+    return {...run(['--test', '--test-reporter=tap', '--test-name-pattern=' + pattern, m.test]), executed_command: undefined};
+  }
+  const command = tokenize(exact);
   assert.ok(command.length && failureMarker(m).trim(), 'missing native command or assertion marker');
   const result = await runSandboxedCommand(command, {
     cwd, requireOsSandbox:true, readOnlyWorktree:true, isolatedInputs:true, timeoutMs:90_000,
   });
   assert.ok(!result.timedOut && !result.truncated, 'incomplete trial ' + m.id);
-  return {code:result.exitCode, output:result.stdout + result.stderr};
+  return {code:result.exitCode, output:result.stdout + result.stderr, executed_command: exact};
 }
 
 async function plant(m: Mutant): Promise<Omit<MutationTrial, 'id' | 'baseline_output_sha256'>> {
@@ -65,32 +78,41 @@ async function plant(m: Mutant): Promise<Omit<MutationTrial, 'id' | 'baseline_ou
       const syntax = !strip ? run(['--check', m.path]) : strip.code === 0 ? run(['--input-type=module', '--check'], strip.output) : strip;
       if (syntax.code !== 0) {
         assert.match(syntax.output, /SyntaxError/);
-        return { classification: 'INVALID_MUTANT', exit: syntax.code!, mutant_output_sha256: sha256Hex(syntax.output) };
+        const exact = selectedCommand(m);
+        const result = exact ? await trial(m, exact) : syntax;
+        return { ...(exact && {executed_command: exact}), classification: 'INVALID_MUTANT', exit: syntax.code!,
+          mutant_output_sha256: sha256Hex(syntax.output + result.output) };
       }
     }
     const result = await trial(m);
-    if (result.code === 0) return { classification: 'SURVIVED', exit: 0, mutant_output_sha256: sha256Hex(result.output) };
+    if (result.code === 0) return { ...(result.executed_command && {executed_command: result.executed_command}), classification: 'SURVIVED', exit: 0, mutant_output_sha256: sha256Hex(result.output) };
     if (!tapTest.test(m.test) && syntaxDiagnostic.test(result.output)) {
-      return { classification: 'INVALID_MUTANT', exit: result.code!, mutant_output_sha256: sha256Hex(result.output) };
+      return { ...(result.executed_command && {executed_command: result.executed_command}), classification: 'INVALID_MUTANT', exit: result.code!, mutant_output_sha256: sha256Hex(result.output) };
     }
-    const assertion = tapTest.test(m.test)
-      ? result.output.includes('not ok 1 - ' + m.title + '\n') && result.output.includes("code: 'ERR_ASSERTION'")
-      : result.code === 1 && result.output.split(/\r?\n/).includes(failureMarker(m));
+    const lines = result.output.split(/\r?\n/);
+    const failedTest = lines.some(line => line.replace(/^not ok \d+ - /, '') === m.title && line.startsWith('not ok ')) ||
+      lines.some(line => line.startsWith('✖ ' + m.title + ' ('));
+    const assertion = m.failure_marker || !tapTest.test(m.test)
+      ? lines.includes(failureMarker(m))
+      : failedTest && result.output.includes('ERR_ASSERTION');
     assert.ok(assertion, 'Unexpected test failure for ' + m.id + '\n' + result.output);
-    return { classification: 'KILLED', exit: result.code!, mutant_output_sha256: sha256Hex(result.output) };
+    return { ...(result.executed_command && {executed_command: result.executed_command}), classification: 'KILLED', exit: result.code!, mutant_output_sha256: sha256Hex(result.output) };
   } finally { writeFileSync(file, original); }
 }
 
 try {
   // Only the private copy is changed. Each child imports new module instances, including for the baseline.
-  const skipped = new Set(['.git', '.forge', 'changes', 'node_modules']);
+  const skipped = new Set(['.git', '.forge', 'changes']);
   cpSync(project, cwd, { recursive: true, verbatimSymlinks: true,
     filter: source => !skipped.has(relative(project, source).split(sep)[0]) && !relative(project,source).split(sep).some(part => part.startsWith('.env')) });
-  if (existsSync(join(project, 'node_modules'))) symlinkSync(realpathSync(join(project, 'node_modules')), join(cwd, 'node_modules'), 'dir');
   const results: MutationTrial[] = [];
   for (const m of catalog) {
-    const baseline = await trial(m);
-    const clean = tapTest.test(m.test)
+    // The Harness package runs this calibrator as its final npm test step. Its clean
+    // assertion is checked directly to avoid recursively calibrating the same clean tree.
+    // The planted trial always invokes the complete declared command.
+    const recursiveSuite = project === realpathSync(harness) && m.check_command === 'npm test';
+    const baseline = await trial(m, recursiveSuite ? '' : selectedCommand(m));
+    const clean = !baseline.executed_command && tapTest.test(m.test)
       ? baseline.output.includes('ok 1 - ' + m.title + '\n') && baseline.output.includes('# pass 1\n')
       : !baseline.output.split(/\r?\n/).includes(failureMarker(m));
     assert.ok(baseline.code === 0 && clean, 'Baseline failed for ' + m.id + '\n' + baseline.output);
@@ -98,13 +120,16 @@ try {
   }
   const receipt = calibrationReceipt(cwd, results, new Map(), harness, project === realpathSync(harness));
   assert.deepEqual(receipt, calibrationReceipt(project, results, new Map(), harness), 'gate inputs changed during calibration');
-  const file = join(project, '.forge/evidence/gate-calibration.json');
-  mkdirSync(dirname(file), { recursive: true });
-  assert.equal(realpathSync(dirname(file)), dirname(file), 'invalid evidence directory');
-  const tmp = file + '.' + randomUUID();
-  try {
-    writeFileSync(tmp, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    renameSync(tmp, file);
-  } finally { rmSync(tmp, { force: true }); }
+  if (values['write-receipt'] || values.out) {
+    const requested = values.out ? resolve(values.out) : join(project, '.forge/evidence/gate-calibration.json');
+    mkdirSync(dirname(requested), { recursive: true });
+    const file = join(realpathSync(dirname(requested)), basename(requested));
+    if (!values.out) assert.equal(file, requested, 'invalid evidence directory');
+    const tmp = file + '.' + randomUUID();
+    try {
+      writeFileSync(tmp, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+      renameSync(tmp, file);
+    } finally { rmSync(tmp, { force: true }); }
+  }
   console.log(JSON.stringify({ ...receipt, semantic: receipt.total_valid_mutants, sensitivity: receipt.killed / receipt.total_valid_mutants }, null, 2));
 } finally { rmSync(cwd, { recursive: true, force: true }); }
