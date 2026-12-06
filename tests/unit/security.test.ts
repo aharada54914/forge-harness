@@ -6,12 +6,15 @@ import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { stagePeerRuntime } from '../../src/daemon/peer-credentials.ts';
 import { runSandboxedCommand, seatbeltActive } from '../../src/packs/support.ts';
+import { validBrokerSocket } from '../../src/packs/seatbelt-broker.ts';
 import { planAndValidateCloud } from '../../src/packs/cloud.ts';
 import { runIsolationPreflight, scanAntiAlibi } from '../../src/security/hook-guard.ts';
 import { activeWaiver, executableCode, snippetSha256, waiverErrors } from '../../src/security/anti-alibi.ts';
 import { hasWaiverReview } from '../../src/security/waiver-review.ts';
 import { jcsSha256, sha256Hex } from '../../src/pure/jcs.ts';
 import { harness, put, reviewSigner, reviewTrust, schema, tempRepo } from './fixtures.ts';
+
+const BOUNDARY_UNAVAILABLE = 'ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed';
 
 function signWaiver(t: TestContext, root: string, waiver: {approved_by: string}, teams: string[] = [], fields: Record<string, unknown> = {}) {
   const role = 'github-pr-review';
@@ -151,20 +154,43 @@ test('Linux isolation preflight refuses bwrap without descriptor binds', {
   const mock = put(tempRepo(t), 'old-bwrap.mjs', [
     "import cp from 'node:child_process'; import {syncBuiltinESMExports} from 'node:module';",
     "const spawn = cp.spawnSync; cp.spawnSync = (exe,args,opts) => {",
-    "  const option = process.env.OLD_BWRAP && exe === '/usr/bin/bwrap' && args.find(arg => arg.endsWith('-fd'));",
-    "  return option ? {status:1,stdout:'',stderr:'bwrap: Unknown option ' + option} : spawn(exe,args,opts); };",
+    "  const option = process.env.OLD_BWRAP && exe === '/usr/bin/bwrap' && args.includes(process.env.OLD_BWRAP);",
+    "  return option ? {status:1,stdout:'',stderr:'bwrap: Unknown option ' + process.env.OLD_BWRAP} : spawn(exe,args,opts); };",
     "syncBuiltinESMExports();",
   ].join('\n'));
   const probe = 'import {runIsolationPreflight} from ' + JSON.stringify(join(harness, 'src/security/hook-guard.ts')) +
     '; console.log(JSON.stringify(runIsolationPreflight(process.cwd(), {}, true).issues));';
-  const unavailable = (old: boolean) => {
+  const unavailable = (flag: string) => {
     const child = spawnSync(process.execPath, ['--import', mock, '--input-type=module', '-e', probe],
-      {cwd, encoding:'utf8', env:{PATH:process.env.PATH, HOME:process.env.HOME, ...(old ? {OLD_BWRAP:'1'} : {})}});
+      {cwd, encoding:'utf8', env:{PATH:process.env.PATH, HOME:process.env.HOME, ...(flag ? {OLD_BWRAP:flag} : {})}});
     assert.equal(child.status, 0, child.stderr);
-    return JSON.parse(child.stdout).includes('ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed');
+    return JSON.parse(child.stdout).includes(BOUNDARY_UNAVAILABLE);
   };
-  assert.equal(unavailable(false), false);
-  assert.equal(unavailable(true), true);
+  assert.equal(unavailable(''), false);
+  assert.equal(unavailable('--bind-fd'), true);
+  assert.equal(unavailable('--ro-bind-fd'), true);
+});
+
+test('Linux isolation preflight verifies live inherited broker enforcement', {
+  skip:process.platform !== 'linux' || !existsSync('/usr/bin/bwrap') || process.env.FORGE_OS_SANDBOX_ACTIVE === '1',
+}, async t => {
+  const cwd = tempRepo(t);
+  const dir = realpathSync(mkdtempSync('/tmp/fg-dead-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  chmodSync(dir, 0o700);
+  const deadSock = join(dir, 'b.sock');
+  const listen = "const [file] = process.argv.slice(1); require('net').createServer().listen(file, () => {" +
+    " require('fs').chmodSync(file, 0o600); process.exit(0); });";
+  assert.equal(spawnSync(process.execPath, ['-e', listen, deadSock]).status, 0);
+  assert.equal(validBrokerSocket(deadSock), true);
+  const issues = (env: NodeJS.ProcessEnv) => runIsolationPreflight(cwd, env, true).issues;
+  assert.ok(issues({FORGE_OS_SANDBOX_ACTIVE:'1', FORGE_SANDBOX_BROKER_SOCK:deadSock}).includes(BOUNDARY_UNAVAILABLE));
+  assert.ok(issues({FORGE_OS_SANDBOX_ACTIVE:'1'}).includes(BOUNDARY_UNAVAILABLE));
+  const inner = 'import {runIsolationPreflight} from ' + JSON.stringify(join(harness, 'src/security/hook-guard.ts')) +
+    '; console.log(JSON.stringify(runIsolationPreflight(process.cwd(), process.env, true).issues));';
+  const live = await runSandboxedCommand([process.execPath, '--input-type=module', '-e', inner], {cwd, requireOsSandbox:true});
+  assert.equal(live.exitCode, 0, live.stderr);
+  assert.equal(JSON.parse(live.stdout).includes(BOUNDARY_UNAVAILABLE), false, live.stdout);
 });
 
 test('cloud validation isolates the project synth executable and preserves its verified output', async t => {

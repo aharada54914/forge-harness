@@ -75,7 +75,8 @@ export function stagePeerRuntime(): PeerRuntime | undefined {
   if (process.platform === 'win32') return;
   const source = runtimeDirectory();
   if (source !== install) return {dir:source, token:basename(source), close() {}};
-  if (outputs.some(name => !existsSync(join(source,name)))) ensurePeerCredentialBinaries();
+  // --permission cannot run /usr/bin/cc, so it uses existing binaries.
+  if (!process.permission || outputs.some(name => !existsSync(join(source,name)))) ensurePeerCredentialBinaries();
   const parent = namespace();
   if (!existsSync(parent)) mkdirSync(parent, {recursive:true, mode:0o700});
   privateDirectory(parent);
@@ -91,7 +92,7 @@ export function stagePeerRuntime(): PeerRuntime | undefined {
 export function nativeSeatbeltStatus(): number {
   const dir = runtimeDirectory();
   if (!process.permission) {
-    if (dir === install && !existsSync(join(dir, addon))) ensurePeerCredentialBinaries();
+    if (dir === install) ensurePeerCredentialBinaries();
     return load(nativeFile(dir, addon)).seatbeltActive();
   }
   const probe = spawnSync(nativeFile(dir, checker), ['--seatbelt'], {stdio:'ignore', timeout:2000});

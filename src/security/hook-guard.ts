@@ -1293,7 +1293,8 @@ function inheritedSeatbeltBoundary(cwd: string, secret: string): boolean {
   return writeDenied(path.join('/private/tmp', 'forge-unscoped-probe-' + randomUUID()));
 }
 
-function brokerSeatbeltBoundary(outer: string, target: string, secret: string, env: NodeJS.ProcessEnv, broker: string): boolean {
+// Linux masks environment files with /dev/null; nodev mounts may deny the open instead.
+function brokerKernelBoundary(outer: string, target: string, secret: string, env: NodeJS.ProcessEnv, broker: string): boolean {
   const control = path.join(outer, 'control'), blocked = path.join(target, 'probe');
   const script = [
     'const {runSandboxedCommand} = await import(process.argv[1]);',
@@ -1302,8 +1303,11 @@ function brokerSeatbeltBoundary(outer: string, target: string, secret: string, e
     'const allowed = await run(["/usr/bin/touch", control]);',
     'const write = await run(["/usr/bin/touch", blocked]);',
     'const read = await run(["/usr/bin/wc", "-c", secret]);',
-    'const denied = r => !r.timedOut && r.exitCode === 1 && /Operation not permitted|Permission denied/i.test(r.stderr);',
-    'process.exitCode = !allowed.timedOut && allowed.exitCode === 0 && denied(write) && denied(read) ? 0 : 1;',
+    'const denied = r => !r.timedOut && r.exitCode === 1 &&',
+    '  /Operation not permitted|Permission denied|Read-only file system/i.test(r.stderr);',
+    'const masked = r => denied(r) || process.platform === "linux" && !r.timedOut && r.exitCode === 0 &&',
+    '  /^0\\s/.test(r.stdout.trimStart());',
+    'process.exitCode = !allowed.timedOut && allowed.exitCode === 0 && denied(write) && masked(read) ? 0 : 1;',
   ].join('\n');
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', script,
     new URL('../packs/support.ts', import.meta.url).href, outer, target, control, blocked, secret], {
@@ -1311,7 +1315,9 @@ function brokerSeatbeltBoundary(outer: string, target: string, secret: string, e
       FORGE_OS_SANDBOX_ACTIVE:env.FORGE_OS_SANDBOX_ACTIVE ?? process.env.FORGE_OS_SANDBOX_ACTIVE,
       FORGE_PEER_RUNTIME:env.FORGE_PEER_RUNTIME ?? process.env.FORGE_PEER_RUNTIME}, timeout:20000, stdio:'ignore',
   });
-  return child.status === 0 && fs.existsSync(control) && !fs.existsSync(blocked);
+  // A Seatbelt caller cannot read the secret back; a Linux /dev/null mask needs the host file intact.
+  return child.status === 0 && fs.existsSync(control) && !fs.existsSync(blocked) &&
+    (process.platform !== 'linux' || fs.readFileSync(secret, 'utf8') === 'synthetic');
 }
 
 function kernelBoundaryAvailable(cwd: string, env: NodeJS.ProcessEnv): boolean {
@@ -1319,17 +1325,14 @@ function kernelBoundaryAvailable(cwd: string, env: NodeJS.ProcessEnv): boolean {
   try {
     const target = path.join(outer,'protected');
     fs.mkdirSync(target);
-    if (process.platform === 'darwin' && seatbeltActive()) {
+    const linux = process.platform === 'linux';
+    const seatbelt = process.platform === 'darwin' && seatbeltActive();
+    if (seatbelt || linux && (env.FORGE_OS_SANDBOX_ACTIVE ?? process.env.FORGE_OS_SANDBOX_ACTIVE) === '1') {
       const secret = path.join(outer, '.env.seatbelt-probe');
       fs.writeFileSync(secret, 'synthetic', {flag:'wx', mode:0o600});
       const broker = env.FORGE_SANDBOX_BROKER_SOCK ?? process.env.FORGE_SANDBOX_BROKER_SOCK;
-      return broker !== undefined ? brokerSeatbeltBoundary(outer, target, secret, env, broker)
-        : inheritedSeatbeltBoundary(cwd, secret);
-    }
-    const linux = process.platform === 'linux';
-    if (linux && (env.FORGE_OS_SANDBOX_ACTIVE ?? process.env.FORGE_OS_SANDBOX_ACTIVE) === '1') {
-      const broker = env.FORGE_SANDBOX_BROKER_SOCK ?? process.env.FORGE_SANDBOX_BROKER_SOCK;
-      return broker !== undefined && validBrokerSocket(broker);
+      if (broker === undefined) return seatbelt && inheritedSeatbeltBoundary(cwd, secret);
+      return validBrokerSocket(broker) && brokerKernelBoundary(outer, target, secret, env, broker);
     }
     const blocked = path.join(target,'probe'), control = path.join(outer,'control');
     // Linux sandboxes bind by descriptor, so the probe requires the same bwrap options.
