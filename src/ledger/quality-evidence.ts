@@ -111,8 +111,8 @@ export function requireIndependentEvaluations(root: string, run: WorkflowRun) {
 
 /** Copy only inputs in the fingerprint, relocating every alias to its canonical target in this copy. */
 export function copyWorkingInputs(root: string, copyRoot: string, installedOnly = false) {
-  root = realpathSync(root);
-  copyRoot = realpathSync(copyRoot);
+  root = realpathSync.native(root);
+  copyRoot = realpathSync.native(copyRoot);
   function copy(prefix: string, copying: boolean) {
     for (const entry of readdirSync(join(root, prefix), {withFileTypes:true})) {
       const rel = posix.join(prefix, entry.name);
@@ -121,7 +121,7 @@ export function copyWorkingInputs(root: string, copyRoot: string, installedOnly 
       const install = copying || entry.name === 'node_modules';
       if (!install) {
         if (entry.isDirectory() && existsSync(out)) {
-          if (realpathSync(out) !== out) blocked('EXTERNAL_DEPENDENCY_DIRECTORY', rel);
+          if (realpathSync.native(out) !== out) blocked('EXTERNAL_DEPENDENCY_DIRECTORY', rel);
           copy(rel, false);
         }
         continue;
@@ -193,7 +193,7 @@ function verificationGit(root: string, dest: string, head: string) {
     return;
   }
   const objects = join(source,'objects');
-  if (realpathSync(objects) !== objects) blocked('INVALID_OBJECT_DIRECTORY',objects);
+  if (realpathSync.native(objects) !== objects) blocked('INVALID_OBJECT_DIRECTORY',objects);
   mkdirSync(join(dest,'objects/info'),{recursive:true});
   mkdirSync(join(dest,'refs'),{recursive:true});
   for (const name of ['HEAD','index','packed-refs','refs']) {
@@ -205,8 +205,8 @@ function verificationGit(root: string, dest: string, head: string) {
 
 /** Give tests a writable copy of the current inputs, including unstaged edits and deletions. */
 export async function inVerificationCopy<T>(root: string, head: string, fn: (cwd: string) => Promise<T>) {
-  root = realpathSync(root);
-  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'forge-verify-')));
+  root = realpathSync.native(root);
+  const outer = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-verify-')));
   const cwd = join(outer,'work'), gitDir = join(outer,'git');
   try {
     mkdirSync(cwd);

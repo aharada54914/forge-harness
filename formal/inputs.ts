@@ -28,7 +28,7 @@ export async function inputs() {
     if(!mask) throw Error('Unrecognized Seatbelt mask');
     const seatbelt=new RegExp('^'+mask);
     const masks=join(tmp.root,'masks'); mkdirSync(masks);
-    const args:string[]=linuxInputMasks([root],masks,root), masked:string[]=[];
+    const args:string[]=linuxInputMasks([root],masks,[root]), masked:string[]=[];
     for(let i=0;i<args.length;i+=3) masked.push(relative(root,args[i+2]));
     const copied=await inVerificationCopy(root,head,async cwd=>files.map(([p])=>existsSync(join(cwd,p)) && readFileSync(join(cwd,p),'utf8')==='sample'));
     const results=files.map(([p,expected],i)=>{
