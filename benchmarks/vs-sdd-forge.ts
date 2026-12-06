@@ -233,7 +233,7 @@ function validateReuseControls() {
     const name = path.join(project,file), original = fs.readFileSync(name);
     try {
       fs.appendFileSync(name,' ');
-      if (file === 'tests/check-order.test.mjs') {
+      if (file !== '.forge/evidence/gate-calibration.json') {
         const stale = launch(node('verify'));
         assert.equal(stale.status,2,stale.stdout);
         assert.equal(JSON.parse(stale.stdout).failed_gate_id,'gate-calibration');
@@ -462,6 +462,9 @@ try {
         if (cold) {
           revision = i+1;
           for (const root of [project,sddProject]) fs.writeFileSync(path.join(root,'src/order.mjs'),sourceFor(revision));
+          // Calibrate the new revision before timing its first uncached verification.
+          const calibration = JSON.parse(ok({...node('gate-calibration'),timeout:240000}));
+          assert.equal(calibration.worktree_digest,worktreeFingerprint(project).digest);
         }
         expectCached = regime === 'incrementalVerifiedBatch';
         alternate(i, () => samples.sdd.push(functionalCycle('sdd',false)), () => samples.forge.push(functionalCycle('forge',batch)));
@@ -530,7 +533,7 @@ try {
       limits:'Bounds use independently measured wall-time medians for the sandbox wrapper running true, 28 sequential true launches, and sandboxed Node acceptance. Shared-machine scheduling and filesystem caching can move them. The cold path fingerprints the current inputs before and after live sandboxed verification.',
       errors:'A nonzero child exit, missing verdict, wrong command, stale output, missing daemon request or invalid receipt aborts measurement. Policy denials are checked separately.',
       repetition:'Seven rounds per regime, alternating SDD first on even rounds and Forge first on odd rounds. Speedup is the ratio of wall-time medians.',
-      relevance:'One caller, small Orders repo and 25 hooks. Both pure regimes execute the calibrated shell probe on every round; Forge forces verification and checks cached_test_execution is false. Incremental reuses a primed Node proof. Cold changes the unstaged revision before each pair. SDD executes its configured command every round.',
+      relevance:'One caller, small Orders repo and 25 hooks. Both pure regimes execute the calibrated shell probe on every round; Forge forces verification and checks cached_test_execution is false. Incremental reuses a primed Node proof. Cold changes the unstaged revision and reruns mutation calibration before each timed pair. Calibration time is excluded. SDD executes its configured command every round.',
       work:'Timers include creating the spec baseline, checking drift, doctor, generated manifest check, 20 reads and 5 write decisions, and receipt inspection. Batch uses one client for 30 operations. Per-spawn uses the production spec functions in the caller plus 28 client launches per side. Internal child processes are additional. Negative drift probes run outside timing.',
     },datasets,policy,validated_responses:checked,sdd_distinct_receipts:observed.size,load_before:loadBefore,load_after:hostLoad()};
   fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');

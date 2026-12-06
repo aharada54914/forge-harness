@@ -26,10 +26,11 @@ static const char *hook_host;
 typedef struct { char *p; size_t n, cap; } buf_t;
 
 static long long deadline_ns = -1;
+static long long monotonic_ns(void);
 static int remaining_ms(long long deadline);
 
 static _Noreturn void output_timeout(void) {
-  _exit(hook_host && !strcmp(hook_host, "antigravity") ? 0 : 2);
+  _exit(2);
 }
 
 static int write_all_deadline(int fd, const char *p, size_t n, long long deadline) {
@@ -38,7 +39,11 @@ static int write_all_deadline(int fd, const char *p, size_t n, long long deadlin
   if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK)) return -1;
   int result = 0;
   while (n) {
-    /* A timeout denial gets one immediate, non-blocking delivery attempt. */
+    long long now = deadline < 0 ? 0 : monotonic_ns();
+    if (deadline >= 0 && (now < 0 || now >= deadline)) {
+      fcntl(fd, F_SETFL, flags);
+      output_timeout();
+    }
     ssize_t w = write(fd, p, n);
     if (w > 0) {
       p += w;
@@ -68,7 +73,6 @@ static _Noreturn void fail(void) {
   if (hook_host) {
     code = 2;
     if (!strcmp(hook_host, "antigravity")) {
-      code = 0;
       msg = "{\"decision\":\"deny\",\"reason\":\"" WHY "\"}\n";
     } else if (!strcmp(hook_host, "copilot")) {
       msg = "{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"" WHY "\"}\n";
@@ -79,8 +83,11 @@ static _Noreturn void fail(void) {
             "\"permissionDecisionReason\":\"" WHY "\"}}\n";
     }
   }
-  if (msg && write_all_deadline(STDOUT_FILENO, msg, strlen(msg), deadline_ns) < 0) code = 2;
-  if (code && write_all_deadline(STDERR_FILENO, WHY "\n", sizeof(WHY), deadline_ns) < 0) code = 2;
+  if (msg) {
+    if (write_all_deadline(STDOUT_FILENO, msg, strlen(msg), deadline_ns)) _exit(2);
+    if (!strcmp(hook_host, "antigravity")) _exit(0);
+  }
+  if (write_all_deadline(STDERR_FILENO, WHY "\n", sizeof(WHY), deadline_ns) < 0) code = 2;
   exit(code);
 }
 
@@ -146,13 +153,13 @@ static long long monotonic_ns(void) {
   return (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
 }
 
-/* Milliseconds left before the deadline, rounded up so a positive remainder never polls for zero. */
+/* Round down: a millisecond poll must fit inside its monotonic budget. */
 static int remaining_ms(long long deadline_ns) {
   long long now = monotonic_ns();
   if (now < 0) return 0;
   long long left = deadline_ns - now;
   if (left <= 0) return 0;
-  long long ms = (left + 999999LL) / 1000000LL;
+  long long ms = left / 1000000LL;
   return ms > INT_MAX ? INT_MAX : (int)ms;
 }
 
@@ -328,19 +335,20 @@ static int roundtrip(int fd, const buf_t *req, long long deadline) {
 
 extern char **environ;
 
-static void kill_and_reap(pid_t child, long long deadline) {
+static int kill_and_reap(pid_t child, long long deadline) {
   kill(-child, SIGKILL);
   kill(child, SIGKILL);
   for (;;) {
     pid_t result = waitpid(child, NULL, WNOHANG);
-    if (result == child || (result < 0 && errno != EINTR)) return;
+    if (result == child) return 1;
+    if (result < 0 && errno != EINTR) return 0;
     int ms = remaining_ms(deadline);
-    if (!ms) _exit(fallback_deny("hook_fallback_timeout"));
+    if (!ms) return 0;
     poll(NULL, 0, ms > 2 ? 2 : ms);
   }
 }
 
-static int supervise_hook(char *script, long long deadline) {
+static int supervise_hook(char *script, long long deadline, long long reap_deadline) {
   int channels[2][2] = {{-1, -1}, {-1, -1}};
   posix_spawn_file_actions_t actions;
   if (posix_spawn_file_actions_init(&actions)) return fallback_error();
@@ -368,12 +376,11 @@ static int supervise_hook(char *script, long long deadline) {
   }
   if (!ok) {
     for (int i = 0; i < 2; i++) if (readers[i].fd != -1) close(readers[i].fd);
-    if (child > 0) kill_and_reap(child, deadline);
     return fallback_error();
   }
   buf_t output[2] = {{0}, {0}};
   int timed_out = 0;
-  /* Read loop: every poll waits only for the time left before the single total deadline. */
+  /* Leave time for process-group cleanup and delivery after this work loop. */
   while (ok && (readers[0].fd >= 0 || readers[1].fd >= 0)) {
     int wait_ms = remaining_ms(deadline);
     if (!wait_ms) { ok = 0; timed_out = 1; break; }
@@ -399,14 +406,15 @@ static int supervise_hook(char *script, long long deadline) {
     int wait_ms = remaining_ms(deadline);
     if (!wait_ms) { ok = 0; timed_out = 1; break; }
     result = waitpid(child, &status, WNOHANG);
-    if (result < 0 && errno == EINTR) continue;
+    if (result < 0 && errno == EINTR) { result = 0; continue; }
     if (result != 0) break;
     poll(NULL, 0, wait_ms < 5 ? wait_ms : 5);
   }
-  if (!ok) {
-    kill_and_reap(child, deadline);
+  if (!ok || result != child) {
+    const int reaped = result >= 0 && kill_and_reap(child, reap_deadline);
     for (int i = 0; i < 2; i++) free(output[i].p);
-    return timed_out ? fallback_deny("hook_fallback_timeout") : fallback_error();
+    int deny = timed_out ? fallback_deny("hook_fallback_timeout") : fallback_error();
+    return reaped ? deny : 2;
   }
   int code = result == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   ok = ok && (code == 0 || code == 2);
@@ -421,7 +429,12 @@ static int supervise_hook(char *script, long long deadline) {
 int main(int argc, char **argv) {
   int hook = argc > 1 && !strcmp(argv[1], "hook");
   long long start = hook ? monotonic_ns() : 0;
-  deadline_ns = !hook ? -1 : start < 0 ? 0 : start + hook_timeout_ms() * 1000000LL;
+  long long total_ns = hook ? hook_timeout_ms() * 1000000LL : 0;
+  long long reserve_ns = total_ns / 4;
+  if (reserve_ns > 40000000LL) reserve_ns = 40000000LL;
+  deadline_ns = !hook ? -1 : start < 0 ? 0 : start + total_ns;
+  long long work_deadline = hook && start >= 0 ? deadline_ns - reserve_ns : deadline_ns;
+  long long reap_deadline = hook && start >= 0 ? deadline_ns - reserve_ns / 4 : deadline_ns;
   signal(SIGPIPE, SIG_IGN);
   int batch = argc > 1 && !strcmp(argv[1], "batch");
   const char *op, *cwd_arg, *payload = NULL;
@@ -448,8 +461,8 @@ int main(int argc, char **argv) {
   }
   char cwd[PATH_MAX];
   if (!realpath(cwd_arg, cwd) || chdir(cwd)) fail();
-  int fd = connect_daemon(cwd, deadline_ns);
-  check_deadline(deadline_ns, fd);
+  int fd = connect_daemon(cwd, work_deadline);
+  check_deadline(work_deadline, fd);
   if (fd < 0) {
     const char *root = FORGE_HARNESS_ROOT;
     if (!*root) root = getenv("FORGE_HARNESS_ROOT");
@@ -458,7 +471,7 @@ int main(int argc, char **argv) {
     int n = snprintf(script, sizeof script, "%s/bin/%s", root, hook ? "forge-hook.mjs" : "forge.mjs");
     if (n < 0 || (size_t)n >= sizeof script) fail();
     if (hook) {
-      return supervise_hook(script, deadline_ns);
+      return supervise_hook(script, work_deadline, reap_deadline);
     } else if (batch) {
       execlp("node", "node", script, "batch", "--json", (char *)NULL);
     } else {
@@ -486,7 +499,7 @@ int main(int argc, char **argv) {
     buf_t in = {0};
     char chunk[16384];
     for (;;) {
-      if (hook && wait_io(STDIN_FILENO, POLLIN, deadline_ns, fd) < 0) fail();
+      if (hook && wait_io(STDIN_FILENO, POLLIN, work_deadline, fd) < 0) fail();
       ssize_t r = read(STDIN_FILENO, chunk, sizeof chunk);
       if (r < 0 && errno == EINTR) continue;
       if (r < 0) fail();
@@ -501,7 +514,7 @@ int main(int argc, char **argv) {
     put_str(&req, payload);
   }
   put_str(&req, "}\n");
-  int code = roundtrip(fd, &req, deadline_ns);
+  int code = roundtrip(fd, &req, work_deadline);
   free(req.p);
   return code;
 }

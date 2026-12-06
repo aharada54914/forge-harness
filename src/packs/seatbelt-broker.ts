@@ -1,5 +1,7 @@
 import { chmodSync, lstatSync, realpathSync } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
+import { once } from 'node:events';
+import { assertSocketPeerUid } from '../daemon/peer-credentials.ts';
 import { ForgeError } from '../contracts.ts';
 import type { CmdResult, SandboxOptions } from './support.ts';
 
@@ -51,6 +53,7 @@ export async function serveNestedCommands(file: string, execute: (req: NestedCom
   const sockets = new Set<Socket>();
   const pending = new Set<Promise<void>>();
   const server = createServer({allowHalfOpen:true}, socket => {
+    try { assertSocketPeerUid(socket); } catch { return; }
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
     socket.on('error', () => socket.destroy());
@@ -91,8 +94,10 @@ export function validBrokerSocket(file: string): boolean {
 export async function requestNestedCommand(file: string, req: NestedCommand): Promise<CmdResult> {
   if (!validBrokerSocket(file)) throw unavailable('Invalid Seatbelt broker socket.');
   const socket = createConnection({path:file, allowHalfOpen:true});
-  socket.setTimeout((req.opts.timeoutMs ?? 600000) + 10000, () => socket.destroy());
+  socket.setTimeout((req.opts.timeoutMs ?? 600000) + 10000, () => socket.destroy(unavailable('Broker connection timed out.')));
   try {
+    await once(socket, 'connect');
+    assertSocketPeerUid(socket);
     socket.end(JSON.stringify(req));
     const reply = await receive(socket, responseLimit) as {result?: CmdResult};
     if (!reply?.result) throw unavailable('The parent refused this nested command.');

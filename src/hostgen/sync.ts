@@ -6,6 +6,8 @@ import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, 
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
+import { buildNativeFastClient } from '../daemon/build-fast-client.ts';
+import { ensurePeerCredentialBinaries } from '../daemon/peer-credentials.ts';
 import { parseYaml } from '../packs/yaml.ts';
 
 export type HostKey = 'claude-code' | 'codex' | 'copilot' | 'antigravity';
@@ -623,6 +625,13 @@ export const syncHostAdapters = (targetRepoRoot: string, harnessRoot: string, op
     opts.watchInput?.(join(target, STATE_REL));
     targetFile(target, STATE_REL);
     const prior = loadState(target);
+    if (!opts.checkOnly && process.platform !== 'win32' && !opts.useFastHookBin) {
+      const binary = targetFile(target, '.forge/bin/forge-fast');
+      if (target === harness || executableNative(binary)) {
+        const build = buildNativeFastClient(harness, binary);
+        if (!build.built) throw new Error('Cannot build native hook: ' + build.reason);
+      }
+    }
     const plan = buildPlan(target, harness, opts);
     errors.push(...plan.errors);
     const changes = new Map<string, { before: string | null; after: string | null }>();
@@ -647,6 +656,7 @@ export const syncHostAdapters = (targetRepoRoot: string, harnessRoot: string, op
       changes.set(rel, { before, after: null });
     }
     if (!opts.checkOnly && !errors.length) {
+      ensurePeerCredentialBinaries();
       for (const [rel, change] of changes) {
         const file = targetFile(target, rel);
         if (readIfExists(file) !== change.before) throw new Error(rel + ': CONCURRENT_MODIFICATION');

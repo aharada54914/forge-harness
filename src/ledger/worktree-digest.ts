@@ -7,13 +7,19 @@ import { EXIT_CODES, ForgeError } from '../contracts.ts';
 import { sha256Hex } from '../pure/jcs.ts';
 import { withChangeLock } from './epoch-store.ts';
 
-// These generated outputs have their own integrity checks and cannot participate in the
-// digest their writers attest. Keep declarations, specs, host adapters and unknown files.
-export function excludedWorktreeInput(rel: string, name: string): boolean {
-  return name === '.git' || name === 'node_modules' || name === '.DS_Store' ||
-    /^\.forge\/(?:run|cache|bin|staged-plugins)$/.test(rel) ||
-    /^\.forge\/evidence\/(?:verify|last-verify)\.json$/.test(rel) ||
-    /^changes\/CHG-\d+\/(?:\.epochs|state\.lock|evidence|reviews|state\.json|decisions\.tsv|trail-audit(?:-input)?\.json|transcript\.jsonl)$/.test(rel);
+// These are POSIX ERE fragments, shared with Seatbelt. Anchoring at the project
+// root distinguishes generated control-plane paths from ordinary nested names.
+const excludedPaths = [
+  '(.*/)?([.]git|[.]DS_Store|[.]env[^/]*)',
+  '[.]forge/(run|cache|bin|staged-plugins|evidence)',
+  'changes/CHG-[0-9]+/([.]epochs|state[.]lock|evidence|reviews|state[.]json|decisions[.]tsv|trail-audit(-input)?[.]json|transcript[.]jsonl)',
+].join('|');
+const scopePattern = '(' + excludedPaths + ')(/|$)';
+const excluded = new RegExp('^' + scopePattern);
+export const excludedWorktreeInput = (rel: string) => excluded.test(rel);
+
+export function seatbeltInputMask(root: string): string {
+  return '(deny file-read-data (regex (string-append "^" (regex-quote ' + JSON.stringify(root) + ') #"/' + scopePattern + '")))';
 }
 
 type FileStamp = Pick<fs.BigIntStats, 'dev' | 'ino' | 'mode' | 'size' | 'mtimeNs' | 'ctimeNs'>;
@@ -25,88 +31,109 @@ function contentHash(file: string, stat: fs.BigIntStats, cache = fileHashes) {
   const cached = cache.entries.get(file);
   if (cached && cached.dev === stat.dev && cached.ino === stat.ino && cached.mode === stat.mode &&
       cached.size === stat.size && cached.mtimeNs === stat.mtimeNs && cached.ctimeNs === stat.ctimeNs) return cached.sha256;
-  const sha256 = sha256Hex(stat.isSymbolicLink() ? fs.readlinkSync(file, {encoding:'buffer'}) : fs.readFileSync(file));
+  const sha256 = sha256Hex(fs.readFileSync(file));
   if (!cached && cache.entries.size >= cache.limit) cache.entries.delete(cache.entries.keys().next().value!);
   const {dev, ino, mode, size, mtimeNs, ctimeNs} = stat;
   cache.entries.set(file, {dev, ino, mode, size, mtimeNs, ctimeNs, sha256});
   return sha256;
 }
 
+export function regularFileDigest(file: string): string {
+  const stat = fs.lstatSync(file, {bigint:true});
+  if (!stat.isFile()) throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY', EXIT_CODES.BLOCKED, file);
+  return contentHash(file, stat);
+}
+
 const LOCKFILES = ['Cargo.lock', 'Gemfile.lock', 'Pipfile.lock', 'bun.lock', 'bun.lockb', 'composer.lock', 'deno.lock',
   'go.sum', 'npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'poetry.lock', 'uv.lock', 'yarn.lock'];
 
-function checkDependencyLink(root: string, file: string, rel: string) {
-  const target = path.relative(root, fs.realpathSync(file));
-  const parts = target.split(path.sep);
-  if (!target || parts[0] === '..' || path.isAbsolute(target) || parts.some((part, i) =>
-    part.startsWith('.env') || part !== 'node_modules' && excludedWorktreeInput(parts.slice(0,i+1).join('/'),part))) {
-    throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY',EXIT_CODES.BLOCKED,rel);
+/** Resolve before hashing or copying. Alias spelling and checkout location are not inputs. */
+export function inputSymlinkTarget(root: string, rel: string): string {
+  const code = rel.split('/').includes('node_modules') ? 'EXTERNAL_DEPENDENCY_DIRECTORY' : 'EXTERNAL_WORKTREE_SYMLINK';
+  let target: string;
+  try { target = path.relative(root, fs.realpathSync.native(path.join(root, rel))); }
+  catch { throw new ForgeError(code, EXIT_CODES.BLOCKED, rel); }
+  if (target === '..' || target.startsWith('..' + path.sep) || path.isAbsolute(target) || excludedWorktreeInput(target)) {
+    throw new ForgeError(code, EXIT_CODES.BLOCKED, rel);
   }
   return target;
 }
 
-// A workspace link also exposes the contents of its target as dependency inputs.
-function fingerprintWorkspaceTarget(root: string, rel: string, deps: string[], seen: Set<string>) {
-  if (seen.has(rel) || rel.split(path.sep).includes('node_modules')) return;
-  seen.add(rel);
+type Rows = {entries: string[]; targets: Set<string>};
+const rows = (): Rows => ({entries: [], targets: new Set()});
+
+// Include the observable contents of each linked target even when a dependency
+// points into the workspace or a workspace link points into installed packages.
+function fingerprintTarget(root: string, rel: string, result: Rows) {
+  if (result.targets.has(rel) || excludedWorktreeInput(rel)) return;
+  result.targets.add(rel);
   const file = path.join(root, rel);
-  const name = path.basename(rel);
-  if (name.startsWith('.env') || excludedWorktreeInput(rel, name))
-    throw new ForgeError('UNSUPPORTED_WORKSPACE_DEPENDENCY', EXIT_CODES.BLOCKED, rel);
   const stat = fs.lstatSync(file, {bigint:true});
   if (stat.isDirectory()) {
-    deps.push(JSON.stringify([rel, 'directory', Number(stat.mode & 0o777n)]));
-    for (const child of fs.readdirSync(file)) fingerprintWorkspaceTarget(root, path.join(rel, child), deps, seen);
-  } else if (stat.isFile() || stat.isSymbolicLink()) {
-    deps.push(JSON.stringify([rel, stat.isSymbolicLink() ? 'link' : Number(stat.mode & 0o777n), contentHash(file,stat,dependencyHashes)]));
-    if (stat.isSymbolicLink()) fingerprintWorkspaceTarget(root, checkDependencyLink(root,file,rel), deps, seen);
+    result.entries.push(JSON.stringify(['target', rel, 'directory', Number(stat.mode & 0o777n)]));
+    for (const name of fs.readdirSync(file)) fingerprintTarget(root, path.join(rel, name), result);
+  } else if (stat.isSymbolicLink()) {
+    const target = inputSymlinkTarget(root, rel);
+    result.entries.push(JSON.stringify(['target', rel, 'link', target]));
+    fingerprintTarget(root, target, result);
+  } else if (stat.isFile()) {
+    result.entries.push(JSON.stringify(['target', rel, Number(stat.mode & 0o777n), contentHash(file, stat, dependencyHashes)]));
   } else throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY', EXIT_CODES.BLOCKED, rel);
 }
 
-// Share directory enumeration and lockfile reads when verification needs both digests.
-function scanTree(root: string, dir: string, prefix: string, work?: string[], deps?: string[], insideModules = false, workspaceTargets = new Set<string>()) {
+function scanTree(root: string, dir: string, prefix: string, work?: Rows, deps?: Rows, insideModules = false) {
   for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
-    const name = entry.name;
-    const rel = prefix + name;
-    const file = path.join(dir, name);
-    if (name === 'node_modules') {
-      if (!deps) continue;
-      if (!entry.isDirectory()) throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY',EXIT_CODES.BLOCKED,rel);
-      deps.push(JSON.stringify([rel, 'directory', fs.statSync(file).mode & 0o777]));
-      scanTree(root, file, rel + '/', undefined, deps, true, workspaceTargets);
-      continue;
-    }
-    if (!insideModules && excludedWorktreeInput(rel, name)) continue;
-    if (name.startsWith('.env')) {
-      if (work || insideModules) throw new ForgeError('ENV_FILE_PRESENT', EXIT_CODES.BLOCKED, 'Cannot fingerprint an environment file');
-      continue;
+    const rel = prefix + entry.name;
+    if (excludedWorktreeInput(rel)) continue;
+    const file = path.join(dir, entry.name);
+    const modules = insideModules || entry.name === 'node_modules';
+    const workRows = modules ? undefined : work;
+    const depRows = modules || LOCKFILES.includes(entry.name) ? deps : undefined;
+    if (modules && !deps) continue;
+    if (entry.name === 'node_modules' && !entry.isDirectory() && !entry.isSymbolicLink()) {
+      throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY', EXIT_CODES.BLOCKED, rel);
     }
     if (entry.isDirectory()) {
-      if (insideModules) deps!.push(JSON.stringify([rel, 'directory', fs.statSync(file).mode & 0o777]));
-      scanTree(root, file, rel + '/', work, deps, insideModules, workspaceTargets);
+      if (workRows || depRows) {
+        const row = JSON.stringify([rel, 'directory', fs.lstatSync(file).mode & 0o777]);
+        workRows?.entries.push(row);
+        depRows?.entries.push(row);
+      }
+      scanTree(root, file, rel + '/', workRows, deps, modules);
       continue;
     }
-    const dependency = deps && (insideModules || LOCKFILES.includes(name));
-    if (!work && !dependency) continue;
-    const stat = fs.lstatSync(file, {bigint:true});
-    if (!stat.isFile() && !stat.isSymbolicLink()) throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY',EXIT_CODES.BLOCKED,rel);
-    if (dependency && stat.isSymbolicLink()) {
-      if (!insideModules) throw new ForgeError('UNSUPPORTED_DEPENDENCY_LOCKFILE',EXIT_CODES.BLOCKED,rel);
-      fingerprintWorkspaceTarget(root,checkDependencyLink(root,file,rel),deps,workspaceTargets);
-    }
-    const mode = stat.isSymbolicLink() ? 'link' : Number(stat.mode & 0o777n);
-    const row = JSON.stringify([rel, mode, contentHash(file,stat,dependency ? dependencyHashes : fileHashes)]);
-    work?.push(row);
-    if (dependency) deps!.push(row);
+    if (!workRows && !depRows) continue;
+    let row: string;
+    if (entry.isSymbolicLink()) {
+      const target = inputSymlinkTarget(root, rel);
+      row = JSON.stringify([rel, 'link', target]);
+      if (workRows) fingerprintTarget(root, target, workRows);
+      if (depRows) fingerprintTarget(root, target, depRows);
+    } else if (entry.isFile()) {
+      const stat = fs.lstatSync(file, {bigint:true});
+      row = JSON.stringify([rel, Number(stat.mode & 0o777n), contentHash(file, stat, depRows ? dependencyHashes : fileHashes)]);
+    } else throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY', EXIT_CODES.BLOCKED, rel);
+    workRows?.entries.push(row);
+    depRows?.entries.push(row);
   }
+}
+
+const hashRows = (result: Rows) => sha256Hex(result.entries.sort().join('\n'));
+
+/** Includes the exact project files available to a mutation trial, excluding Git metadata. */
+export function computeInputContentDigests(repoRoot: string) {
+  const root = fs.realpathSync(repoRoot);
+  const work = rows(), deps = rows();
+  scanTree(root, root, '', work, deps);
+  return {worktree:hashRows(work), dependencies:hashRows(deps)};
 }
 
 /** Installed dependencies and workspace lockfiles bind the execution environment of a proof. */
 export function computeDependencyDigest(repoRoot: string): string {
-  const rows: string[] = [];
+  const deps = rows();
   const root = fs.realpathSync(repoRoot);
-  scanTree(root, root, '', undefined, rows);
-  return sha256Hex(rows.sort().join('\n'));
+  scanTree(root, root, '', undefined, deps);
+  return hashRows(deps);
 }
 
 export function worktreeFingerprint(cwd: string, includeDependencies = false) {
@@ -122,12 +149,11 @@ export function worktreeFingerprint(cwd: string, includeDependencies = false) {
   };
   for (let attempt = 0; attempt < 2; attempt++) {
     const headSha = head(), index = indexHash();
-    const rows: string[] = [];
-    const deps: string[] | undefined = includeDependencies ? [] : undefined;
-    scanTree(root, root, '', rows, deps);
+    const work = rows(), deps = includeDependencies ? rows() : undefined;
+    scanTree(root, root, '', work, deps);
     if (headSha === head() && index === indexHash()) {
-      return {head:headSha, digest:sha256Hex([headSha,index,...rows.sort()].join('\n')),
-        dependencyDigest:deps && sha256Hex(deps.sort().join('\n'))};
+      return {head:headSha, digest:sha256Hex([headSha,index,...work.entries.sort()].join('\n')),
+        dependencyDigest:deps && hashRows(deps)};
     }
   }
   throw new ForgeError('WORKTREE_INDEX_CHANGED', EXIT_CODES.BLOCKED, 'Git HEAD or index changed during both scans');

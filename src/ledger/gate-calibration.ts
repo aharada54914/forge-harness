@@ -1,5 +1,6 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { regularFileDigest, worktreeFingerprint } from './worktree-digest.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 
 export interface CalibrationMutant {
@@ -41,7 +42,8 @@ const gateSources: Record<string, string[]> = {
   'overdrive-evidence': ['src/packs/support.ts', 'src/packs/cloud.ts', 'src/ledger/worktree-digest.ts', 'src/ledger/git-head.ts', 'src/ledger/quality-evidence.ts', 'src/overdrive/engine.ts', 'src/cli.ts', 'src/pure/transitions.ts'],
 };
 const RUNNER_FILES = ['tests/mutations/run-mutations.ts', 'src/ledger/gate-calibration.ts',
-  'src/packs/support.ts', 'src/packs/seatbelt-broker.ts', 'src/daemon/socket-directory.ts'];
+  'src/packs/support.ts', 'src/packs/seatbelt-broker.ts', 'src/daemon/socket-directory.ts',
+  'src/daemon/peer-credentials.ts', 'src/ledger/quality-evidence.ts', 'src/ledger/worktree-digest.ts'];
 const PROJECT_FILE = /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/;
 const CONTROL_PLANE = /^(?:changes|node_modules)\//;
 
@@ -64,19 +66,18 @@ export function mutationCatalog(root: string): CalibrationMutant[] {
 
 function projectFile(root: string, path: string) {
   if (!calibrationPath(path) && path !== '.mutations') throw new Error('Invalid calibration path ' + path);
-  const base = realpathSync(root);
-  const file = realpathSync(join(base, path));
+  const base = realpathSync.native(root);
+  const file = realpathSync.native(join(base, path));
   if (file !== join(base, path)) throw new Error('Calibration path escapes the project: ' + path);
   return file;
 }
 
 /** Both writer and consumer derive expected gate membership from the project's own catalog. */
-export function calibrationReceipt(root: string, trials: MutationTrial[], inputs = new Map<string,Buffer>(), harness = HARNESS, harnessProfile = realpathSync(root) === realpathSync(harness)) {
+export function mutationResults(root: string, trials: MutationTrial[], harness = HARNESS, harnessProfile = realpathSync(root) === realpathSync(harness)) {
   const hashes = new Map<string,string>();
   const hashFile = (file: string) => {
     if (!hashes.has(file)) {
       const bytes = readFileSync(file);
-      inputs.set(file,bytes);
       hashes.set(file,sha256Hex(bytes));
     }
     return hashes.get(file)!;
@@ -121,16 +122,23 @@ export function calibrationReceipt(root: string, trials: MutationTrial[], inputs
     throw new Error('Incomplete calibration controls');
   }
   const runner = [['.mutations', hashFile(projectFile(root, '.mutations'))],
-    ...RUNNER_FILES.map(path => ['harness:' + path, hashFile(join(harness, path))])];
+    ...RUNNER_FILES.map(path => ['harness:' + path, regularFileDigest(projectFile(harness,path))])];
   return { source_command: 'gate-calibration', status: 'PASS', killed, total_valid_mutants: total,
     runner_sha256: jcsSha256(runner), gates, trials };
 }
 
+type Snapshot = ReturnType<typeof worktreeFingerprint>;
+
+export function calibrationReceipt(root: string, trials: MutationTrial[], harness = HARNESS, snapshot = worktreeFingerprint(root,true)) {
+  if (!snapshot.dependencyDigest) throw new Error('Missing dependency fingerprint');
+  return {...mutationResults(root,trials,harness), worktree_digest:snapshot.digest, dependency_digest:snapshot.dependencyDigest};
+}
+
 type GateCalibration = {hash:string; commands:ReadonlyMap<string,string>};
-let validated: {root:string; harness:string; inputs:Map<string,Buffer>; result:GateCalibration} | undefined;
+let validated: {root:string; harness:string; worktree:string; dependencies:string; runner:string; result:GateCalibration} | undefined;
 
 /** Every accepted command has a unique gate with at least one measured semantic kill. */
-export function verifiedCalibration(project: string, harness: string, requiredCommands: Iterable<string> = []): GateCalibration | undefined {
+export function verifiedCalibration(project: string, harness: string, requiredCommands: Iterable<string> = [], current?: Snapshot): GateCalibration | undefined {
   try {
     const root = realpathSync(project);
     const name = '.forge/evidence/gate-calibration.json';
@@ -138,11 +146,17 @@ export function verifiedCalibration(project: string, harness: string, requiredCo
     if (relative(root, file) !== relative(root, join(root, name))) return;
     const bytes = readFileSync(file);
     const hash = sha256Hex(bytes);
+    const snapshot = current ?? worktreeFingerprint(root,true);
+    const dependencies = snapshot.dependencyDigest;
+    if (!dependencies) return;
+    // A foreign project's digest does not include the installed Harness runner.
+    const runner = root === realpathSync(harness) ? snapshot.digest :
+      jcsSha256(RUNNER_FILES.map(path => regularFileDigest(projectFile(harness,path))));
     if (validated?.root !== root || validated.harness !== harness || validated.result.hash !== hash ||
-        ![...validated.inputs].every(([path,previous]) => realpathSync.native(path) === path && readFileSync(path).equals(previous))) {
+        validated.worktree !== snapshot.digest || validated.dependencies !== dependencies || validated.runner !== runner) {
       const receipt = JSON.parse(bytes.toString('utf8'));
-      const inputs = new Map<string,Buffer>();
-      const expected = calibrationReceipt(root,receipt.trials,inputs,harness);
+      if (receipt.worktree_digest !== snapshot.digest || receipt.dependency_digest !== dependencies) return;
+      const expected = calibrationReceipt(root,receipt.trials,harness,snapshot);
       if (jcsSha256(receipt) !== jcsSha256(expected)) return;
       const commands = new Map<string,string>();
       for (const gate of expected.gates) {
@@ -150,7 +164,7 @@ export function verifiedCalibration(project: string, harness: string, requiredCo
           commands.set(command,gate.gate_id);
         }
       }
-      validated = {root,harness,inputs,result:{hash,commands}};
+      validated = {root,harness,worktree:snapshot.digest,dependencies,runner,result:{hash,commands}};
     }
     for (const command of requiredCommands) if (!validated.result.commands.has(command)) return;
     return validated.result;

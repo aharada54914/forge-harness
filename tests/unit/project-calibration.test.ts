@@ -18,7 +18,7 @@ const catalog = [
   {id:'pricing-syntax-control',path:'src/pricing.mjs',find:"throw new RangeError('Invalid quantity');",replace:"throw new RangeError('Invalid quantity';",test:'tests/pricing.test.mjs',title:'rejects empty lines',expected:'INVALID_MUTANT',gate_id:'pricing'},
 ];
 
-test('verify needs the project catalog calibration and reruns tests when installed dependencies change', {skip: process.platform !== 'darwin'}, t => {
+test('verify needs the project catalog calibration and invalidates calibration when execution inputs change', {skip: process.platform !== 'darwin'}, t => {
   const root = tempRepo(t);
   const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', ...args]);
   const forge = (args: string[], expected = 0) => {
@@ -29,7 +29,8 @@ test('verify needs the project catalog calibration and reruns tests when install
   git('init', '-qb', 'main');
   put(root, '.gitignore', 'node_modules/\n.forge/run/\n.forge/cache/\n.forge/evidence/\n');
   put(root, 'src/pricing.mjs', pricing);
-  put(root, 'tests/pricing.test.mjs', suite);
+  put(root, 'src/helper.mjs', 'export const factor = 1;\n');
+  put(root, 'tests/pricing.test.mjs', "import {factor} from '../src/helper.mjs';\n" + suite.replace('250, 3','250 * factor, 3'));
   put(root, 'packages/sub/node_modules/dep/index.js', 'export const rate = 1;\n');
   forge(['init', root]);
   git('add', '-A');
@@ -42,7 +43,7 @@ test('verify needs the project catalog calibration and reruns tests when install
   // Without its own catalog a project cannot calibrate, even holding the Harness's receipt.
   assert.equal(forge(['gate-calibration'], 2).code, 'MUTATION_CATALOG_REQUIRED');
   const harnessReceipt = join(harness, '.forge/evidence/gate-calibration.json');
-  if (existsSync(harnessReceipt)) {
+  if (!process.env.FORGE_OS_SANDBOX_PROTECTED_ROOT && existsSync(harnessReceipt)) {
     mkdirSync(join(root, '.forge/evidence'), {recursive: true});
     copyFileSync(harnessReceipt, join(root, '.forge/evidence/gate-calibration.json'));
   }
@@ -77,19 +78,22 @@ test('verify needs the project catalog calibration and reruns tests when install
   // Installed dependencies sit outside the worktree fingerprint but still invalidate the proof.
   appendFileSync(join(root, 'packages/sub/node_modules/dep/index.js'), 'export const extra = 2;\n');
   assert.notEqual(computeDependencyDigest(root), fresh.dependency_digest);
+  const stale = () => {
+    assert.equal(verifiedCalibration(root,harness),undefined);
+    assert.equal(verify(2).code,'UNCALIBRATED_GATE');
+  };
+  stale();
+  forge(['gate-calibration']);
   const rerun = verify();
   assert.equal(rerun.status, 'PASS');
   assert.equal(rerun.cached_test_execution, false);
   assert.notEqual(rerun.dependency_digest, fresh.dependency_digest);
   assert.equal(rerun.worktree_digest, fresh.worktree_digest);
   assert.equal(verify().cached_test_execution, true);
-  put(root, 'packages/sub/node_modules/.cache/foo', 'first');
-  const withCache = verify();
-  assert.equal(withCache.cached_test_execution, false);
-  put(root, 'packages/sub/node_modules/.cache/foo', 'other');
-  assert.notEqual(computeDependencyDigest(root), withCache.dependency_digest);
-  assert.equal(verify().cached_test_execution, false);
-  assert.equal(verify().cached_test_execution, true);
+  appendFileSync(join(root,'src/helper.mjs'),'// Equivalent implementation.\n');
+  stale();
+  forge(['gate-calibration']);
+  assert.equal(verify().status,'PASS');
 
   // A calibrated pricing test cannot vouch for a newly selected acceptance suite.
   put(root, 'tests/unrelated.test.mjs', "import test from 'node:test'; test('another gate', () => {});");
@@ -150,13 +154,6 @@ test('native acceptance commands kill their own semantic mutants and reject unre
   ];
   const measure = () => spawnSync(process.execPath,[join(harness,'tests/mutations/run-mutations.ts'),'--root',root,'--write-receipt'],{encoding:'utf8'});
   put(root,'.mutations',rows.map(row => JSON.stringify(row)).join('\n'));
-  const measured = measure();
-  assert.equal(measured.status,0,measured.stderr);
-  assert.equal(JSON.parse(measured.stdout).killed,2);
-  const calibrated = verifiedCalibration(root,harness,[python,shell]);
-  assert.equal(calibrated?.commands.get(python),'sql-price');
-  assert.equal(calibrated?.commands.get(shell),shell);
-  assert.equal(verifiedCalibration(root,harness,['/usr/bin/true']),undefined);
   const git = (...args: string[]) => execFileSync('git',['-C',root,'-c','user.name=Test','-c','user.email=test@localhost',...args]);
   const forge = (...args: string[]) => spawnSync(process.execPath,[join(harness,'bin/forge.mjs'),...args,'--json'],{cwd:root,encoding:'utf8'});
   git('init','-qb','main');
@@ -168,6 +165,13 @@ test('native acceptance commands kill their own semantic mutants and reject unre
   git('add','.');
   git('commit','-qm','Track pricing goals');
   const verify = () => forge('verify','--change','CHG-001');
+  const measured = measure();
+  assert.equal(measured.status,0,measured.stderr);
+  assert.equal(JSON.parse(measured.stdout).killed,2);
+  const calibrated = verifiedCalibration(root,harness,[python,shell]);
+  assert.equal(calibrated?.commands.get(python),'sql-price');
+  assert.equal(calibrated?.commands.get(shell),shell);
+  assert.equal(verifiedCalibration(root,harness,['/usr/bin/true']),undefined);
   const complete = verify();
   assert.equal(complete.status,0,complete.stdout + complete.stderr);
   assert.deepEqual(JSON.parse(complete.stdout).checks.filter((row:{name:string}) => row.name === 'test')

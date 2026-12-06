@@ -327,13 +327,13 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
       const commands = new Set(run?.exit_predicate?.check_commands ?? []);
       const script = (manifest.scripts as Record<string,string> | undefined)?.test;
       if (typeof script === 'string') commands.add('npm test');
-      const calibration = verifiedCalibration(root,HARNESS,commands);
+      try { initial = worktreeFingerprint(root,true); }
+      catch (e) { if (!(e instanceof ForgeError && e.code === 'NOT_A_GIT_WORKTREE')) throw e; }
+      const calibration = initial && verifiedCalibration(root,HARNESS,commands,initial);
       calibrationHash = calibration?.hash;
       checks.push({name:'gate-calibration',exitCode:calibrationHash ? 0 : 2, detail:calibrationHash ? 'PASS' : 'UNCALIBRATED_GATE'});
       const {meetsMetric} = await import('./overdrive/engine.ts');
       const metricCommand = run?.exit_predicate?.check_commands.at(-1);
-      try { initial = worktreeFingerprint(root,true); }
-      catch (e) { if (!(e instanceof ForgeError && e.code === 'NOT_A_GIT_WORKTREE')) throw e; }
       if (!initial?.dependencyDigest || initial.head === 'UNBORN') throw new ForgeError('VERIFY_INCOMPLETE',2,'Verification requires a Git worktree with a committed HEAD.');
       if (!calibration) throw new ForgeError('UNCALIBRATED_GATE',2,'Every acceptance command requires a calibrated gate.');
       if (!commands.size) throw new ForgeError('VERIFY_INCOMPLETE',2,'No project test or declared check commands.');

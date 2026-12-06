@@ -25,27 +25,34 @@ function matchesWaiverPath(pattern: string): boolean {
 
 const ownerPaths = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'];
 
-function ownersOfWaivers(root: string, review: JsonObject): string[] {
+function ownersOfWaivers(root: string, review: JsonObject, target: string): string[] {
+  if (gitWorktree(root).root !== root) return [];
+  const base = String(review.base_commit_sha), approved = String(review.approved_commit_sha);
+  const run = (...args: string[]) => git(root, ['--no-replace-objects', ...args]);
+  const ancestor = (older: string, newer: string) => run('merge-base', '--is-ancestor', older, newer).ok;
+  if (![base, approved].every(sha => run('cat-file', '-t', sha).out === 'commit' && ancestor(sha, 'HEAD')) ||
+      !ancestor(base, approved)) return [];
+  const branch = run('show-ref', '--verify', '--hash', 'refs/heads/' + target);
+  if (branch.ok && ancestor(branch.out, 'HEAD') && !ancestor(base, branch.out)) return [];
+
   for (const path of ownerPaths) {
     const file = join(root, path);
-    if (!lstatSync(file, {throwIfNoEntry: false})) continue;
-    if (realpathSync(file) !== file || !lstatSync(file).isFile()) return [];
-    const bytes = readFileSync(file);
-    if (sha256Hex(bytes) !== review.codeowners_sha256) return [];
-    const commit = String(review.approved_commit_sha);
-    if (gitWorktree(root).root !== root) return [];
-    if (!git(root, ['--no-replace-objects', 'merge-base', '--is-ancestor', commit, 'HEAD']).ok) return [];
-    const atCommit = ownerPaths.find(candidate =>
-      git(root, ['--no-replace-objects', 'cat-file', '-e', commit + ':' + candidate]).ok);
-    if (atCommit !== path || !execFileSync('git', ['--no-replace-objects', 'show', commit + ':' + path], {cwd:root}).equals(bytes)) return [];
-    let owners: string[] = [];
-    for (const line of bytes.toString('utf8').split(/\r?\n/)) {
-      const [pattern, ...handles] = line.split('#')[0].trim().split(/\s+/);
-      if (matchesWaiverPath(pattern)) owners = handles.map(handle => handle.toLowerCase());
-    }
-    return owners; // GitHub uses the first CODEOWNERS file, and the last matching rule within it.
+    const stat = lstatSync(file, {throwIfNoEntry: false});
+    if (stat && (!stat.isFile() || realpathSync(file) !== file)) return [];
   }
-  return [];
+  // Resolve precedence, file type and ownership from the signed base tree.
+  const entries = run('ls-tree', base, '--', ...ownerPaths).out.split('\n');
+  const policy = ownerPaths.map(path => entries.find(row => row.endsWith('\t' + path))).find(Boolean);
+  if (!policy || !/^100(?:644|755) blob /.test(policy)) return [];
+  const path = policy.split('\t')[1];
+  const bytes = execFileSync('git', ['--no-replace-objects', 'show', base + ':' + path], {cwd:root});
+  if (sha256Hex(bytes) !== review.codeowners_sha256) return [];
+  let owners: string[] = [];
+  for (const line of bytes.toString('utf8').split(/\r?\n/)) {
+    const [pattern, ...handles] = line.split('#')[0].trim().split(/\s+/);
+    if (matchesWaiverPath(pattern)) owners = handles.map(handle => handle.toLowerCase());
+  }
+  return owners;
 }
 
 /** Inline reviews can be transported alongside the waiver as {waiver, approval}. */
@@ -83,11 +90,11 @@ export function hasWaiverReview(repoRoot: string, entry: JsonObject, inlineRevie
         !isId(protection.required_approving_review_count)) return false;
     if (!review || review.mechanism !== 'github-pr-review' || review.verified !== true ||
         !isId(review.pr_number) || !isId(review.review_id) || githubApprover(review.approver) !== approver ||
-        typeof review.approved_commit_sha !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(review.approved_commit_sha) ||
+        ![review.base_commit_sha, review.approved_commit_sha].every(sha => typeof sha === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) ||
         review.waivers_sha256 !== digest) return false;
-    if (['pr_number', 'review_id', 'approved_commit_sha'].some(key => entry[key] !== undefined && entry[key] !== review[key])) return false;
+    if (['pr_number', 'review_id', 'base_commit_sha', 'approved_commit_sha'].some(key => entry[key] !== undefined && entry[key] !== review[key])) return false;
     const teams: unknown[] = Array.isArray(review.approver_teams) ? review.approver_teams : [];
-    const owners = ownersOfWaivers(root, review);
+    const owners = ownersOfWaivers(root, review, target);
     return owners.includes(approver) || teams.some(team => typeof team === 'string' &&
       /^@[a-z\d-]+\/[a-z\d-]+$/i.test(team) && owners.includes(team.toLowerCase()));
   } catch { return false; }

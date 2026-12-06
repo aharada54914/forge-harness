@@ -1,10 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
-import { acceptanceCommand, calibrationPath, calibrationReceipt, mutationCatalog, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
+import { acceptanceCommand, calibrationPath, calibrationReceipt, mutationResults, mutationCatalog, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
+import { copyWorkingInputs } from '../../src/ledger/quality-evidence.ts';
+import { computeInputContentDigests, worktreeFingerprint } from '../../src/ledger/worktree-digest.ts';
 import { runSandboxedCommand, tokenize } from '../../src/packs/support.ts';
 import { sha256Hex } from '../../src/pure/jcs.ts';
 import { randomUUID } from 'node:crypto';
@@ -102,9 +104,12 @@ async function plant(m: Mutant): Promise<Omit<MutationTrial, 'id' | 'baseline_ou
 
 try {
   // Only the private copy is changed. Each child imports new module instances, including for the baseline.
-  const skipped = new Set(['.git', '.forge', 'changes']);
-  cpSync(project, cwd, { recursive: true, verbatimSymlinks: true,
-    filter: source => !skipped.has(relative(project, source).split(sep)[0]) && !relative(project,source).split(sep).some(part => part.startsWith('.env')) });
+  const persist = values['write-receipt'] || values.out;
+  if (values['write-receipt'] && !values.out) mkdirSync(join(project,'.forge/evidence'), {recursive:true});
+  const original = persist ? worktreeFingerprint(project,true) : undefined;
+  copyWorkingInputs(project,cwd);
+  const inputs = computeInputContentDigests(cwd);
+  assert.deepEqual(inputs,computeInputContentDigests(project),'private calibration inputs differ from project');
   const results: MutationTrial[] = [];
   for (const m of catalog) {
     // The Harness package runs this calibrator as its final npm test step. Its clean
@@ -118,9 +123,15 @@ try {
     assert.ok(baseline.code === 0 && clean, 'Baseline failed for ' + m.id + '\n' + baseline.output);
     results.push({ id: m.id, baseline_output_sha256: sha256Hex(baseline.output), ...await plant(m) });
   }
-  const receipt = calibrationReceipt(cwd, results, new Map(), harness, project === realpathSync(harness));
-  assert.deepEqual(receipt, calibrationReceipt(project, results, new Map(), harness), 'gate inputs changed during calibration');
-  if (values['write-receipt'] || values.out) {
+  assert.deepEqual(computeInputContentDigests(cwd),inputs,'mutation trials changed the private inputs');
+  assert.deepEqual(computeInputContentDigests(project),inputs,'project inputs changed during calibration');
+  const measured = mutationResults(cwd,results,harness,project === realpathSync(harness));
+  assert.deepEqual(measured,mutationResults(project,results,harness),'gate inputs changed during calibration');
+  let receipt: typeof measured = measured;
+  if (original) {
+    const final = worktreeFingerprint(project,true);
+    assert.deepEqual(final,original,'project revision changed during calibration');
+    receipt = calibrationReceipt(project,results,harness,final);
     const requested = values.out ? resolve(values.out) : join(project, '.forge/evidence/gate-calibration.json');
     mkdirSync(dirname(requested), { recursive: true });
     const file = join(realpathSync(dirname(requested)), basename(requested));

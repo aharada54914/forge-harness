@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -197,7 +197,7 @@ try {
   assert.equal(implementing.state,'IMPLEMENTING');
   // The implementation provider sees only a synthetic pricing question in an empty project.
   const authorDir = join(home,'author');
-  mkdirSync(authorDir);
+  mkdirSync(authorDir, {mode:0o555});
   const author = spawnSync('agy',['--sandbox','--mode','plan','--disable-slash-commands','--model',source.implementation_model,
     '--print-timeout','120s','--output-format','json','--print',source.prompt],{cwd:authorDir,encoding:'utf8',timeout:135_000,maxBuffer:1<<20});
   assert.equal(author.status,0,author.error?.message ?? author.stderr.slice(-800));
@@ -205,10 +205,9 @@ try {
   assert.equal(implementation.result.status,'SUCCESS');
   assert.ok(implementation.result.conversation_id);
   put('changes/'+change+'/author-session.json',author.stdout);
-  const statements = implementation.result.response.split(/\r?\n/).map((line:string) => line.trim())
-    .filter((line:string) => /^return (?:sum|line\.unitPriceCents|line\.quantity|[ *+()])+;$/.test(line));
-  assert.equal(statements.length,1,'Expected exactly one pricing return statement from the author');
-  const repair = statements[0];
+  assert.deepEqual(readdirSync(authorDir), [], 'The author must leave its workspace empty');
+  const repair = implementation.result.response.trim();
+  assert.match(repair, /^return (?:sum|line\.unitPriceCents|line\.quantity|[ *+()])+;$/, 'Expected only the pricing return statement');
   const proposed = bug.replace('return sum + line.unitPriceCents;',repair);
   assert.notEqual(proposed,bug);
   put('experiments/repair.mjs', [

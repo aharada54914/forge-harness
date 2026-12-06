@@ -130,6 +130,21 @@
       "format": "date-time",
       "description": "Timestamp at which the approved apply was authorized/started against the exact provider_change_ref (`aws cloudformation execute-change-set` / same-template-hash `az deployment ... create`). Required for applied-phase apply receipts."
     },
+    "completed_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Time at which successful deployment completion was confirmed."
+    },
+    "provider_resource_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The deployed stack or deployment ID returned by the provider."
+    },
+    "provider_resource_ids": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
     "ci_run_id": {
       "type": "string",
       "minLength": 1
@@ -340,6 +355,13 @@
           "applied_at"
         ]
       }
+    },
+    {
+      "if": {
+        "required": ["cloud_state"],
+        "properties": { "cloud_state": { "const": "APPLIED" } }
+      },
+      "then": { "required": ["provider_resource_id", "provider_resource_ids", "completed_at"] }
     },
     {
       "$comment": "Terminal failure states must explain themselves.",

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { inVerificationCopy } from '../../src/ledger/quality-evidence.ts';
+import { worktreeFingerprint } from '../../src/ledger/worktree-digest.ts';
+import { runSandboxedCommand } from '../../src/packs/support.ts';
 import { harness, put, tempRepo } from './fixtures.ts';
 
 test('linked worktree verification refuses an acceptance check that changes its private dependency copy', { skip: process.platform === 'win32' }, t => {
@@ -30,12 +33,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { version } from '../src/formatter.mjs';
 test('formatter version', () => assert.equal(version, 1));
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 test('load the installed formatter', () => {
   const path = ${JSON.stringify(dep)};
   const mode = readFileSync(path, 'utf8');
-  if (mode === 'rewrite') writeFileSync(path, 'modified in the verification copy');
-  else assert.equal(mode, 'stable');
+  if (mode === 'rewrite') {
+    if (existsSync('.git/HEAD')) writeFileSync(path, 'modified in the verification copy');
+  } else assert.equal(mode, 'stable');
 });
 `);
   put(main, '.gitignore', 'node_modules/\n.forge/run/\n.forge/cache/\n.forge/evidence/\n');
@@ -53,8 +57,10 @@ test('load the installed formatter', () => {
   assert.equal(forge(verify).status, 'PASS');
   assert.equal(forge(verify).cached_test_execution, true);
 
-  // Changing an ignored workspace dependency invalidates the previous proof and runs the check again.
+  // A changed dependency first invalidates calibration. After recalibration the check writes in its private Git copy.
   put(linked, dep, 'rewrite');
+  assert.equal(forge(verify, 2).code, 'UNCALIBRATED_GATE');
+  forge(['gate-calibration']);
   const refused = forge(verify, 2);
   assert.equal(refused.failed_gate_id, 'verification');
   assert.equal(refused.cached_test_execution, false);
@@ -63,4 +69,61 @@ test('load the installed formatter', () => {
   assert.equal(readFileSync(join(linked, dep), 'utf8'), 'rewrite');
   const persisted = JSON.parse(readFileSync(join(linked, 'changes/CHG-001/evidence/verify.json'), 'utf8'));
   assert.equal(persisted.status, 'FAIL');
+});
+
+
+test('verification copies relocate absolute workspace links and enforce the fingerprinted input scope', async t => {
+  const root = join(realpathSync(tempRepo(t)), 'project.1 [orders]');
+  mkdirSync(root);
+  const git = (...args: string[]) => execFileSync('git', ['-C',root,...args]);
+  git('init','-qb','main');
+  put(root, 'packages/pkg/index.mjs', 'export default 1');
+  git('add','packages');
+  git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','Package');
+  const head = git('rev-parse','HEAD').toString().trim();
+  mkdirSync(join(root,'node_modules/@scope'),{recursive:true});
+  const depLink = join(root,'node_modules/@scope/pkg');
+  symlinkSync(join(root,'packages/pkg'), depLink);
+  symlinkSync(join(root,'packages/pkg/index.mjs'), join(root,'entry'));
+  const hidden = [
+    'packages/pkg/.git/private', 'packages/pkg/.DS_Store',
+    'node_modules/module/.git', 'node_modules/module/.DS_Store', 'node_modules/module/.env.test',
+    '.forge/evidence/gate-calibration.json', '.forge/cache/cached', '.forge/bin/tool', '.forge/run/worker', '.forge/staged-plugins/pkg',
+    'changes/CHG-098/evidence/result', 'changes/CHG-098/.epochs/epoch',
+  ];
+  for (const file of hidden) put(root,file,'fixture');
+  const snapshot = worktreeFingerprint(root,true);
+  for (const file of hidden) put(root,file,'excluded');
+  assert.deepEqual(worktreeFingerprint(root,true), snapshot);
+  await inVerificationCopy(root, head, async cwd => {
+    const copy = realpathSync(cwd);
+    assert.deepEqual(worktreeFingerprint(copy,true), snapshot);
+    assert.equal(readlinkSync(join(copy,'node_modules/@scope/pkg')), '../../packages/pkg');
+    assert.equal(realpathSync(join(copy,'node_modules/@scope/pkg')), join(copy,'packages/pkg'));
+    assert.equal(realpathSync(join(copy,'entry')), join(copy,'packages/pkg/index.mjs'));
+    for (const file of hidden) assert.equal(existsSync(join(copy,file)),false,file);
+  });
+  rmSync(depLink);
+  symlinkSync('../../packages/pkg',depLink);
+  assert.deepEqual(worktreeFingerprint(root,true),snapshot);
+  put(root, 'packages/pkg/index.mjs', 'export default 2');
+  const edited = worktreeFingerprint(root,true);
+  assert.notEqual(edited.digest, snapshot.digest);
+  assert.notEqual(edited.dependencyDigest, snapshot.dependencyDigest);
+  if (process.platform === 'darwin') {
+    const check = 'for file do if cat "$file" >/dev/null 2>&1; then echo "$file"; exit 1; fi; done; cat packages/pkg/index.mjs';
+    const result = await runSandboxedCommand(['/bin/sh','-c',check,'check',...hidden,'.git/HEAD'], {
+      cwd:root, isolatedInputs:true, readOnlyWorktree:true,
+    });
+    assert.equal(result.exitCode,0,result.stderr + result.stdout);
+    assert.equal(result.stdout,'export default 2');
+  }
+  const outside = realpathSync(tempRepo(t));
+  symlinkSync(outside,join(root,'outside'));
+  assert.throws(() => worktreeFingerprint(root,true), {code:'EXTERNAL_WORKTREE_SYMLINK'});
+  await assert.rejects(inVerificationCopy(root,head,async () => {}), {code:'EXTERNAL_WORKTREE_SYMLINK'});
+  rmSync(join(root,'outside'));
+  symlinkSync(outside,join(root,'node_modules/outside'));
+  assert.throws(() => worktreeFingerprint(root,true), {code:'EXTERNAL_DEPENDENCY_DIRECTORY'});
+  await assert.rejects(inVerificationCopy(root,head,async () => {}), {code:'EXTERNAL_DEPENDENCY_DIRECTORY'});
 });

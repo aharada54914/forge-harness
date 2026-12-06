@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, lstatSync, readdirSync, readlinkSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, lstatSync, readdirSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { ForgeError, type WorkflowRun, type WorkflowState } from '../contracts.ts';
 import { git, gitHead, readYamlFile, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { requiredGateReceipts } from '../pure/transitions.ts';
-import { computeDependencyDigest, excludedWorktreeInput, computeWorktreeStateDigest } from './worktree-digest.ts';
+import { computeDependencyDigest, excludedWorktreeInput, inputSymlinkTarget, computeWorktreeStateDigest } from './worktree-digest.ts';
 import { verifiedCalibration } from './gate-calibration.ts';
 import { modelFamily } from '../pure/model-family.ts';
 
@@ -107,22 +107,45 @@ export function requireIndependentEvaluations(root: string, run: WorkflowRun) {
   }
 }
 
-// Install private copies at their original workspace paths so Node resolves the same packages.
-function copyInstalledDependencies(root: string, cwd: string, prefix = '') {
-  for (const entry of readdirSync(join(root,prefix), {withFileTypes:true})) {
-    const rel = join(prefix,entry.name);
-    if (entry.name === 'node_modules') {
-      if (!entry.isDirectory()) blocked('EXTERNAL_DEPENDENCY_DIRECTORY',rel);
-      const from = join(root,rel), to = join(cwd,rel);
-      if (existsSync(dirname(to)) && !existsSync(to)) {
-        if (realpathSync(dirname(to)) !== resolve(realpathSync(cwd),relative(cwd,dirname(to)))) blocked('EXTERNAL_DEPENDENCY_DIRECTORY',rel);
-        cpSync(from,to,{recursive:true,verbatimSymlinks:true,
-          filter: file => !relative(from,file).split(sep).some(part => part.startsWith('.env'))});
+/** Copy only inputs in the fingerprint, relocating every alias to its canonical target in this copy. */
+export function copyWorkingInputs(root: string, copyRoot: string, installedOnly = false) {
+  root = realpathSync(root);
+  copyRoot = realpathSync(copyRoot);
+  function copy(prefix: string, copying: boolean) {
+    for (const entry of readdirSync(join(root, prefix), {withFileTypes:true})) {
+      const rel = join(prefix, entry.name);
+      if (excludedWorktreeInput(rel)) continue;
+      const input = join(root, rel), out = join(copyRoot, rel);
+      const install = copying || entry.name === 'node_modules';
+      if (!install) {
+        if (entry.isDirectory() && existsSync(out)) {
+          if (realpathSync(out) !== out) blocked('EXTERNAL_DEPENDENCY_DIRECTORY', rel);
+          copy(rel, false);
+        }
+        continue;
       }
-    } else if (entry.isDirectory() && !entry.name.startsWith('.env') && !excludedWorktreeInput(rel,entry.name)) {
-      copyInstalledDependencies(root,cwd,rel);
+      if (entry.isDirectory()) {
+        if (!existsSync(out)) mkdirSync(out, {mode:0o700});
+        else if (!lstatSync(out).isDirectory()) blocked('UNSUPPORTED_WORKTREE_ENTRY', rel);
+        copy(rel, true);
+        chmodSync(out, lstatSync(input).mode & 0o777);
+      } else {
+        const prior = lstatSync(out, {throwIfNoEntry:false});
+        if (prior) {
+          // A detached evaluation checkout can already own tracked package files.
+          if (installedOnly && prior.isFile() && entry.isFile()) continue;
+          if (installedOnly && prior.isSymbolicLink() && entry.isSymbolicLink()) rmSync(out);
+          else blocked('VERIFICATION_COPY_COLLISION', rel);
+        }
+        if (entry.isFile()) copyFileSync(input, out);
+        else if (entry.isSymbolicLink()) {
+          const target = join(copyRoot, inputSymlinkTarget(root, rel));
+          symlinkSync(relative(dirname(out), target) || '.', out);
+        } else blocked('UNSUPPORTED_WORKTREE_ENTRY', rel);
+      }
     }
   }
+  copy('', !installedOnly);
 }
 
 /** The checkout owns its index, refs and object database. Checks cannot write to the source repository. */
@@ -142,7 +165,7 @@ export async function inCheckCheckout<T>(root: string, head: string, files: Set<
       if (!existsSync(dest)) { mkdirSync(dirname(dest), {recursive:true}); writeFileSync(dest,readFileSync(file)); }
       if (sha256File(dest) !== sha256File(file)) blocked('REVIEW_INPUTS_CHANGED', relative(root,file));
     }
-    copyInstalledDependencies(root,cwd);
+    copyWorkingInputs(root,cwd,true);
     return await fn(cwd);
   } finally { rmSync(temp, {recursive:true,force:true}); }
 }
@@ -176,21 +199,6 @@ function verificationGit(root: string, cwd: string, head: string) {
   }
   writeFileSync(join(dest,'objects/info/alternates'),objects+'\n');
   return [objects];
-}
-
-function copyWorkingInputs(from: string, to: string, prefix = '', insideModules = false) {
-  for (const entry of readdirSync(from,{withFileTypes:true})) {
-    const name = entry.name, rel = prefix + name;
-    if (name.startsWith('.env') || !insideModules && name !== 'node_modules' && excludedWorktreeInput(rel,name)) continue;
-    const input = join(from,name), out = join(to,name);
-    if (entry.isDirectory()) {
-      mkdirSync(out,{mode:0o700});
-      copyWorkingInputs(input,out,rel+'/',insideModules || name === 'node_modules');
-      chmodSync(out,lstatSync(input).mode & 0o777);
-    } else if (entry.isFile()) copyFileSync(input,out);
-    else if (entry.isSymbolicLink()) symlinkSync(readlinkSync(input),out);
-    else blocked('UNSUPPORTED_WORKTREE_ENTRY',rel);
-  }
 }
 
 /** Give tests a writable copy of the current inputs, including unstaged edits and deletions. */

@@ -1,7 +1,7 @@
 {
   "project": "/private/tmp/forge-pilot-order-app",
-  "previous_project": "/tmp/forge-pilot-order-app.previous-2mofEK",
-  "started_at": "2026-12-06T04:19:19.917Z",
+  "previous_project": "/tmp/forge-pilot-order-app.previous-482Swq",
+  "started_at": "2026-12-06T04:48:35.239Z",
   "steps": [
     {
       "argv": [
@@ -541,7 +541,7 @@
         "show",
         "-s",
         "--format=%P",
-        "4c69cb8797e38fa8e9f0b6ca1428be2a9cc19e12"
+        "f57c02bd813797e31dedf135d47a20755e8ce1ef"
       ],
       "status": 0
     },
@@ -553,7 +553,7 @@
         "--resume",
         "CHG-001",
         "--merged-sha",
-        "4c69cb8797e38fa8e9f0b6ca1428be2a9cc19e12",
+        "f57c02bd813797e31dedf135d47a20755e8ce1ef",
         "--target-branch",
         "main",
         "--json"
@@ -697,9 +697,9 @@
   "expand_migration": "db/migrations/001_expand_orders.sql",
   "spec_review": {
     "phase": "spec",
-    "head_sha": "190cf92b6ab68335b46e1bb086c3c85ad18c3c2a",
-    "review_inputs_sha256": "a38b53a136c839d72af4082bd945c143c748faea7f070e9fccd6b0b10785e904",
-    "worktree_digest": "7d59c33ea6c4f5902d39efa91acb34acddc27a331af181780932f669b54ccb04",
+    "head_sha": "0cf299369b8531d3573560500d9dfc2fbc6293f4",
+    "review_inputs_sha256": "8c47b71554e7f524fb2ada0aa986b9506439514616916e309b401962fa7c36c3",
+    "worktree_digest": "267f1a6ac81e0e88793bb58c088dbdfee5f6b37bca1e527384a8f4439b9e1ce2",
     "author_model_id": "claude-opus-5-5-high",
     "author_model_family": "anthropic",
     "sandbox": {
@@ -721,17 +721,17 @@
           "P5": "PASS",
           "P6": "PASS"
         },
-        "rationale": "The pricing specification defines requirements, numeric boundaries, error behavior, scope and API compatibility. The proposed repair is consistent with the existing implementation and ordering domain invariants. Tests cover multi-unit pricing, invalid inputs, empty orders, backward compatibility and arithmetic overflow. The exit predicate provides an executable verification command, and change.yaml records a rollback plan. The baseline undercharge is intentional at the specification phase. No unresolved obligation prevents implementation.",
-        "review_inputs_sha256": "a38b53a136c839d72af4082bd945c143c748faea7f070e9fccd6b0b10785e904",
-        "evaluator_id": "01a24993-f5ea-7201-98c6-6e7e51a1beec",
+        "rationale": "実装準備は整っている。P1: pricing-spec.json に要件、入力制約、例外、互換性が明記されている。P2: totalCents の公開APIおよび変更範囲と整合する。P3: test/order.test.ts は複数量、無効入力、互換性、整数オーバーフローを検証する。P4: src/order.ts の既存構造で修正可能であり、実行コマンドも定義済み。P5: 安全整数制約とロールバック計画が明確である。P6: domain/domain.yaml の数量不変条件と整合し、実装を妨げる未解決事項はない。仕様フェーズのため、既存の過少請求バグおよび実装差分・テスト実行結果の未提示は不合格理由としない。",
+        "review_inputs_sha256": "8c47b71554e7f524fb2ada0aa986b9506439514616916e309b401962fa7c36c3",
+        "evaluator_id": "01a249ae-bee1-7f00-807b-19d629416229",
         "model_id": "gpt-6.2-sol",
         "model_family": "openai",
         "author_model_family": "anthropic",
         "provider_cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-        "request_sha256": "0081f91fe3e2e76c3d30cc6f492ab0fc2ceb9ab2b89b306ae8996ab2d72ce88d",
-        "session_sha256": "c26afaf438c2db8ee6b908adf16f8c15bda90a08719310560000183110d0b2a9",
-        "digest_before": "a770a87ddbaac6f8dc8833f6e11a9b388d63c702ac5853aa000cae82ce17dc4a",
-        "digest_after": "a770a87ddbaac6f8dc8833f6e11a9b388d63c702ac5853aa000cae82ce17dc4a"
+        "request_sha256": "cb6325766fb14c263e636c8124a7abe9ed1560607078cd11f0beab836801df4c",
+        "session_sha256": "f417f001e93b1ed0588e6eab5ad4c8ef41a1bde11e7ee453a569b78c82096114",
+        "digest_before": "70d5ce6f38b5faf1f3eee9ed259f986dea0f9c4ea9ce212198c121d7eaf85f87",
+        "digest_after": "70d5ce6f38b5faf1f3eee9ed259f986dea0f9c4ea9ce212198c121d7eaf85f87"
       },
       {
         "role": "spec-reviewer-b",
@@ -744,31 +744,31 @@
           "P5": "PASS",
           "P6": "PASS"
         },
-        "rationale": "P1: pricing-spec.jsonで計算要件・入力制約・例外・適用範囲が明確。P2: totalCentsの公開APIと既存互換性を維持可能。P3: order.test.tsは複数数量、正常値、不正値、整数範囲超過を網羅し、exit-predicate.jsonに検証コマンドが定義済み。P4: src/order.tsの局所的な計算修正で実現可能。P5: change.yamlに影響範囲とロールバック手順が明記されている。P6: domain.yamlの数量不変条件と仕様は整合し、実装を妨げる未解決事項はない。仕様段階のため、既知の過少請求不具合、差分の不存在、テスト未実行は不合格理由としない。",
-        "review_inputs_sha256": "a38b53a136c839d72af4082bd945c143c748faea7f070e9fccd6b0b10785e904",
-        "evaluator_id": "01a24994-1488-7dd1-bab4-e418bbae7ba9",
+        "rationale": "P1: pricing-spec.jsonで計算要件、入力制約、互換性、対象範囲が明確。P2: src/order.tsの既存APIと入力検証を維持した修正が可能。P3: test/order.test.tsは複数量、不正入力、境界条件、整数オーバーフローを網羅。P4: 修正範囲が限定され、exit-predicate.jsonに検証コマンドが定義済み。P5: 安全整数制約とchange.yamlのロールバック計画が明確。P6: Verified-Lockedのdomain/domain.yamlに定義された数量不変条件と整合し、実装を妨げる未解決事項はない。仕様審査段階のため、意図的なベースラインの欠陥および未実施の修正は不合格理由としない。",
+        "review_inputs_sha256": "8c47b71554e7f524fb2ada0aa986b9506439514616916e309b401962fa7c36c3",
+        "evaluator_id": "01a249ae-e666-7b81-b3ba-49d726189a56",
         "model_id": "gpt-6.2-sol",
         "model_family": "openai",
         "author_model_family": "anthropic",
         "provider_cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-        "request_sha256": "7da33c643cc41b1619c8b4147fd93bc10f4e5cc17f4502ac6e05ba4298936613",
-        "session_sha256": "c6d915d1daf0222c66ffd6bcbe7a855d0da074ea8ef225c0c548b47e9435bf90",
-        "digest_before": "32ea4e2bea9288e7083b4d7f0f30725fac869d037cd91a4ae58bf926e39914b1",
-        "digest_after": "32ea4e2bea9288e7083b4d7f0f30725fac869d037cd91a4ae58bf926e39914b1"
+        "request_sha256": "dbe146e72cad037a4e02ca6abf5e69083cc081ccfd44ae5dfde070099c3e7076",
+        "session_sha256": "e77f4e059607daeaaebb3695beb22fbda654d32c585ce9fce017d2d96b6b78e7",
+        "digest_before": "f500ba7c5c4bf2073badc23a7233284e0f9ed8185311bb23479404ee4f65d932",
+        "digest_after": "f500ba7c5c4bf2073badc23a7233284e0f9ed8185311bb23479404ee4f65d932"
       }
     ],
     "source_command": "eval",
     "change_id": "CHG-001",
-    "run_id": "run-6411c257-754b-4530-82dd-57bb87cb77d7",
+    "run_id": "run-dfac2999-9e9f-48e8-9831-b278b4ee12c0",
     "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-    "evidence_sha256": "d36c6d36d1b53e43fcf316ec840691e0bd303958f9b7eacd12b430b8eb239840"
+    "evidence_sha256": "648e1d7aae699f25981894432f640dd04afac22c15a6dd6e1aad17e757667a2e"
   },
   "calibration": {
     "source_command": "gate-calibration",
     "status": "PASS",
     "killed": 2,
     "total_valid_mutants": 2,
-    "runner_sha256": "2210bde70a711fe50adaba3b4ae8feb9567397513515f67a7e2e7f7dc67ac8b3",
+    "runner_sha256": "e0bce23af9721ba1cf84ab12d58388c830db078ccb50ad6f20d413dd89137e3a",
     "gates": [
       {
         "gate_id": "order-pricing",
@@ -780,34 +780,36 @@
         "test_sha256": "0ccf94a6a67af11a0cd795c422629e173acf11dda6052bc3f1345e6266aa0142",
         "killed": 2,
         "total": 2,
-        "mutation_proof_sha256": "ce368089e99600beabcc9c72715aa15a35cda3c38a8d18d802f032e1cb8c9467"
+        "mutation_proof_sha256": "4ab9c69e020ed7721de74fae25242bb496dd1ed3f809af1c27ee957c58d35849"
       }
     ],
     "trials": [
       {
         "id": "accept-zero-quantity",
-        "baseline_output_sha256": "e0ec593e1184366e86aed626f97d47bb49dce3855aae72aa4f5881e5ff7eab90",
+        "baseline_output_sha256": "c2db03836c2bac16bf3ac0a1a43d2ed6bb1ecb2502216ffa35437343116589a9",
         "executed_command": "npm test",
         "classification": "KILLED",
         "exit": 1,
-        "mutant_output_sha256": "137920598d265a16e62d819fb3bf437e4801dc195c2c994be48b8643c28198b3"
+        "mutant_output_sha256": "b290293cee09434291082e59d9bac8ee2c223f7ab65009ec019654302035ed4d"
       },
       {
         "id": "seeded-order-total",
-        "baseline_output_sha256": "8f4fba25e1a8ec74dae60579920f4ff644ba2453e7e3048a42e64c8a4db3760d",
+        "baseline_output_sha256": "84099dc278469b7a086353e9a8463e808959d3cc8ba35e707fe4ad25fce15c79",
         "executed_command": "node --test test/order.test.ts",
         "classification": "KILLED",
         "exit": 1,
-        "mutant_output_sha256": "5eab7a0e90061ff6ef41caf54f40291e8d06fa7d4f12321393c519c57be3ebfc"
+        "mutant_output_sha256": "7e5f077cc1beb5adb008265b828165543ea96f7555c60f550752155d5f62bf42"
       },
       {
         "id": "order-syntax-control",
-        "baseline_output_sha256": "af27d2fc55125d624fd65d4cdb9f9504ade60629d6fd3667a447794782001c3e",
+        "baseline_output_sha256": "c46f1b79751855c400d18c1504b7beeb2275f94a97a1b66ae312e37e4ebb4a6d",
         "classification": "INVALID_MUTANT",
         "exit": 1,
-        "mutant_output_sha256": "7b4bc557b1347c289856e62e0ee337b01f5946c3050bc1f9486bd2dfa1e07179"
+        "mutant_output_sha256": "ffb73e25e08303095a4f89eb7609a3107caed482a97acb1ccc8ed6aa2ad6f21d"
       }
     ],
+    "worktree_digest": "a7d774fc5696d57b287661ac729385cf40e6e9881cc5f838b6afb36de7e0f42e",
+    "dependency_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "semantic": 2,
     "sensitivity": 1
   },
@@ -850,8 +852,8 @@
           "source_command": "diagnose",
           "status": "PASS",
           "exit_code": 0,
-          "timestamp": "2026-12-06T04:19:55Z",
-          "git_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
+          "timestamp": "2026-12-06T04:49:16Z",
+          "git_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
           "findings": [],
           "duration_ms": 5,
           "secrets_scrubbed": true
@@ -869,8 +871,8 @@
         "detail": {
           "command": "node --test test/order.test.ts",
           "exit_code": 0,
-          "stdout_sha256": "099f2f7268897a3343ac0ee9bcede5ca574db16b3eb0c2f8e15ebb5d23b8a120",
-          "output_sha256": "db614a63c13191091bd567de1c8dca62be53e85109d9dd83ce98e28b35b7aba4"
+          "stdout_sha256": "a3e407d34f846ed5eda98f4b2258eb64a22125d0734161ef70570267a0b38bb6",
+          "output_sha256": "e6ff7239a1d16c7bb654e9832334f4ce9cb9d907daf22d093ff3d9da93e09283"
         }
       },
       {
@@ -880,30 +882,30 @@
         "detail": {
           "command": "npm test",
           "exit_code": 0,
-          "stdout_sha256": "2cef51e3b102aaab1902a0361a06f2f96a51671d9573e83294ec3b4128ad6804",
-          "output_sha256": "796b1fd1a3e3b32ba7dccfc428c83322b40a16c061eae7616423405ed1ec8b5d"
+          "stdout_sha256": "5928c67e9ec0def443c60bce169e27c89ad9ca0c72d1dfd4f6962b18e00f2b6e",
+          "output_sha256": "8f3620a0c119e401b215ed8d4330623e42ba923b318a989d0a9bee4d3263dac0"
         }
       }
     ],
     "code": "VERIFIED",
     "cached_test_execution": false,
     "exit_predicate_sha256": "9bd5694045959c4bcc40b87782b1dd9a7f372e27ed9a42c1088d6a6b44fa9b4d",
-    "gate_calibration_sha256": "240aba816977f563851142280f5b504321e70d80d6c6dd467dc957ab9a3d7dfc",
+    "gate_calibration_sha256": "82d04fc60fc4d03e993dd9815cdbf56b0d0e48e6bb367b80feb8a2bb09fb6666",
     "gate_calibration_verified": true,
-    "head_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
-    "worktree_digest": "b5b96fe1895f1bdcde474c9a00264b3eeb3be0068b0e2663c956f70fcf3ffbd3",
+    "head_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
+    "worktree_digest": "a7d774fc5696d57b287661ac729385cf40e6e9881cc5f838b6afb36de7e0f42e",
     "dependency_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "source_command": "verify",
     "change_id": "CHG-001",
-    "run_id": "run-6411c257-754b-4530-82dd-57bb87cb77d7",
+    "run_id": "run-dfac2999-9e9f-48e8-9831-b278b4ee12c0",
     "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-    "evidence_sha256": "fa949ac106ae70ff35c95b57b82b6ea40a88a02589ced245a7bc9c10d70aeb1b"
+    "evidence_sha256": "1d6683dc12e47218eafe7980289a9e90d6674bbc6460a26fac2f068b72485c15"
   },
   "gate_review": {
     "phase": "gate",
-    "head_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
-    "review_inputs_sha256": "ed251fad4634f9064e30b296b36cc7dce4a76ac3c8ba18ccf2e866449a17bdbe",
-    "worktree_digest": "b5b96fe1895f1bdcde474c9a00264b3eeb3be0068b0e2663c956f70fcf3ffbd3",
+    "head_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
+    "review_inputs_sha256": "3ddbfd50ed05059c736c6cb38e99151012ef91d75fe1d6f56c7253f94ca7ac1c",
+    "worktree_digest": "a7d774fc5696d57b287661ac729385cf40e6e9881cc5f838b6afb36de7e0f42e",
     "author_model_id": "claude-opus-5-5-high",
     "author_model_family": "anthropic",
     "sandbox": {
@@ -924,17 +926,17 @@
           "G4": "PASS",
           "G5": "PASS"
         },
-        "rationale": "G1: 指定の受入テストとnpm testがキャッシュなしで実行され、終了コード0。ゲート校正も検証済み。G2: 差分はsrc/order.tsの数量乗算追加のみで、変更範囲に適合。G3: 空注文、価格ゼロ、数量1の互換性をテストで確認。G4: 不正な入力値と安全整数範囲を超える合計の拒否を実装・テストで確認。G5: 公開APIを維持した最小限かつ明瞭な修正であり、保守性を損なわない。",
-        "review_inputs_sha256": "ed251fad4634f9064e30b296b36cc7dce4a76ac3c8ba18ccf2e866449a17bdbe",
-        "evaluator_id": "01a24994-77e9-7990-952a-b6446a941637",
+        "rationale": "G1: 指定の受入テストとnpm testは非キャッシュ実行で終了コード0、ゲート校正も検証済み。G2: diffはsrc/order.tsの数量乗算処理1行のみで変更範囲内。G3: 空注文・数量1・価格0の互換性をテストで確認済み。G4: 不正数量、不正価格、安全整数範囲の超過をRangeErrorで拒否する実装とテストを確認。G5: 公開APIを維持した最小限かつ明瞭な修正であり、manifest・comments・domainの検証も成功している。",
+        "review_inputs_sha256": "3ddbfd50ed05059c736c6cb38e99151012ef91d75fe1d6f56c7253f94ca7ac1c",
+        "evaluator_id": "01a249af-5636-7a41-819e-f14329507eb4",
         "model_id": "gpt-6.2-sol",
         "model_family": "openai",
         "author_model_family": "anthropic",
         "provider_cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-        "request_sha256": "ebe1b7419b0428bf4e34a661ff26b40cce36c78653eb9a10f293e08f8e259a37",
-        "session_sha256": "41870af9196fdd8ce9d62f06cc59fa1a4de3b4cebb43545b89bf794db1ec1699",
-        "digest_before": "0973b445c9f09b075f1ab50cd6a8fa0d9287d958f8129bbdb231aff3aad90408",
-        "digest_after": "0973b445c9f09b075f1ab50cd6a8fa0d9287d958f8129bbdb231aff3aad90408"
+        "request_sha256": "7460f3e6148031e5e492994062bc73984a6b42c714701552e8d920d451ee6285",
+        "session_sha256": "c7ec9d02e2e6cab850b49512826e119d01da760752edb4ce807b58e87ab1cfac",
+        "digest_before": "589cf20601c0b847187bd2760d1274fd7ec8d789b128001f765b86eb830bfe2d",
+        "digest_after": "589cf20601c0b847187bd2760d1274fd7ec8d789b128001f765b86eb830bfe2d"
       },
       {
         "role": "gate-evaluator-b",
@@ -946,24 +948,24 @@
           "G4": "PASS",
           "G5": "PASS"
         },
-        "rationale": "G1: 指定の受入テストとnpm testがキャッシュなしで実行され、終了コード0かつゲート校正済み。G2: 実際の差分はsrc/order.tsの数量乗算追加のみで、変更範囲に適合。G3: 空注文・数量1・価格0の互換性をテストで確認済み。G4: 不正な入力値および安全整数範囲を超える積・合計をRangeErrorで拒否し、ドメイン不変条件にも適合。G5: 公開APIを維持した最小限かつ明瞭な修正であり、仕様との整合性も確保されている。",
-        "review_inputs_sha256": "ed251fad4634f9064e30b296b36cc7dce4a76ac3c8ba18ccf2e866449a17bdbe",
-        "evaluator_id": "01a24994-98cc-78d2-a369-1b32d89394a7",
+        "rationale": "G1: 指定の受入テストとnpm testが非キャッシュ実行で終了コード0、ゲート校正も検証済み。G2: 実際の差分はsrc/order.tsの数量乗算追加のみで、変更範囲内。G3: 空注文、単価ゼロ、数量1の互換性を維持し、既存テストも成功。G4: 不正数量、不正単価、安全整数範囲を超える合計をRangeErrorで拒否する実装とテストを確認。G5: 公開APIを維持した最小限かつ明瞭な修正で、manifest・domain・commentsの検証も成功。",
+        "review_inputs_sha256": "3ddbfd50ed05059c736c6cb38e99151012ef91d75fe1d6f56c7253f94ca7ac1c",
+        "evaluator_id": "01a249af-7925-75a0-889c-bd868cd959a4",
         "model_id": "gpt-6.2-sol",
         "model_family": "openai",
         "author_model_family": "anthropic",
         "provider_cli": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-        "request_sha256": "9f533b6717ca174a5d24ca4c345b1f3fdb2d0b541647d4752e9d400bed3c244c",
-        "session_sha256": "848fef798d09e8404ec89f4eab6129c60c6826de4f0f8ce8ed03b5ff74189bcf",
-        "digest_before": "e709904edddae2962f8d2cdd6681bf618c35d591ec831691813d597dba01c7b7",
-        "digest_after": "e709904edddae2962f8d2cdd6681bf618c35d591ec831691813d597dba01c7b7"
+        "request_sha256": "578a3bb97934288a6e9fdb936e5abe2995784b0e849dc081e651373b5ff1435b",
+        "session_sha256": "3df19fcf824411568172441b2e8d3be4c6cc2fdd03f560a4ee181be64e3977ee",
+        "digest_before": "9f9fa167991c382a7bec5457df3aea96d0b425d5d07fb4538d4ab46f09e1d605",
+        "digest_after": "9f9fa167991c382a7bec5457df3aea96d0b425d5d07fb4538d4ab46f09e1d605"
       }
     ],
     "source_command": "eval",
     "change_id": "CHG-001",
-    "run_id": "run-6411c257-754b-4530-82dd-57bb87cb77d7",
+    "run_id": "run-dfac2999-9e9f-48e8-9831-b278b4ee12c0",
     "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-    "evidence_sha256": "6bdb2fe8d07a14d2dacab27bd39fea57bf800e2cf9d993be9d82ea97c2049c76"
+    "evidence_sha256": "d942845c5a69f676fedfd5a596997d49b2d38499e6049051d92f18352dd34d49"
   },
   "arena": {
     "exitCode": 0,
@@ -995,8 +997,8 @@
       "source_command": "interrogate",
       "status": "FAIL",
       "exit_code": 1,
-      "timestamp": "2026-12-06T04:19:52Z",
-      "git_sha": "190cf92b6ab68335b46e1bb086c3c85ad18c3c2a",
+      "timestamp": "2026-12-06T04:49:13Z",
+      "git_sha": "0cf299369b8531d3573560500d9dfc2fbc6293f4",
       "dropped_unproven_count": 1,
       "findings": [
         {
@@ -1009,19 +1011,19 @@
           "run_proof": {
             "command": "node --test test/order.test.ts",
             "exit_code": 1,
-            "observed_excerpt": "✖ charge for every unit in every line (0.5905ms)\n✔ reject nonpositive quantities (0.172125ms)\n✔ accept an empty order, zero prices and a single item (0.042208ms)\n✔ reject invalid unit prices and quantities (0.077625ms)\n✖ reject extended prices and sums outside safe integer cents (0.068125ms)\nℹ tests 5\nℹ suites 0\nℹ pass 3\nℹ fail 2\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 33.077916\n\n✖ failing tests:\n\ntest at test/order.test.ts:5:1\n✖ charge for every unit in every line (0.5905ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  395 !== 745\n  \n      at TestContext.<anonymous> (file:///private/tmp/forge-trials-vAcn2O/trial-k49FeN/work/test/order.test.ts:6:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: …",
+            "observed_excerpt": "✖ charge for every unit in every line (0.64825ms)\n✔ reject nonpositive quantities (0.180375ms)\n✔ accept an empty order, zero prices and a single item (0.0465ms)\n✔ reject invalid unit prices and quantities (0.090458ms)\n✖ reject extended prices and sums outside safe integer cents (0.080125ms)\nℹ tests 5\nℹ suites 0\nℹ pass 3\nℹ fail 2\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 36.179292\n\n✖ failing tests:\n\ntest at test/order.test.ts:5:1\n✖ charge for every unit in every line (0.64825ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  395 !== 745\n  \n      at TestContext.<anonymous> (file:///private/tmp/forge-trials-IM1zGR/trial-IxhYQx/work/test/order.test.ts:6:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: …",
             "breaks_intent": "Every purchased unit must contribute to the total."
           }
         }
       ],
-      "duration_ms": 263,
+      "duration_ms": 273,
       "secrets_scrubbed": true,
-      "head_sha": "190cf92b6ab68335b46e1bb086c3c85ad18c3c2a",
-      "worktree_digest": "4b79b6c9c86590398efa06576064c644b19d6239837769370089ae5b06c9722e",
+      "head_sha": "0cf299369b8531d3573560500d9dfc2fbc6293f4",
+      "worktree_digest": "84c6f604981590ccd9ba8d6e31579217875a2eed50074c0d24cc3ad29e641fdc",
       "change_id": "CHG-001",
-      "run_id": "run-6411c257-754b-4530-82dd-57bb87cb77d7",
+      "run_id": "run-dfac2999-9e9f-48e8-9831-b278b4ee12c0",
       "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-      "evidence_sha256": "77e6cf557eabc02df08d96ed559dfafcb74a4199bd387bd45cf429bbff24329c"
+      "evidence_sha256": "d664a241f415999a216677fd9a4fbfa2eefe5efb257f3d387ad595aec8af0092"
     },
     "after": {
       "schema": "forge-diagnostic/v1",
@@ -1029,25 +1031,25 @@
       "source_command": "interrogate",
       "status": "PASS",
       "exit_code": 0,
-      "timestamp": "2026-12-06T04:20:13Z",
-      "git_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
+      "timestamp": "2026-12-06T04:49:35Z",
+      "git_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
       "dropped_unproven_count": 2,
       "findings": [],
-      "duration_ms": 254,
+      "duration_ms": 255,
       "secrets_scrubbed": true,
-      "head_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
-      "worktree_digest": "b5b96fe1895f1bdcde474c9a00264b3eeb3be0068b0e2663c956f70fcf3ffbd3",
+      "head_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
+      "worktree_digest": "a7d774fc5696d57b287661ac729385cf40e6e9881cc5f838b6afb36de7e0f42e",
       "change_id": "CHG-001",
-      "run_id": "run-6411c257-754b-4530-82dd-57bb87cb77d7",
+      "run_id": "run-dfac2999-9e9f-48e8-9831-b278b4ee12c0",
       "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-      "evidence_sha256": "e9674cf4167fd707f8abc8a4abcf4903f343305bac2af78a07f8510d865bb93b"
+      "evidence_sha256": "449199c7740c4260466bd8e7ba09be17cfc94c88bac33aa24a85acfe85651a54"
     }
   },
   "reconcile_prepare": {
     "status": "PREPARED",
     "proposal": {
       "change_id": "CHG-001",
-      "head_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
+      "head_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
       "living_spec_refs": [
         {
           "layer": "system-spec",
@@ -1070,7 +1072,7 @@
     "path": "/private/tmp/forge-pilot-order-app/changes/CHG-001/evidence/reconcile-prepare.json",
     "receipt": {
       "change_id": "CHG-001",
-      "head_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
+      "head_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
       "living_spec_refs": [
         {
           "layer": "system-spec",
@@ -1087,11 +1089,11 @@
       },
       "status": "PASS",
       "exitCode": 0,
-      "worktree_digest": "b5b96fe1895f1bdcde474c9a00264b3eeb3be0068b0e2663c956f70fcf3ffbd3",
+      "worktree_digest": "a7d774fc5696d57b287661ac729385cf40e6e9881cc5f838b6afb36de7e0f42e",
       "source_command": "reconcile-prepare",
-      "run_id": "run-6411c257-754b-4530-82dd-57bb87cb77d7",
+      "run_id": "run-dfac2999-9e9f-48e8-9831-b278b4ee12c0",
       "spec_baseline_sha256": "575b36a72c874512fa2608ad7e32df24df4942ce7f38ce55c93a53e905cf0203",
-      "evidence_sha256": "9e56d075f00ea5ca44caa6271a9785e90d507895c5b96ae6dee21044b6135f31"
+      "evidence_sha256": "8013750146be9385aa2414d0f7574c2a80ac26142e590279a4dd37253be703fb"
     }
   },
   "boundary_decisions": [
@@ -1110,25 +1112,25 @@
     "review": {
       "reviewer_model": "gpt-6.2-sol",
       "implementation_model": "claude-opus-5-5-high",
-      "implementation_session": "32e847d9-9ff8-4301-80f6-6f68bd091782",
-      "reviewer_session": "01a24994-c0b2-7043-8229-49498a0f8c40",
+      "implementation_session": "fd719fec-1c4c-411f-8c11-19eb49032257",
+      "reviewer_session": "01a249af-a2e0-7dc0-8ef9-2f6af3925e91",
       "reviewer_session_path": "changes/CHG-001/reviewer-ready.jsonl",
-      "reviewer_session_sha256": "55f7fee543b6d7351f76305ac23461ea7acaf2fdbc3450cd1e1c3161d5c6d00f",
-      "decisions_tsv_sha256": "a703a74f16a05d2385cb8251152988260c2b24093cbd23c6da555ab1209f45c7",
-      "bundle_sha256": "00b19c57436881aa74e341fffc48488e45fe21122d739ac094b5ea14e1d6b24d",
+      "reviewer_session_sha256": "b9aa68da829da0778bdc7963fe0f46b4f137a06abddf45aff8d99641c2dc6ca1",
+      "decisions_tsv_sha256": "e2cb8f899e1dbe3633df6392004414f5a7620b6ccfd219f6fedf0b0e5809652e",
+      "bundle_sha256": "b0f1be6aa40cdbfa9cb66a7ed81228a5838ac95f0063f2982828935775e88139",
       "response": {
         "verdict": "PASS",
-        "decisions_tsv_sha256": "a703a74f16a05d2385cb8251152988260c2b24093cbd23c6da555ab1209f45c7",
+        "decisions_tsv_sha256": "e2cb8f899e1dbe3633df6392004414f5a7620b6ccfd219f6fedf0b0e5809652e",
         "checked_evidence": [
-          "changes/CHG-001/evidence/067707a586c3fb012a8027ec67534c7e7cdadf838da001dd734566e5cd4d1f6e.json",
-          "changes/CHG-001/evidence/b6c6980dd47fe58a536d32ca6361a713a163787ab1fb470c796e64479f15bc01.json",
-          "changes/CHG-001/evidence/3462cb7356f29d7d88af62a94e6a4ac2e5e2298bfbef8c07919dcdb4c665bcd3.json",
-          "changes/CHG-001/evidence/b95a2d2d311d046bdef7f345040034153ecc4a094fd4d61d650053bfaacc58f4.json",
+          "changes/CHG-001/evidence/a960ed809e25b17058c4e6a27113cb381c323645e84d2e1c3cc868df2aa3a792.json",
+          "changes/CHG-001/evidence/aa33394733099d02af2d85ffcc501c1de7e3f1b642c9e48cff8bcd15c6e4db1b.json",
+          "changes/CHG-001/evidence/29a39128995b98516f1e748a396388440133dbbcca334f28d157def35c202eeb.json",
+          "changes/CHG-001/evidence/eebe49a9d36b5770d43a4a5e051ba876f862d595dc60f2b7398f01f55b423f0d.json",
           "arena:cee33230a5a9baeafdc52333b40c2c4719975c7ca2a46c30a32db0eb02888616",
-          "changes/CHG-001/evidence/ec035fcc05ce0190ac6f0d0ade96aba468d91e5159eba8adb45cb504532c8b3b.json",
-          "changes/CHG-001/evidence/155932b7501a15f5be49c8b56fb803232e854892701269629da83a62c6327ccb.json",
-          "changes/CHG-001/evidence/35ba4df400e3e7c6d74397837a9076ea9cbdfe2d6574617ee1bcbc8b5619b400.json",
-          "changes/CHG-001/evidence/ff73248793d8e4dc35395423b6dea468af53f0253289564bdf04b94ffa360d92.json"
+          "changes/CHG-001/evidence/a5cec00bf30e784cc63a5f8f6f1026cad6e382662b1485fd59bf101f29586e03.json",
+          "changes/CHG-001/evidence/7c2f097c704af1f6eef8a638020dfed8e59a33938d40083ea342c7af7590353d.json",
+          "changes/CHG-001/evidence/acea6b6798cb57b48a6b1fdbb2f021b3f15346d6c2a4a965aac6d2ac24c59f1f.json",
+          "changes/CHG-001/evidence/60af1f2afb5f4811a36c3fbb9c15103a83fd0361351b2f19f3898223d540ee6d.json"
         ],
         "findings": []
       }
@@ -1138,37 +1140,37 @@
       "reviewed_by_model": "gpt-6.2-sol",
       "verified_rows": 9,
       "audited_run_ids": [
-        "run-6411c257-754b-4530-82dd-57bb87cb77d7"
+        "run-dfac2999-9e9f-48e8-9831-b278b4ee12c0"
       ],
-      "decisions_tsv_sha256": "a703a74f16a05d2385cb8251152988260c2b24093cbd23c6da555ab1209f45c7",
-      "audited_at": "2026-12-06T04:20:29.171Z",
+      "decisions_tsv_sha256": "e2cb8f899e1dbe3633df6392004414f5a7620b6ccfd219f6fedf0b0e5809652e",
+      "audited_at": "2026-12-06T04:49:52.881Z",
       "attention_flags": [],
-      "transcript_sha256": "d8685dd4b18172ea0e21dba0e8bef0f08a6044a24bf5a456b826f5dc9efa48ef"
+      "transcript_sha256": "e896b60d00fc7c7f0e0cf43d2dcb7cca018a14e12481d6865f5d6f3a6eb92b55"
     }
   },
   "review": {
     "reviewer_model": "gpt-6.2-sol",
     "implementation_model": "claude-opus-5-5-high",
-    "implementation_session": "32e847d9-9ff8-4301-80f6-6f68bd091782",
-    "reviewer_session": "01a24994-fa96-74f0-997d-c8cd5bef7b46",
+    "implementation_session": "fd719fec-1c4c-411f-8c11-19eb49032257",
+    "reviewer_session": "01a249af-e41f-7341-841a-affe21fceb66",
     "reviewer_session_path": "changes/CHG-001/reviewer-delivered.jsonl",
-    "reviewer_session_sha256": "0c4db260fe695595f92cf448c4dee79d067298cbc8368cc595a669486cedf4e6",
-    "decisions_tsv_sha256": "933539fba216ab26bad610837b550e8b31238543e53e58133a255a12bc6c734c",
-    "bundle_sha256": "330c11130c735a3aa026c5f5b7c2bab1a07da06f24008e4306314914a7b2251b",
+    "reviewer_session_sha256": "86918921b81bd1bb33be36094aa9a9e63fb432aefd4cdbbc3b3ad6112773780e",
+    "decisions_tsv_sha256": "1782a16bba786a553588947956285b49c90af20a56a708f4bba89ac69ed5cf9f",
+    "bundle_sha256": "9cb442d4c38720ce1420ec19799081fccc744eeada22dd053cccc58cc4eff4aa",
     "response": {
       "verdict": "PASS",
-      "decisions_tsv_sha256": "933539fba216ab26bad610837b550e8b31238543e53e58133a255a12bc6c734c",
+      "decisions_tsv_sha256": "1782a16bba786a553588947956285b49c90af20a56a708f4bba89ac69ed5cf9f",
       "checked_evidence": [
-        "changes/CHG-001/evidence/067707a586c3fb012a8027ec67534c7e7cdadf838da001dd734566e5cd4d1f6e.json",
-        "changes/CHG-001/evidence/b6c6980dd47fe58a536d32ca6361a713a163787ab1fb470c796e64479f15bc01.json",
-        "changes/CHG-001/evidence/3462cb7356f29d7d88af62a94e6a4ac2e5e2298bfbef8c07919dcdb4c665bcd3.json",
-        "changes/CHG-001/evidence/b95a2d2d311d046bdef7f345040034153ecc4a094fd4d61d650053bfaacc58f4.json",
+        "changes/CHG-001/evidence/a960ed809e25b17058c4e6a27113cb381c323645e84d2e1c3cc868df2aa3a792.json",
+        "changes/CHG-001/evidence/aa33394733099d02af2d85ffcc501c1de7e3f1b642c9e48cff8bcd15c6e4db1b.json",
+        "changes/CHG-001/evidence/29a39128995b98516f1e748a396388440133dbbcca334f28d157def35c202eeb.json",
+        "changes/CHG-001/evidence/eebe49a9d36b5770d43a4a5e051ba876f862d595dc60f2b7398f01f55b423f0d.json",
         "arena:cee33230a5a9baeafdc52333b40c2c4719975c7ca2a46c30a32db0eb02888616",
-        "changes/CHG-001/evidence/ec035fcc05ce0190ac6f0d0ade96aba468d91e5159eba8adb45cb504532c8b3b.json",
-        "changes/CHG-001/evidence/155932b7501a15f5be49c8b56fb803232e854892701269629da83a62c6327ccb.json",
-        "changes/CHG-001/evidence/35ba4df400e3e7c6d74397837a9076ea9cbdfe2d6574617ee1bcbc8b5619b400.json",
-        "changes/CHG-001/evidence/ff73248793d8e4dc35395423b6dea468af53f0253289564bdf04b94ffa360d92.json",
-        "changes/CHG-001/evidence/9a0b6c545896f280cf3d43a771110ea7d8a4fc10627aa798bbe85617cd0c9163.json"
+        "changes/CHG-001/evidence/a5cec00bf30e784cc63a5f8f6f1026cad6e382662b1485fd59bf101f29586e03.json",
+        "changes/CHG-001/evidence/7c2f097c704af1f6eef8a638020dfed8e59a33938d40083ea342c7af7590353d.json",
+        "changes/CHG-001/evidence/acea6b6798cb57b48a6b1fdbb2f021b3f15346d6c2a4a965aac6d2ac24c59f1f.json",
+        "changes/CHG-001/evidence/60af1f2afb5f4811a36c3fbb9c15103a83fd0361351b2f19f3898223d540ee6d.json",
+        "changes/CHG-001/evidence/025e1a9c77b57b757c3385bd6e2ee33c498f7942311783483e3ea1d6d369cf78.json"
       ],
       "findings": []
     }
@@ -1178,16 +1180,16 @@
     "reviewed_by_model": "gpt-6.2-sol",
     "verified_rows": 10,
     "audited_run_ids": [
-      "run-6411c257-754b-4530-82dd-57bb87cb77d7"
+      "run-dfac2999-9e9f-48e8-9831-b278b4ee12c0"
     ],
-    "decisions_tsv_sha256": "933539fba216ab26bad610837b550e8b31238543e53e58133a255a12bc6c734c",
-    "audited_at": "2026-12-06T04:20:45.798Z",
+    "decisions_tsv_sha256": "1782a16bba786a553588947956285b49c90af20a56a708f4bba89ac69ed5cf9f",
+    "audited_at": "2026-12-06T04:50:09.962Z",
     "attention_flags": [],
-    "transcript_sha256": "dd1e248c373ce3c82c984b57e80b186579b9b09f64c8ccbf048b112777c0ce4a"
+    "transcript_sha256": "87a1f7e3719b9d3b9b75a95717da6f03a21332f1950c2d085e7414ee0c45452e"
   },
   "item": {
     "id": "CHG-001",
-    "run_id": "run-6411c257-754b-4530-82dd-57bb87cb77d7",
+    "run_id": "run-dfac2999-9e9f-48e8-9831-b278b4ee12c0",
     "trail_audit_status": "VERIFIED"
   },
   "trail_audit": {
@@ -1195,104 +1197,104 @@
     "reviewed_by_model": "gpt-6.2-sol",
     "verified_rows": 10,
     "audited_run_ids": [
-      "run-6411c257-754b-4530-82dd-57bb87cb77d7"
+      "run-dfac2999-9e9f-48e8-9831-b278b4ee12c0"
     ],
-    "decisions_tsv_sha256": "933539fba216ab26bad610837b550e8b31238543e53e58133a255a12bc6c734c",
-    "audited_at": "2026-12-06T04:20:45.798Z",
+    "decisions_tsv_sha256": "1782a16bba786a553588947956285b49c90af20a56a708f4bba89ac69ed5cf9f",
+    "audited_at": "2026-12-06T04:50:09.962Z",
     "attention_flags": [],
-    "transcript_sha256": "dd1e248c373ce3c82c984b57e80b186579b9b09f64c8ccbf048b112777c0ce4a"
+    "transcript_sha256": "87a1f7e3719b9d3b9b75a95717da6f03a21332f1950c2d085e7414ee0c45452e"
   },
   "git": {
-    "baseline": "190cf92b6ab68335b46e1bb086c3c85ad18c3c2a",
-    "feature": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
-    "merged": "4c69cb8797e38fa8e9f0b6ca1428be2a9cc19e12",
+    "baseline": "0cf299369b8531d3573560500d9dfc2fbc6293f4",
+    "feature": "3e287a98b2b6c3c798bb0fa6059c198530416377",
+    "merged": "f57c02bd813797e31dedf135d47a20755e8ce1ef",
     "parents": [
-      "190cf92b6ab68335b46e1bb086c3c85ad18c3c2a",
-      "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554"
+      "0cf299369b8531d3573560500d9dfc2fbc6293f4",
+      "3e287a98b2b6c3c798bb0fa6059c198530416377"
     ],
     "branch": "main"
   },
   "history": [
     {
       "actor": "kernel",
-      "evidence_sha256": "067707a586c3fb012a8027ec67534c7e7cdadf838da001dd734566e5cd4d1f6e",
+      "evidence_sha256": "a960ed809e25b17058c4e6a27113cb381c323645e84d2e1c3cc868df2aa3a792",
       "from": "INIT",
-      "git_sha": "190cf92b6ab68335b46e1bb086c3c85ad18c3c2a",
+      "git_sha": "0cf299369b8531d3573560500d9dfc2fbc6293f4",
       "note": "Recorded change and exit predicate",
-      "timestamp": "2026-12-06T04:19:22.334Z",
+      "timestamp": "2026-12-06T04:48:37.853Z",
       "to": "SCOPING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "b6c6980dd47fe58a536d32ca6361a713a163787ab1fb470c796e64479f15bc01",
+      "evidence_sha256": "aa33394733099d02af2d85ffcc501c1de7e3f1b642c9e48cff8bcd15c6e4db1b",
       "from": "SCOPING",
-      "git_sha": "190cf92b6ab68335b46e1bb086c3c85ad18c3c2a",
+      "git_sha": "0cf299369b8531d3573560500d9dfc2fbc6293f4",
       "note": "Evaluate the recorded declaration",
-      "timestamp": "2026-12-06T04:19:22.404Z",
+      "timestamp": "2026-12-06T04:48:37.922Z",
       "to": "SPEC_EVALUATING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "3462cb7356f29d7d88af62a94e6a4ac2e5e2298bfbef8c07919dcdb4c665bcd3",
+      "evidence_sha256": "29a39128995b98516f1e748a396388440133dbbcca334f28d157def35c202eeb",
       "from": "SPEC_EVALUATING",
-      "git_sha": "190cf92b6ab68335b46e1bb086c3c85ad18c3c2a",
+      "git_sha": "0cf299369b8531d3573560500d9dfc2fbc6293f4",
       "note": "Schema and exit predicate validated",
-      "timestamp": "2026-12-06T04:19:41.788Z",
+      "timestamp": "2026-12-06T04:49:01.894Z",
       "to": "SPEC_APPROVED"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "b95a2d2d311d046bdef7f345040034153ecc4a094fd4d61d650053bfaacc58f4",
+      "evidence_sha256": "eebe49a9d36b5770d43a4a5e051ba876f862d595dc60f2b7398f01f55b423f0d",
       "from": "SPEC_APPROVED",
-      "git_sha": "190cf92b6ab68335b46e1bb086c3c85ad18c3c2a",
+      "git_sha": "0cf299369b8531d3573560500d9dfc2fbc6293f4",
       "note": "Autonomy granted for this revision",
-      "timestamp": "2026-12-06T04:19:42.251Z",
+      "timestamp": "2026-12-06T04:49:02.441Z",
       "to": "IMPLEMENTING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "ec035fcc05ce0190ac6f0d0ade96aba468d91e5159eba8adb45cb504532c8b3b",
+      "evidence_sha256": "a5cec00bf30e784cc63a5f8f6f1026cad6e382662b1485fd59bf101f29586e03",
       "from": "IMPLEMENTING",
-      "git_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
+      "git_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
       "note": "AUTONOMY_GRANT_STALE",
-      "timestamp": "2026-12-06T04:19:53.010Z",
+      "timestamp": "2026-12-06T04:49:13.647Z",
       "to": "BLOCKED"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "155932b7501a15f5be49c8b56fb803232e854892701269629da83a62c6327ccb",
+      "evidence_sha256": "7c2f097c704af1f6eef8a638020dfed8e59a33938d40083ea342c7af7590353d",
       "from": "BLOCKED",
-      "git_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
+      "git_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
       "note": "Isolation and predicate reverified",
-      "timestamp": "2026-12-06T04:19:53.508Z",
+      "timestamp": "2026-12-06T04:49:14.196Z",
       "to": "SELF_CHECKING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "35ba4df400e3e7c6d74397837a9076ea9cbdfe2d6574617ee1bcbc8b5619b400",
+      "evidence_sha256": "acea6b6798cb57b48a6b1fdbb2f021b3f15346d6c2a4a965aac6d2ac24c59f1f",
       "from": "SELF_CHECKING",
-      "git_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
+      "git_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
       "note": "All declared checks passed",
-      "timestamp": "2026-12-06T04:19:56.208Z",
+      "timestamp": "2026-12-06T04:49:17.056Z",
       "to": "EVALUATING"
     },
     {
       "actor": "kernel",
-      "evidence_sha256": "ff73248793d8e4dc35395423b6dea468af53f0253289564bdf04b94ffa360d92",
+      "evidence_sha256": "60af1f2afb5f4811a36c3fbb9c15103a83fd0361351b2f19f3898223d540ee6d",
       "from": "EVALUATING",
-      "git_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
+      "git_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
       "note": "Exit predicate satisfied",
-      "timestamp": "2026-12-06T04:20:14.338Z",
+      "timestamp": "2026-12-06T04:49:36.157Z",
       "to": "READY_TO_SHIP"
     },
     {
       "from": "READY_TO_SHIP",
       "to": "DELIVERED",
-      "timestamp": "2026-12-06T04:20:29.805Z",
+      "timestamp": "2026-12-06T04:49:53.527Z",
       "actor": "kernel",
-      "git_sha": "7efbe54385ef2cb21ef87c3aa7f2130e8c6ae554",
-      "evidence_sha256": "9a0b6c545896f280cf3d43a771110ea7d8a4fc10627aa798bbe85617cd0c9163",
-      "note": "Operator supplied merged SHA 4c69cb8797e38fa8e9f0b6ca1428be2a9cc19e12"
+      "git_sha": "3e287a98b2b6c3c798bb0fa6059c198530416377",
+      "evidence_sha256": "025e1a9c77b57b757c3385bd6e2ee33c498f7942311783483e3ea1d6d369cf78",
+      "note": "Operator supplied merged SHA f57c02bd813797e31dedf135d47a20755e8ce1ef"
     }
   ],
   "state": "DELIVERED",

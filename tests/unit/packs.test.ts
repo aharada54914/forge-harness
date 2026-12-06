@@ -120,7 +120,9 @@ test('cloud workflow binds synth, attest, preview and apply jobs and executes th
   const delivery = parseYaml(renderCloudDeliveryWorkflow());
   const steps = delivery.jobs.apply.steps.map((step:{run?:string}) => step.run ?? '').join('\n');
   assert.match(steps,/aws cloudformation execute-change-set --change-set-name "\$ref"/);
-  assert.match(steps,/provider_change_ref/);
+  assert.match(steps,/EXECUTE_COMPLETE[\s\S]*describe-stacks[^\n]*Stacks\[0\]\.StackId[\s\S]*describe-stack-resources[^\n]*PhysicalResourceId/);
+  assert.match(steps,/az deployment group create[^\n]*--output json[\s\S]*provisioningState=="Succeeded"[\s\S]*outputResources\[\]\.id/);
+  assert.match(steps,/completed=\$\(date[\s\S]*completed_at:\$completed[\s\S]*provider_resource_id:\$id,provider_resource_ids:\$ids/);
   assert.doesNotMatch(steps,/\bcdk deploy\b/);
 });
 test('cloud trust rejects the attest environment for provider credentials', async t => {

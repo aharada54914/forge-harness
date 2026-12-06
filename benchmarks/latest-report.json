@@ -14,169 +14,169 @@
     "operational_errors_zero": true
   },
   "measuredFloors": {
-    "sandbox_exec_true_ms": 7.554749999999331,
-    "posix_spawn_28_true_ms": 20.399997999986226
+    "sandbox_exec_true_ms": 8.147292000001471,
+    "posix_spawn_28_true_ms": 21.029079999992973
   },
   "pureHarnessEngineBatch": {
     "sdd": {
-      "median_ms": 806.8532500000001,
-      "min_ms": 801.4566250000003,
-      "max_ms": 812.3305839999998
+      "median_ms": 817.9573330000003,
+      "min_ms": 812.2860419999997,
+      "max_ms": 934.1385419999997
     },
     "forge": {
-      "median_ms": 20.019542,
-      "min_ms": 19.08045899999979,
-      "max_ms": 22.1853329999999
+      "median_ms": 19.899875000000065,
+      "min_ms": 18.658792000000176,
+      "max_ms": 21.402875000000222
     },
-    "speedup": 40.303282162998535,
+    "speedup": 41.103641756543574,
     "raw_ms": {
       "forge": [
-        22.1853329999999,
-        19.835167000000183,
-        20.692833000000064,
-        19.39391699999942,
-        20.037791999999172,
-        19.08045899999979,
-        20.019542
+        21.402875000000222,
+        19.62833300000011,
+        21.27929100000074,
+        19.899875000000065,
+        19.722874999999476,
+        18.658792000000176,
+        21.044707999999446
       ],
       "sdd": [
-        812.3305839999998,
-        805.999084,
-        801.4566250000003,
-        806.3840840000003,
-        808.9554580000004,
-        806.8532500000001,
-        809.265375
+        817.9573330000003,
+        820.8004170000004,
+        934.1385419999997,
+        817.8127080000004,
+        812.2860419999997,
+        816.0041250000004,
+        827.2473329999993
       ]
     }
   },
   "pureHarnessEnginePerSpawn": {
     "sdd": {
-      "median_ms": 809.3886660000007,
-      "min_ms": 801.1870839999992,
-      "max_ms": 830.4129169999997
+      "median_ms": 831.7807499999999,
+      "min_ms": 807.9367500000008,
+      "max_ms": 936.7635840000003
     },
     "forge": {
-      "median_ms": 56.54145799999969,
-      "min_ms": 54.180209000000104,
-      "max_ms": 60.70237500000076
+      "median_ms": 57.68304199999875,
+      "min_ms": 54.46120900000096,
+      "max_ms": 59.865083000000595
     },
-    "speedup": 14.314959228677923,
+    "speedup": 14.419848904640256,
     "raw_ms": {
       "forge": [
-        57.67595799999981,
-        54.18945800000074,
-        60.70237500000076,
-        56.54145799999969,
-        55.48579199999949,
-        54.180209000000104,
-        56.746917000000394
+        56.8293330000015,
+        58.42537500000071,
+        57.68304199999875,
+        54.46120900000096,
+        59.865083000000595,
+        59.30537499999991,
+        56.815999999998894
       ],
       "sdd": [
-        806.5479170000008,
-        809.8751669999983,
-        801.1870839999992,
-        830.4129169999997,
-        805.0565829999996,
-        809.3886660000007,
-        815.6044999999995
+        831.7807499999999,
+        936.7635840000003,
+        816.9664169999996,
+        818.3110419999994,
+        848.225292000001,
+        850.8731669999997,
+        807.9367500000008
       ]
     }
   },
   "incrementalVerifiedBatch": {
     "sdd": {
-      "median_ms": 826.5148750000008,
-      "min_ms": 821.1425830000007,
-      "max_ms": 842.0151250000017
+      "median_ms": 833.9923750000016,
+      "min_ms": 830.2154999999984,
+      "max_ms": 959.4206660000018
     },
     "forge": {
-      "median_ms": 8.090415999999095,
-      "min_ms": 6.937625000002299,
-      "max_ms": 20.668541999999434
+      "median_ms": 7.634165999999823,
+      "min_ms": 6.792457999999897,
+      "max_ms": 19.020500000002357
     },
-    "speedup": 102.15974988184702,
+    "speedup": 109.2447262739664,
     "raw_ms": {
       "forge": [
-        20.668541999999434,
-        8.548083000001498,
-        8.974291000002268,
-        7.410707999999431,
-        8.090415999999095,
-        6.937625000002299,
-        7.772124999999505
+        19.020500000002357,
+        7.634165999999823,
+        7.750916999997571,
+        6.792457999999897,
+        8.060083000000304,
+        6.907875000000786,
+        7.4476249999970605
       ],
       "sdd": [
-        842.0151250000017,
-        833.692916,
-        827.7153749999998,
-        825.3819170000024,
-        826.5148750000008,
-        825.9707920000001,
-        821.1425830000007
+        861.5284169999977,
+        830.2154999999984,
+        833.9923750000016,
+        854.2743330000012,
+        959.4206660000018,
+        832.2143329999999,
+        830.510542
       ]
     }
   },
   "coldMutatedSandboxedCycle": {
     "sdd": {
-      "median_ms": 830.3110830000005,
-      "min_ms": 823.9277499999989,
-      "max_ms": 835.1016249999993
+      "median_ms": 870.8465419999993,
+      "min_ms": 833.6484999999993,
+      "max_ms": 967.0068329999995
     },
     "forge": {
-      "median_ms": 51.28458299999693,
-      "min_ms": 49.7097079999985,
-      "max_ms": 51.77091699999801
+      "median_ms": 54.52687499999956,
+      "min_ms": 52.856125000002066,
+      "max_ms": 66.59441599999991
     },
-    "speedup": 16.190266829313018,
+    "speedup": 15.970960044932086,
     "raw_ms": {
       "forge": [
-        51.28458299999693,
-        51.77091699999801,
-        51.00512499999968,
-        51.639250000000175,
-        51.720416000000114,
-        49.7097079999985,
-        51.218291000001045
+        53.9730410000011,
+        54.30979099999968,
+        52.856125000002066,
+        54.79775000000154,
+        54.52687499999956,
+        66.59441599999991,
+        54.75933300000179
       ],
       "sdd": [
-        833.6734169999982,
-        834.7390830000004,
-        827.2382909999978,
-        830.3110830000005,
-        835.1016249999993,
-        823.9277499999989,
-        829.9915000000001
+        833.6484999999993,
+        841.7267500000016,
+        878.8639580000017,
+        870.8465419999993,
+        919.9407079999983,
+        967.0068329999995,
+        843.3470420000012
       ]
     }
   },
-  "generated_at": "2026-12-06T04:19:19.728Z",
+  "generated_at": "2026-12-06T04:46:46.717Z",
   "node": "v26.13.1",
   "platform": "darwin",
   "arch": "arm64",
   "controls": {
     "isolated_true_process": {
-      "median_ms": 7.554749999999331,
-      "min_ms": 7.364417000000685,
-      "max_ms": 36.99841699999888
+      "median_ms": 8.147292000001471,
+      "min_ms": 7.969124999999622,
+      "max_ms": 37.58429199999955
     },
     "isolated_acceptance_process": {
-      "median_ms": 31.518582999999126,
-      "min_ms": 30.4424999999992,
-      "max_ms": 32.142791000002035
+      "median_ms": 32.64895900000192,
+      "min_ms": 32.23908300000039,
+      "max_ms": 33.51270800000202
     },
     "isolated_acceptance_raw_ms": [
-      31.518582999999126,
-      31.67162500000086,
-      30.4424999999992,
-      31.48479199999929,
-      31.61012500000288,
-      31.225291999999172,
-      32.142791000002035
+      32.7587910000002,
+      33.34333300000071,
+      32.29958400000032,
+      32.25837500000125,
+      33.51270800000202,
+      32.64895900000192,
+      32.23908300000039
     ],
     "direct_acceptance_process": {
-      "median_ms": 23.534750000000713,
-      "min_ms": 22.756541999999172,
-      "max_ms": 24.924041000000216
+      "median_ms": 24.26683299999786,
+      "min_ms": 22.600500000000466,
+      "max_ms": 30.478041999998823
     },
     "profiled_hook_resource_usage": {
       "sdd": [
@@ -187,8 +187,8 @@
         "0  block input operations",
         "0  block output operations",
         "0  voluntary context switches",
-        "63  involuntary context switches",
-        "375029984  instructions retired"
+        "60  involuntary context switches",
+        "362166848  instructions retired"
       ],
       "forge": [
         "real 0.00",
@@ -198,49 +198,34 @@
         "0  block input operations",
         "0  block output operations",
         "0  voluntary context switches",
-        "6  involuntary context switches",
-        "14627805  instructions retired"
+        "9  involuntary context switches",
+        "14579515  instructions retired"
       ]
     },
     "true_spawn": {
-      "median_ms": 1.134541999999783,
-      "min_ms": 1.0962079999990237,
-      "max_ms": 1.1802089999982854
+      "median_ms": 1.0992910000022675,
+      "min_ms": 1.0710409999992407,
+      "max_ms": 1.3259999999972933
     },
     "node_start_and_print": {
-      "median_ms": 23.186792000002242,
-      "min_ms": 21.966207999998005,
-      "max_ms": 25.12104199999885
+      "median_ms": 23.661291999997047,
+      "min_ms": 22.438999999998487,
+      "max_ms": 24.027083000000857
     },
     "native_ping": {
-      "median_ms": 1.7987920000014128,
-      "min_ms": 1.770875000001979,
-      "max_ms": 1.970999999999549
+      "median_ms": 1.8969169999982114,
+      "min_ms": 1.8062500000014552,
+      "max_ms": 2.0137499999982538
     },
     "sdd_hook_cpu_samples": [
       {
         "function": "compileForInternalLoader",
         "source": "node:internal/bootstrap/realm",
-        "samples": 3
-      },
-      {
-        "function": "compileForInternalLoader",
-        "source": "node:internal/bootstrap/realm",
         "samples": 2
       },
       {
         "function": "compileForInternalLoader",
         "source": "node:internal/bootstrap/realm",
-        "samples": 2
-      },
-      {
-        "function": "compileSourceTextModule",
-        "source": "node:internal/modules/esm/utils",
-        "samples": 2
-      },
-      {
-        "function": "",
-        "source": "node:internal/crypto/keys",
         "samples": 2
       },
       {
@@ -249,52 +234,67 @@
         "samples": 2
       },
       {
-        "function": "compileForInternalLoader",
-        "source": "node:internal/bootstrap/realm",
-        "samples": 2
+        "function": "(idle)",
+        "source": "",
+        "samples": 1
       },
       {
-        "function": "Socket",
-        "source": "node:net",
-        "samples": 2
+        "function": "getCLIOptionsFromBinding",
+        "source": "node:internal/options",
+        "samples": 1
+      },
+      {
+        "function": "resolve",
+        "source": "node:path",
+        "samples": 1
+      },
+      {
+        "function": "SafeSet",
+        "source": "node:internal/per_context/primordials",
+        "samples": 1
+      },
+      {
+        "function": "normalizeString",
+        "source": "node:path",
+        "samples": 1
       }
     ],
     "private_checkout_create_validate_remove_ms": {
-      "median_ms": 22.31974999999875,
-      "min_ms": 21.57916699999987,
-      "max_ms": 22.78437500000291
+      "median_ms": 21.15254100000311,
+      "min_ms": 20.839249999997264,
+      "max_ms": 21.586457999997947
     },
     "cached_verify_in_process_ms": {
-      "median_ms": 4.042624999998225,
-      "min_ms": 3.402458000000479,
-      "max_ms": 5.928584000001138
+      "median_ms": 3.6834170000001905,
+      "min_ms": 3.3867080000054557,
+      "max_ms": 4.907040999998571
     },
     "worktree_digest_ms": {
-      "median_ms": 1.6674579999998969,
-      "min_ms": 1.5545419999980368,
-      "max_ms": 4.412208999998256
+      "median_ms": 1.607625000004191,
+      "min_ms": 1.5296250000028522,
+      "max_ms": 1.701999999997497
     },
     "spawn_28": {
-      "median_ms": 20.399997999986226,
-      "min_ms": 20.190121999992698,
-      "max_ms": 20.92516700001579
+      "median_ms": 21.029079999992973,
+      "min_ms": 20.233171000036236,
+      "max_ms": 21.607541000012134
     },
     "raw_spawn_28_ms": [
-      20.778586000007635,
-      20.92516700001579,
-      20.330624000009266,
-      20.399997999986226,
-      20.637042999995174,
-      20.340582999993785,
-      20.190121999992698
+      21.607541000012134,
+      21.0318280000065,
+      20.233171000036236,
+      21.029079999992973,
+      21.040790000013658,
+      20.53554500001337,
+      20.45349900000292
     ]
   },
   "bounds": {
-    "cold_max_speedup_at_measured_sandbox_cost": 26.3435409834263,
-    "cold_sandbox_share": 0.6145820275071948,
-    "cold_other_ms": 19.765999999997803,
-    "uncached_max_speedup_at_measured_floor": 106.80078758397983,
-    "per_spawn_max_speedup_at_measured_floor": 28.953531113942393
+    "cold_max_speedup_at_measured_sandbox_cost": 26.67302629771283,
+    "cold_sandbox_share": 0.5987682037527767,
+    "cold_other_ms": 21.87791599999764,
+    "uncached_max_speedup_at_measured_floor": 100.396221591156,
+    "per_spawn_max_speedup_at_measured_floor": 28.508710747181258
   },
   "methodology": {
     "limiter": "Separate controls measure 28 OS spawns, Node startup, native RPC, unsandboxed and sandboxed acceptance. Amdahl bounds hold the measured component constant and remove all other Forge costs.",
@@ -302,29 +302,29 @@
     "limits": "Bounds use independently measured wall-time medians for the sandbox wrapper running true, 28 sequential true launches, and sandboxed Node acceptance. Shared-machine scheduling and filesystem caching can move them. The cold path fingerprints the current inputs before and after live sandboxed verification.",
     "errors": "A nonzero child exit, missing verdict, wrong command, stale output, missing daemon request or invalid receipt aborts measurement. Policy denials are checked separately.",
     "repetition": "Seven rounds per regime, alternating SDD first on even rounds and Forge first on odd rounds. Speedup is the ratio of wall-time medians.",
-    "relevance": "One caller, small Orders repo and 25 hooks. Both pure regimes execute the calibrated shell probe on every round; Forge forces verification and checks cached_test_execution is false. Incremental reuses a primed Node proof. Cold changes the unstaged revision before each pair. SDD executes its configured command every round.",
+    "relevance": "One caller, small Orders repo and 25 hooks. Both pure regimes execute the calibrated shell probe on every round; Forge forces verification and checks cached_test_execution is false. Incremental reuses a primed Node proof. Cold changes the unstaged revision and reruns mutation calibration before each timed pair. Calibration time is excluded. SDD executes its configured command every round.",
     "work": "Timers include creating the spec baseline, checking drift, doctor, generated manifest check, 20 reads and 5 write decisions, and receipt inspection. Batch uses one client for 30 operations. Per-spawn uses the production spec functions in the caller plus 28 client launches per side. Internal child processes are additional. Negative drift probes run outside timing."
   },
   "datasets": [
     {
       "identical_initial_files": 218,
-      "runtime_input_sha256": "94cbb847375ad3a0341817bf6e9372b7c556b83785567916d985eb17eccb5829",
-      "benchmark_sha256": "24c67d18963b89779f9f78966fce3eeb095e7eaa1865e5896d99ae0cead8b14d",
+      "runtime_input_sha256": "ac6c7c52cec6ba8bae2c2dc8ae58d31f9ec8b97912fba22c1de62c3fd8d35e6a",
+      "benchmark_sha256": "8b873bbddd91059ad6e8ac0ebb2291af7fbc3813e17c51621e7ee2510ced7202",
       "policy_fixtures_sha256": "c2133fa2d22c4f80b7f76bec95488f48b9e78843ad68dee2a0ca23120973f899",
       "tracked_app_files": 78,
       "forge_generated_files": 58,
       "sdd_sha": "76949c2df2680c4750be38560dd0b43f91133cda",
-      "native_sha256": "f4bdbaf380c626523376d186b0e6d1ad215e25cf2c5f089d16f17052ce828579"
+      "native_sha256": "2526d83ccfaca8e5dfb7095ac5bf9e1cea7afd4c300b8bf25e06b073f2fe2e8b"
     },
     {
       "identical_initial_files": 218,
-      "runtime_input_sha256": "94cbb847375ad3a0341817bf6e9372b7c556b83785567916d985eb17eccb5829",
-      "benchmark_sha256": "24c67d18963b89779f9f78966fce3eeb095e7eaa1865e5896d99ae0cead8b14d",
+      "runtime_input_sha256": "ac6c7c52cec6ba8bae2c2dc8ae58d31f9ec8b97912fba22c1de62c3fd8d35e6a",
+      "benchmark_sha256": "8b873bbddd91059ad6e8ac0ebb2291af7fbc3813e17c51621e7ee2510ced7202",
       "policy_fixtures_sha256": "c2133fa2d22c4f80b7f76bec95488f48b9e78843ad68dee2a0ca23120973f899",
       "tracked_app_files": 78,
       "forge_generated_files": 58,
       "sdd_sha": "76949c2df2680c4750be38560dd0b43f91133cda",
-      "native_sha256": "f4bdbaf380c626523376d186b0e6d1ad215e25cf2c5f089d16f17052ce828579"
+      "native_sha256": "2526d83ccfaca8e5dfb7095ac5bf9e1cea7afd4c300b8bf25e06b073f2fe2e8b"
     }
   ],
   "policy": [
@@ -368,72 +368,72 @@
   "validated_responses": 1680,
   "sdd_distinct_receipts": 30,
   "load_before": {
-    "uptime": "13:18  up 15 days, 13:45, 4 users, load averages: 3.22 3.66 3.71",
+    "uptime": "13:46  up 15 days, 14:13, 4 users, load averages: 4.11 2.96 2.53",
     "load": [
-      3.22216796875,
-      3.66015625,
-      3.70849609375
+      4.10888671875,
+      2.9619140625,
+      2.53271484375
     ],
     "cores": 10,
     "top": [
       {
-        "cpu_pct": 99.1,
-        "program": "XProtectRemediatorPirrit"
-      },
-      {
-        "cpu_pct": 45.8,
+        "cpu_pct": 51.9,
         "program": "node"
       },
       {
-        "cpu_pct": 13.5,
-        "program": "fseventsd"
+        "cpu_pct": 45.9,
+        "program": "Antigravity IDE Helper (Renderer)"
       },
       {
-        "cpu_pct": 2.7,
-        "program": "mds"
+        "cpu_pct": 14,
+        "program": "zsh"
       },
       {
-        "cpu_pct": 2.2,
-        "program": "loginwindow"
+        "cpu_pct": 12.8,
+        "program": "zsh"
       },
       {
-        "cpu_pct": 2,
-        "program": "mds_stores"
+        "cpu_pct": 12.8,
+        "program": "zsh"
+      },
+      {
+        "cpu_pct": 5.6,
+        "program": "Antigravity IDE Helper (Renderer)"
       }
     ]
   },
   "load_after": {
-    "uptime": "13:19  up 15 days, 13:46, 4 users, load averages: 2.82 3.51 3.65",
+    "uptime": "13:46  up 15 days, 14:13, 4 users, load averages: 3.10 2.84 2.51",
     "load": [
-      2.8212890625,
-      3.50732421875,
-      3.6494140625
+      3.10498046875,
+      2.8408203125,
+      2.50537109375
     ],
     "cores": 10,
     "top": [
       {
-        "cpu_pct": 98,
-        "program": "XProtectRemediatorPirrit"
-      },
-      {
-        "cpu_pct": 5.5,
-        "program": "searchpartyd"
-      },
-      {
-        "cpu_pct": 1.9,
+        "cpu_pct": 2.1,
         "program": "node"
       },
       {
-        "cpu_pct": 1.3,
-        "program": "ChatGPT"
+        "cpu_pct": 2.1,
+        "program": "Google Chrome"
       },
       {
-        "cpu_pct": 1.1,
-        "program": "Finder"
+        "cpu_pct": 1.5,
+        "program": "rapportd"
       },
       {
-        "cpu_pct": 1,
+        "cpu_pct": 0.9,
+        "program": "Activity Monitor"
+      },
+      {
+        "cpu_pct": 0.9,
         "program": "Google Chrome Helper (Aperitif Renderer)"
+      },
+      {
+        "cpu_pct": 0.9,
+        "program": "com.apple.DriverKit-AppleBCMWLAN"
       }
     ]
   }

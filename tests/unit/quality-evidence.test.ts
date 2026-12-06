@@ -217,7 +217,7 @@ test('CLI evaluation is write-denied, current, complete and independent of the a
   requireIndependentEvaluations(realpathSync(root), run);
 });
 
-test('worktree fingerprint uses file content, executable mode, symlink text and Git metadata without Git on PATH', t => {
+test('worktree fingerprint uses file content, executable mode, canonical symlinks and Git metadata without Git on PATH', t => {
   const root = tempRepo(t);
   const git = (...args: string[]) => execFileSync('git', ['-C',root,...args]);
   git('init','-qb','main');
@@ -246,7 +246,8 @@ test('worktree fingerprint uses file content, executable mode, symlink text and 
     const linked = computeWorktreeStateDigest(root);
     rmSync(added);
     symlinkSync('missing',added);
-    assert.notEqual(computeWorktreeStateDigest(root),linked);
+    assert.notEqual(before,linked);
+    assert.throws(() => computeWorktreeStateDigest(root), {code:'EXTERNAL_WORKTREE_SYMLINK'});
     rmSync(added);
   }
   rmSync(file);

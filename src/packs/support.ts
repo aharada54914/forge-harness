@@ -1,6 +1,8 @@
+import { stagePeerRuntime, type PeerRuntime } from '../daemon/peer-credentials.ts';
 import { privateSocketDirectory } from '../daemon/socket-directory.ts';
 import { requestNestedCommand, serveNestedCommands, unavailable, validBrokerSocket } from './seatbelt-broker.ts';
 import { gitWorktree } from '../ledger/git-head.ts';
+import { excludedWorktreeInput, seatbeltInputMask } from '../ledger/worktree-digest.ts';
 // Shared plumbing for packs / overdrive / dashboard: diagnostics, git, hashing, scrubbing,
 // shell-free process execution with process-tree reaping.
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
@@ -301,7 +303,12 @@ export const safeEnv = (sandboxHome: string, extra: Record<string, string> = {})
   if (process.env.FORGE_OS_SANDBOX_ACTIVE === '1') {
     env.FORGE_OS_SANDBOX_ACTIVE = '1';
     const broker = process.env.FORGE_SANDBOX_BROKER_SOCK;
-    if (broker && validBrokerSocket(broker)) env.FORGE_SANDBOX_BROKER_SOCK = broker;
+    if (broker && validBrokerSocket(broker)) {
+      env.FORGE_SANDBOX_BROKER_SOCK = broker;
+      // Descendants use the same kernel-protected peer checker as their broker.
+      const token = process.env.FORGE_PEER_RUNTIME;
+      if (token && /^runtime-[a-zA-Z0-9]{6}$/.test(token)) env.FORGE_PEER_RUNTIME = token;
+    }
   }
   env.HOME = sandboxHome;
   if (process.platform === 'win32') Object.assign(env, { USERPROFILE: sandboxHome, APPDATA: sandboxHome, LOCALAPPDATA: sandboxHome });
@@ -411,7 +418,7 @@ function evaluatorHome(opts: SandboxOptions) {
 }
 
 // Enumerate names only. The empty read-only mounts hide underlying data even from native children.
-function linuxEnvironmentMasks(roots: string[], emptyDirectory: string): string[] {
+function linuxInputMasks(roots: string[], emptyDirectory: string, protectedRoot?: string): string[] {
   const args: string[] = [];
   const seen = new Set<string>();
   const visit = (dir: string): void => {
@@ -419,8 +426,8 @@ function linuxEnvironmentMasks(roots: string[], emptyDirectory: string): string[
     seen.add(dir);
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
-      if (entry.name.startsWith('.env')) {
-        if (entry.isSymbolicLink()) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Cannot safely mask an environment symlink.');
+      if (entry.name.startsWith('.env') || protectedRoot && within(protectedRoot, path) && excludedWorktreeInput(relative(protectedRoot,path))) {
+        if (entry.isSymbolicLink()) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Cannot safely mask a protected symlink.');
         args.push('--ro-bind', entry.isDirectory() ? emptyDirectory : '/dev/null', path);
       } else if (entry.isDirectory()) visit(path);
     }
@@ -451,7 +458,7 @@ const subpath = (p: string) => '(subpath ' + JSON.stringify(p) + ')';
 const literal = (p: string) => '(literal ' + JSON.stringify(p) + ')';
 const within = (dir: string, path: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
-function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, context?: BrokerContext, scopes?: SeatbeltScope[]): string[] | null {
+function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, context?: BrokerContext, scopes?: SeatbeltScope[], peer?: PeerRuntime): string[] | null {
   const projectReads = [realpathSync(opts.cwd), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
     ...(opts.allowedReadDirs ?? []).map(p => realpathSync(p))];
   const readFiles = (opts.allowedReadFiles ?? []).map(path => realpathSync(path));
@@ -464,17 +471,14 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
     const read = [
       '/System', '/Library/Apple', '/Library/Developer/CommandLineTools', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
       '/private/var/db/timezone', '/private/etc/ssl', '/private/etc/openssl',
-      dirname(dirname(realpathSync(process.execPath))), ...projectReads, writeDir, temp,
+      dirname(dirname(realpathSync(process.execPath))), ...projectReads, writeDir, temp, ...(peer ? [peer.dir] : []),
       ...(home ? ['/Applications', '/Library/Keychains', '/Library/Preferences', '/private/etc', '/private/var/run',
         '/private/var/db/mds', '/private/var/folders', ...MODEL_CLI_READS.map(p => join(home, p)), ...cliState] : []),
     ];
-    const denied = [...new Set([...(opts.readOnlyWorktree || home ? [realpathSync(opts.cwd)] : []),
+    const denied = [...new Set([...(peer ? [dirname(peer.dir)] : []), ...(opts.readOnlyWorktree || home ? [realpathSync(opts.cwd)] : []),
       ...(opts.denyWriteDirs ?? []).map(p => realpathSync(p))])];
     const ancestors = context?.ancestors ?? [];
-    const masks = (opts.readOnlyWorktree ? [
-        '(deny file-read-data (require-all (require-any ' + projectReads.map(subpath).join(' ') + ')' +
-          ' (regex #"/([.]git|[.]DS_Store)/(.*/)?node_modules(/|$)" #"/[.]forge/(run|cache|bin|staged-plugins)(/|$)" #"/[.]forge/evidence/(last-)?verify[.]json(/|$)" #"/changes/CHG-[0-9]+/([.]epochs|state[.]lock|evidence|reviews|state[.]json|decisions[.]tsv|trail-audit(-input)?[.]json|transcript[.]jsonl)(/|$)")))',
-      ] : []);
+    const masks = opts.readOnlyWorktree ? [seatbeltInputMask(realpathSync(opts.cwd))] : [];
     const scope = {
       writes: [writeDir, temp], denied, masks,
       readLimit: '(require-any ' + [literal('/'), ...read.map(subpath), ...readFiles.map(literal)].join(' ') + ')',
@@ -525,6 +529,7 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
     for (const dir of reads) args.push('--ro-bind', dir, dir);
     for (const file of readFiles) args.push('--ro-bind', file, file);
     args.push('--dev', '/dev', '--proc', '/proc', '--bind', writeDir, writeDir, '--bind', temp, temp);
+    if (peer) args.push('--tmpfs',dirname(peer.dir),'--ro-bind',peer.dir,peer.dir,'--remount-ro',dirname(peer.dir));
     if (opts.allowModelCliAccess) {
       const home = evaluatorHome(opts);
       for (const dir of MODEL_CLI_READS.map(p => join(home, p)).filter(existsSync)) args.push('--ro-bind', dir, dir);
@@ -533,7 +538,7 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
     }
     for (const dir of opts.denyWriteDirs ?? []) if (existsSync(dir)) args.push('--ro-bind', realpathSync(dir), realpathSync(dir));
     const emptyDirectory = mkdtempSync(join(temp, 'mask-'));
-    args.push(...linuxEnvironmentMasks([...projectReads, writeDir], emptyDirectory));
+    args.push(...linuxInputMasks([...projectReads, writeDir], emptyDirectory, opts.readOnlyWorktree ? projectReads[0] : undefined));
     for (const dir of privateRoots) args.push('--remount-ro', dir);
     if (opts.isolatedInputs) args.push('--remount-ro', '/');
     args.push('--chdir', realpathSync(opts.cwd), '--');
@@ -582,7 +587,9 @@ export async function runSandboxedCommand(argv: readonly string[], opts: Sandbox
       const socket = join(temp,'b.sock');
       context = {directory,firstSocket:socket,socket,ancestors:[]};
     }
-    return await launchSandbox(argv, opts, temp, context);
+    const peer = stagePeerRuntime();
+    try { return await launchSandbox(argv, opts, temp, peer, context); }
+    finally { peer?.close(); }
   } finally { rmSync(temp, {recursive:true,force:true}); }
 }
 
@@ -590,7 +597,7 @@ const commandEnv = ['GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'GIT_AUTHOR_NA
   'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL', 'FORGE_EVALUATOR_ROLE', 'FORGE_REVIEW_INPUTS_SHA256',
   'FORGE_CHANGE_ID', 'FORGE_EVAL_PHASE', 'FORGE_AUTHOR_MODEL_FAMILY'];
 
-async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp: string, context?: BrokerContext,
+async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp: string, peer: PeerRuntime | undefined, context?: BrokerContext,
   callerPath?: string, signal?: AbortSignal): Promise<CmdResult> {
   const writeDir = opts.readOnlyWorktree ? temp : realpathSync(opts.allowedWriteDir ?? opts.cwd);
   if (opts.readOnlyWorktree && within(realpathSync(opts.cwd), temp)) throw unavailable('Scratch must be outside the worktree.');
@@ -601,6 +608,7 @@ async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp
   }
   const env = safeEnv(temp, { TMPDIR: temp, TMP: temp, TEMP: temp });
   if (process.platform === 'darwin') env.FORGE_SOCKET_DIR = join(temp,'s');
+  if (peer) env.FORGE_PEER_RUNTIME = peer.token;
   if (callerPath !== undefined) env.PATH = callerPath;
   if (context) env.FORGE_SANDBOX_BROKER_SOCK = context.socket;
   for (const key of commandEnv) if (opts.env?.[key]) env[key] = opts.env[key];
@@ -609,7 +617,7 @@ async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp
     for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
   }
   const scopes: SeatbeltScope[] = [];
-  const prefix = sandboxPrefix(writeDir, temp, opts, context, scopes);
+  const prefix = sandboxPrefix(writeDir, temp, opts, context, scopes, peer);
   if (prefix?.[0] === '/usr/bin/sandbox-exec') {
     env.FORGE_OS_SANDBOX_ACTIVE = '1';
     if (opts.readOnlyWorktree) env.FORGE_OS_SANDBOX_PROTECTED_ROOT = realpathSync(opts.cwd);
@@ -631,7 +639,7 @@ async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp
   if (/^node(?:\.exe)?$/i.test(basename(command[0] ?? '')) && command.includes('--test') &&
       command.slice(1).every(arg => arg.startsWith('-')) && !command.includes('--')) command.push('.');
   if (/^node(?:\.exe)?$/i.test(basename(command[0] ?? '')) && !command.includes('--permission')) {
-    const read = [realpathSync(opts.cwd), writeDir, temp, ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
+    const read = [realpathSync(opts.cwd), writeDir, temp, ...(peer ? [peer.dir] : []), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
       ...(opts.allowedReadDirs ?? []), ...(opts.allowedReadFiles ?? []), ...(context ? [context.socket] : [])];
     const args = ['--permission', ...read.map(p => '--allow-fs-read=' + p),
       '--allow-fs-write=' + writeDir, '--allow-fs-write=' + temp];
@@ -654,7 +662,7 @@ async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp
           ancestors:[...ancestors,...scopes]};
         const options = {...req.opts, cwd:realpathSync.native(req.opts.cwd), requireOsSandbox:true,
           timeoutMs:Math.min(req.opts.timeoutMs ?? 600000, opts.timeoutMs ?? 600000)};
-        return launchSandbox(req.argv, options, childTemp, child, req.path, cancel);
+        return launchSandbox(req.argv, options, childTemp, peer, child, req.path, cancel);
       });
     }
     // Resolve the working directory and command only after the kernel installs the profile.
@@ -671,14 +679,16 @@ async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp
     if (prefix?.[0] === '/usr/bin/sandbox-exec' && privateSocketDirectory(dir) &&
         readdirSync(dir, {withFileTypes:true}).some(entry => entry.isSocket())) {
       const cleaned = await runCommand([...prefix, process.execPath, '--input-type=module', '-e',
-        'await (' + stopScratchDaemons.toString() + ')()'], {cwd:'/', env, timeoutMs:3000});
+        'await (' + stopScratchDaemons.toString() + ')(' + JSON.stringify(join(peer!.dir, 'forge-peercred.node')) + ')'], {cwd:'/', env, timeoutMs:3000});
       if (cleaned.exitCode !== 0) throw unavailable('Could not stop scratch daemons.');
     }
   }
 }
 
 // Executed with a clean environment by the trusted Node binary under the same Seatbelt.
-async function stopScratchDaemons() {
+async function stopScratchDaemons(addon: string) {
+  const { createRequire } = await import('node:module');
+  const { peerUid } = createRequire(addon)(addon);
   const fs = await import('node:fs');
   const net = await import('node:net');
   const dir = process.env.FORGE_SOCKET_DIR!;
@@ -692,6 +702,10 @@ async function stopScratchDaemons() {
       const socket = net.createConnection(path);
       socket.setTimeout(1000, () => socket.destroy(new Error('Shutdown timeout')));
       socket.on('connect', () => {
+        const fd = (socket as typeof socket & {_handle?: {fd: number}})._handle?.fd;
+        if (typeof fd !== 'number' || peerUid(fd) !== process.getuid!()) {
+          socket.destroy(new Error('Untrusted daemon socket')); return;
+        }
         connected = true;
         socket.write('{"op":"shutdown"}\n');
       });

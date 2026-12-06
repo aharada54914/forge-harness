@@ -66,6 +66,9 @@ export interface CloudReceipt {
   ci_run_id?: string;
   approval_ref?: string;
   applied_at?: string;
+  completed_at?: string;
+  provider_resource_id?: string;
+  provider_resource_ids?: string[];
   failure_reason?: string;
   issued_at: string;
   secrets_scrubbed: true;
@@ -683,15 +686,22 @@ const apply = step(
     '  aws cloudformation execute-change-set --change-set-name "$ref" --client-request-token "forge-$GITHUB_RUN_ID"',
     '  aws cloudformation wait stack-update-complete --stack-name "$UNIT"',
     '  test "$(aws cloudformation describe-change-set --change-set-name "$ref" --query ExecutionStatus --output text)" = EXECUTE_COMPLETE',
+    '  resource_id=$(aws cloudformation describe-stacks --stack-name "$UNIT" --query "Stacks[0].StackId" --output text)',
+    '  test "$resource_id" != None',
+    '  resource_ids=$(aws cloudformation describe-stack-resources --stack-name "$UNIT" --query "StackResources[].PhysicalResourceId" --output json)',
     'else',
     '  test "$ref" = "sha256:$(sha256sum synth/template.json | cut -d " " -f1)"',
     '  az deployment group what-if --resource-group "$RESOURCE_GROUP" --template-file synth/template.json --validation-level ProviderNoRbac --result-format FullResourcePayloads --no-pretty-print --output json > "$RUNNER_TEMP/current.json"',
     '  test "$(sha256sum "$RUNNER_TEMP/current.json" | cut -d " " -f1)" = "$(jq -er .preview_sha256 preview/preview.json)"',
     '  started=$(date -u +%FT%TZ)',
     '  jq -e --arg now "$started" \'(.preview_expires_at|fromdateiso8601)>($now|fromdateiso8601)\' preview/preview.json >/dev/null',
-    '  az deployment group create --resource-group "$RESOURCE_GROUP" --template-file synth/template.json --output none',
+    '  az deployment group create --resource-group "$RESOURCE_GROUP" --template-file synth/template.json --output json > "$RUNNER_TEMP/deployment.json"',
+    `  resource_id=$(jq -er 'select(.properties.provisioningState=="Succeeded") | .id | strings' "$RUNNER_TEMP/deployment.json")`,
+    `  resource_ids=$(jq -ce '[.properties.outputResources[].id]' "$RUNNER_TEMP/deployment.json")`,
     'fi',
-    'jq --arg parent "$(sha256sum preview/preview.json | cut -d " " -f1)" --arg approval "github-environment:$SCOPE:run/$GITHUB_RUN_ID" --arg started "$started" --arg now "$(date -u +%FT%TZ)" \'.+{receipt_kind:"apply",cloud_state:"APPLIED",applied_at:$started,issued_at:$now,approval_ref:$approval,predecessor_receipt_sha256s:[$parent]}\' preview/preview.json > applied.json',
+    'completed=$(date -u +%FT%T.%3NZ)',
+    `jq -en --arg id "$resource_id" --arg ref "$ref" --argjson ids "$resource_ids" '($id|test("[^[:space:]]")) and $id!=$ref and ($ids|type=="array" and length>0 and all(.[]; type=="string" and test("[^[:space:]]")))' >/dev/null`,
+    `jq --arg parent "$(sha256sum preview/preview.json | cut -d " " -f1)" --arg approval "github-environment:$SCOPE:run/$GITHUB_RUN_ID" --arg started "$started" --arg completed "$completed" --arg id "$resource_id" --argjson ids "$resource_ids" '.+{receipt_kind:"apply",cloud_state:"APPLIED",applied_at:$started,completed_at:$completed,issued_at:$completed,provider_resource_id:$id,provider_resource_ids:$ids,approval_ref:$approval,predecessor_receipt_sha256s:[$parent]}' preview/preview.json > applied.json`,
   ].join('\n'),
 );
 
@@ -815,6 +825,20 @@ const loadIntents = (
   return { intents, findings };
 };
 
+function resourceIds(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every(id => typeof id === 'string' && id.trim().length > 0);
+}
+
+function validDeployment(receipt: CloudReceipt): receipt is CloudReceipt & {
+  provider_resource_id: string; provider_resource_ids: string[]; completed_at: string;
+} {
+  const started = parseIsoInstant(receipt.applied_at);
+  const completed = parseIsoInstant(receipt.completed_at);
+  return typeof receipt.provider_resource_id === 'string' && !!receipt.provider_resource_id.trim() &&
+    receipt.provider_resource_id !== receipt.provider_change_ref && resourceIds(receipt.provider_resource_ids) &&
+    completed >= started && parseIsoInstant(receipt.issued_at) >= completed;
+}
+
 /** Validate the exact bytes downloaded from one Actions run, including both plan
  * receipts (synthesis and independent attestation) and every predecessor digest. */
 export const validateCloudReceiptChain = (
@@ -892,10 +916,9 @@ export const validateCloudReceiptChain = (
       applied.preview_sha256 !== preview.preview_sha256 ||
       applied.preview_expires_at !== preview.preview_expires_at ||
       applied.provider_change_ref !== preview.provider_change_ref ||
-      !applied.applied_at ||
-      Date.parse(applied.applied_at) < issued ||
-      Date.parse(applied.applied_at) >= exp ||
-      Date.parse(applied.applied_at) > Date.parse(applied.issued_at))
+      !validDeployment(applied) ||
+      parseIsoInstant(applied.applied_at) < issued ||
+      parseIsoInstant(applied.applied_at) >= exp)
   )
     throw new Error('Invalid apply receipt.');
   return applied ?? preview;
@@ -1295,10 +1318,13 @@ const hasApproval = (raw: unknown, environment: string, approver: string, previe
   });
 };
 
-const providerObservation = async (root: string, intent: CloudIntent, receipt: CloudReceipt | undefined,
+const providerObservation = async (root: string, intent: CloudIntent, receipt: CloudReceipt,
   opts: CloudStageOptions, verify: boolean): Promise<'UNKNOWN' | 'IN_SYNC' | 'DRIFTED' | 'CONTRACT_FAILED'> => {
+  if (!validDeployment(receipt)) return 'UNKNOWN';
   const request = { unit_id: intent.unit_id, environment: intent.environment, provider: intent.provider,
-    provider_resource_id: receipt?.provider_change_ref, source_revision: receipt?.source_revision, preview_sha256: receipt?.preview_sha256, applied_at: receipt?.applied_at };
+    provider_resource_id: receipt.provider_resource_id, provider_resource_ids: receipt.provider_resource_ids,
+    source_revision: receipt.source_revision, preview_sha256: receipt.preview_sha256,
+    applied_at: receipt.applied_at, completed_at: receipt.completed_at };
   let observation: Obj;
   try {
     if (!!opts.observerCommand === !!opts.observationFile) return 'UNKNOWN';
@@ -1313,9 +1339,11 @@ const providerObservation = async (root: string, intent: CloudIntent, receipt: C
     }
     const issued = parseIsoInstant(observation.observed_at);
     const now = opts.now ?? Date.now();
-    if (!receipt || !Number.isFinite(issued) || issued > now || now - issued > 300_000 ||
-        !(issued >= parseIsoInstant(receipt.applied_at)) || verify && !(issued >= parseIsoInstant(receipt.issued_at)) ||
-        !receipt.provider_change_ref?.trim() || observation.provider_resource_id !== receipt.provider_change_ref ||
+    const ids = observation.provider_resource_ids;
+    if (!Number.isFinite(issued) || issued > now + 5_000 || now - issued > 300_000 ||
+        !(issued >= parseIsoInstant(receipt.completed_at)) || verify && !(issued >= parseIsoInstant(receipt.issued_at)) ||
+        observation.provider_resource_id !== receipt.provider_resource_id || !resourceIds(ids) ||
+        !receipt.provider_resource_ids.every(id => ids.includes(id)) ||
         !receipt.preview_sha256 || observation.preview_sha256 !== receipt.preview_sha256 ||
         observation.source_revision !== receipt.source_revision || receipt.source_revision !== gitHead(root)) return 'UNKNOWN';
     const stacks = intent.provider === 'aws' ? ['CREATE_COMPLETE', 'UPDATE_COMPLETE', 'IMPORT_COMPLETE'] : ['Succeeded', 'SUCCEEDED'];
@@ -1397,32 +1425,35 @@ export const runCloudStage = async (repoRoot: string, harnessRoot: string, stage
   const observations: NonNullable<CloudResult['observations']> = [];
   let unknown = false;
   for (const { intent, intentFile, receipt, path, problems } of locals) {
-    if (stage === 'observe' && (problems.length || receipt?.receipt_kind !== 'apply' || receipt.cloud_state !== 'APPLIED' ||
-        receipt.intent_sha256 !== sha256File(intentFile))) {
-      unknown = true;
-      observations.push({ unit_id: intent.unit_id, environment: intent.environment, state: 'UNKNOWN' });
-      findings.push(cf('CLOUD_STATE_UNKNOWN', 'Missing or invalid applied receipt for ' + intent.unit_id, 'Import the current apply receipt.'));
+    if (!receipt || receipt.receipt_kind !== 'apply' || receipt.cloud_state !== 'APPLIED' || !path || problems.length) {
+      if (stage === 'observe') {
+        unknown = true;
+        observations.push({ unit_id: intent.unit_id, environment: intent.environment, state: 'UNKNOWN' });
+        findings.push(cf('CLOUD_STATE_UNKNOWN', 'Missing or invalid applied receipt for ' + intent.unit_id, 'Import the current apply receipt.'));
+      } else {
+        for (const [code, message] of problems) findings.push(cf(code, message, 'Import signed apply evidence.'));
+        if (receipt?.receipt_kind !== 'apply' || receipt.cloud_state !== 'APPLIED')
+          findings.push(cf('CLOUD_NOT_APPLIED', intent.unit_id + ' has no completed apply receipt.', 'Complete the protected apply job.'));
+      }
       continue;
     }
-    if (stage === 'verify') {
-      for (const [code, message] of problems) findings.push(cf(code, message, 'Import signed apply evidence.'));
-      if (receipt?.receipt_kind !== 'apply' || receipt.cloud_state !== 'APPLIED') {
-        findings.push(cf('CLOUD_NOT_APPLIED', intent.unit_id + ' has no completed apply receipt.', 'Complete the protected apply job.'));
-        continue;
+    let applied: CloudReceipt;
+    try {
+      const env = opts.env ?? process.env;
+      const repository = opts.ciRepository ?? githubRepo(repoRoot) ?? env.GITHUB_REPOSITORY;
+      if (!repository || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) throw new Error('Missing evidence repository.');
+      applied = await verifyLocalChain(repoRoot, harnessRoot, intent, intentFile, path, receipt.source_revision, repository, receipt.ci_run_id!,
+        opts.attesterWorkflow ?? env.FORGE_CLOUD_ATTEST_WORKFLOW, now, true);
+    } catch (e) {
+      if (stage === 'observe') {
+        unknown = true;
+        observations.push({ unit_id: intent.unit_id, environment: intent.environment, state: 'UNKNOWN' });
       }
-      if (problems.length) continue;
-      try {
-        const env = opts.env ?? process.env;
-        const repository = opts.ciRepository ?? githubRepo(repoRoot) ?? env.GITHUB_REPOSITORY;
-        if (!repository || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) throw new Error('Missing evidence repository.');
-        await verifyLocalChain(repoRoot, harnessRoot, intent, intentFile, path!, receipt.source_revision, repository, receipt.ci_run_id!,
-          opts.attesterWorkflow ?? env.FORGE_CLOUD_ATTEST_WORKFLOW, now, true);
-      } catch (e) {
-        findings.push(cf('CLOUD_RECEIPT_INVALID', String(e), 'Import complete signed evidence for this deployment.'));
-        continue;
-      }
+      findings.push(cf(stage === 'observe' ? 'CLOUD_STATE_UNKNOWN' : 'CLOUD_RECEIPT_INVALID', String(e),
+        'Import complete signed evidence for this deployment.'));
+      continue;
     }
-    const state = await providerObservation(repoRoot, intent, receipt, opts, stage === 'verify');
+    const state = await providerObservation(repoRoot, intent, applied, opts, stage === 'verify');
     observations.push({ unit_id: intent.unit_id, environment: intent.environment, state: state === 'CONTRACT_FAILED' ? 'IN_SYNC' : state });
     if (state === 'UNKNOWN') {
       unknown = true;

@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as net from 'node:net';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -6,6 +6,9 @@ import { userInfo } from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EXIT_CODES, ForgeError, HOST_IDS, type HostId } from '../contracts.ts';
+import { buildNativeFastClient } from './build-fast-client.ts';
+export { buildNativeFastClient };
+import { assertSocketPeerUid } from './peer-credentials.ts';
 import { socketDirectory } from './socket-directory.ts';
 import { sha256Hex } from '../pure/jcs.ts';
 import { evaluatePreToolHook, fileCacheStats } from '../security/hook-guard.ts';
@@ -230,7 +233,10 @@ function queryDaemon(socketPath: string, req: DaemonRequest, timeoutMs: number):
       clearTimeout(timer);
       fn();
     };
-    conn.on('connect', () => conn.write(frame, (error) => { if (error) conn.destroy(error); }));
+    conn.on('connect', () => {
+      try { assertSocketPeerUid(conn); } catch (error) { finish(() => reject(error)); return; }
+      conn.write(frame, (error) => { if (error) conn.destroy(error); });
+    });
     conn.on('data', (chunk: Buffer) => {
       received += chunk.length;
       if (received > MAX_FRAME_BYTES) return conn.destroy(new Error('oversize daemon response'));
@@ -452,6 +458,7 @@ export async function startKernelDaemonServer(
   };
 
   const server = net.createServer({ allowHalfOpen: true }, (conn) => {
+    try { assertSocketPeerUid(conn); } catch { return; }
     connections.add(conn);
     const deadline = setTimeout(() => conn.destroy(), RESPONSE_TIMEOUT_MS);
     conn.setTimeout(RESPONSE_TIMEOUT_MS, () => conn.destroy());
@@ -582,30 +589,6 @@ function cliHandler(cwd: string, harnessRoot: string): Handler {
       );
     });
   };
-}
-
-export function buildNativeFastClient(harnessRoot: string, outBinPath: string): { built: boolean; binPath: string; reason?: string } {
-  if (process.platform === 'win32') return { built: false, binPath: outBinPath, reason: 'native client is POSIX-only' };
-  const src = path.join(harnessRoot, 'native', 'forge-fast.c');
-  if (!fs.existsSync(src)) return { built: false, binPath: outBinPath, reason: `missing ${src}` };
-  if (fs.existsSync(outBinPath) && fs.statSync(outBinPath).mtimeMs >= fs.statSync(src).mtimeMs) {
-    return { built: true, binPath: outBinPath };
-  }
-  const cc = fs.existsSync('/usr/bin/cc') ? '/usr/bin/cc' : 'cc';
-  const args = ['-std=c11', '-O3', '-Wall', '-Wextra', '-Werror'];
-  const absRoot = path.resolve(harnessRoot);
-  args.push(`-DFORGE_HARNESS_ROOT=${JSON.stringify(absRoot)}`);
-  fs.mkdirSync(path.dirname(outBinPath), { recursive: true });
-  const tmp = `${outBinPath}.tmp-${process.pid}`;
-  try {
-    execFileSync(cc, [...args, src, '-o', tmp], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 });
-    fs.renameSync(tmp, outBinPath);
-    return { built: true, binPath: outBinPath };
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    const stderr = (e as { stderr?: Buffer }).stderr?.toString('utf8').trim();
-    return { built: false, binPath: outBinPath, reason: stderr || (e as Error).message };
-  }
 }
 
 // `node src/daemon/kernel-daemon.ts --serve <cwd> --harness-root <dir>` (spawned by ensureDaemonRunning).

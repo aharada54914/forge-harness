@@ -797,7 +797,9 @@ function observationInput(path: string, root: string) {
 }
 
 interface SqlTelemetry {
-  engine: string | SqlContract['engine'];
+  engine: SqlContract['engine'];
+  lock_timeout_ms: number;
+  statement_timeout_ms: number;
   database_id: string;
   migrations_sha256: string;
   observed_at: string;
@@ -811,15 +813,22 @@ interface SqlTelemetry {
   invalid_indexes: unknown[];
 }
 
-function decodeTelemetry(json: string, c: SqlContract, migrationsHash: string): SqlTelemetry {
+function decodeTelemetry(json: string, c: SqlContract, migrationsHash: string, inputHash: string, startedMs?: number): SqlTelemetry {
   const r = JSON.parse(json);
-  if (!c.database_id?.trim() || r?.database_id !== c.database_id || r.migrations_sha256 !== migrationsHash ||
-      !(r.engine === c.engine.family || r.engine?.family === c.engine.family && r.engine.version === c.engine.version) ||
-      !Number.isFinite(parseIsoInstant(r.observed_at)) || typeof r.partial_ddl_detected !== 'boolean' ||
+  const observedMs = parseIsoInstant(r?.observed_at);
+  const now = Date.now();
+  const earliest = startedMs === undefined ? now - 300_000 : startedMs - 1_000;
+  if (!Number.isFinite(observedMs) || observedMs < earliest || observedMs > now + 5_000)
+    throw new Error('Telemetry observation is outside the allowed time window');
+  if (!c.database_id?.trim() || r.database_id !== c.database_id || r.migrations_sha256 !== migrationsHash ||
+      r.input_sha256 !== inputHash || r.statement_timeout_ms !== c.execution_limits.statement_timeout_ms ||
+      r.lock_timeout_ms !== c.execution_limits.lock_timeout_ms ||
+      !r.engine || typeof r.engine !== 'object' || Array.isArray(r.engine) ||
+      !Object.entries(c.engine).every(([key, value]) => r.engine[key] === value) || typeof r.partial_ddl_detected !== 'boolean' ||
       !['applied_migrations', 'schema_objects', 'active_queries', 'open_transactions', 'blocking_locks', 'invalid_indexes']
         .every(k => Array.isArray(r[k])) ||
       !r.applied_migrations.every((path: unknown) => typeof path === 'string' && path.length > 0)) {
-    throw new Error('Missing telemetry or mismatched target database, engine or migration digest');
+    throw new Error('Missing telemetry or mismatched target database, engine, migration digest or execution limits');
   }
   return r;
 }
@@ -858,10 +867,12 @@ export const observeSqlState = async (contractPath: string, migrationsDir: strin
       if (opts.db) throw new Error('SQLite --db cannot observe a ' + c.engine.family + ' contract');
       const migrationsHash = jcsSha256(migrations);
       const payload = { schema: 'forge-sql-observe/v1', engine: c.engine, database_id: c.database_id,
-        migrations, migrations_sha256: migrationsHash };
+        migrations, migrations_sha256: migrationsHash, lock_timeout_ms: c.execution_limits.lock_timeout_ms,
+        statement_timeout_ms: c.execution_limits.statement_timeout_ms };
       const input_sha256 = jcsSha256(payload);
       const timeoutMs = Math.min(c.execution_limits.statement_timeout_ms, 60000);
       let json: string;
+      let startedMs: number | undefined;
       if (opts.observationFile) {
         const file = observationInput(opts.observationFile, v.repoRoot);
         if (statSync(file).size > 1_000_000) throw new Error('Telemetry exceeds the maximum report size');
@@ -869,17 +880,17 @@ export const observeSqlState = async (contractPath: string, migrationsDir: strin
       } else {
         const options = { cwd: home, env: safeEnv(home), timeoutMs };
         observer = verifierIdentity(tokenize(opts.observerCommand!));
+        startedMs = Date.now();
         const result = await runSandboxedCommand(observer.command, { ...options, allowLocalhost: true,
           allowedReadFiles: observer.files.map(f => f.path), input: JSON.stringify({ ...payload, input_sha256 }) });
         if (result.exitCode !== 0 || result.timedOut || result.truncated) throw new Error('Database observer failed or timed out');
         json = result.stdout;
       }
-      const report = decodeTelemetry(json, c, migrationsHash);
-      if (report.input_sha256 !== input_sha256)
-        throw new Error('Telemetry does not match the requested migration set');
+      const report = decodeTelemetry(json, c, migrationsHash, input_sha256, startedMs);
       catalog = { source: opts.observationFile ? 'observation-file' : 'observer-command',
         database_id: report.database_id, migrations_sha256: migrationsHash, observed_at: report.observed_at,
-        engine: report.engine, schema_objects: report.schema_objects.length, schema_sha256: jcsSha256(report.schema_objects),
+        engine: report.engine, lock_timeout_ms: report.lock_timeout_ms, statement_timeout_ms: report.statement_timeout_ms,
+        schema_objects: report.schema_objects.length, schema_sha256: jcsSha256(report.schema_objects),
         partial_ddl_detected: report.partial_ddl_detected, active_queries: report.active_queries.length,
         open_transactions: report.open_transactions.length, blocking_locks: report.blocking_locks.length,
         invalid_indexes: report.invalid_indexes.length };

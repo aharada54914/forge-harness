@@ -8,21 +8,23 @@ import { runSandboxedCommand } from '../../src/packs/support.ts';
 import { planAndValidateCloud } from '../../src/packs/cloud.ts';
 import { runIsolationPreflight, scanAntiAlibi } from '../../src/security/hook-guard.ts';
 import { activeWaiver, executableCode, snippetSha256, waiverErrors } from '../../src/security/anti-alibi.ts';
+import { hasWaiverReview } from '../../src/security/waiver-review.ts';
 import { jcsSha256, sha256Hex } from '../../src/pure/jcs.ts';
 import { harness, put, reviewSigner, reviewTrust, schema, tempRepo } from './fixtures.ts';
 
-function signWaiver(t: TestContext, root: string, waiver: {approved_by: string}, teams: string[] = [], fields = {}) {
+function signWaiver(t: TestContext, root: string, waiver: {approved_by: string}, teams: string[] = [], fields: Record<string, unknown> = {}) {
   const role = 'github-pr-review';
   const ownerFile = existsSync(join(root,'.github/CODEOWNERS')) ? '.github/CODEOWNERS' : 'CODEOWNERS';
   const git = (...args: string[]) => execFileSync('git', args, {cwd:root, encoding:'utf8'}).trim();
   git('init', '-q');
   git('add', ownerFile);
   git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','Ownership policy','--allow-empty');
+  const head = git('rev-parse', 'HEAD');
   const review = {role, mechanism: role, pr_number: 42, review_id: 712, approver: waiver.approved_by,
-    approver_teams: teams, approved_commit_sha: git('rev-parse', 'HEAD'), base_branch: 'main',
+    approver_teams: teams, base_commit_sha: head, approved_commit_sha: head, base_branch: 'main',
     branch_protection: {require_code_owner_reviews:true, required_approving_review_count:1},
     codeowners_sha256: sha256Hex(readFileSync(join(root,ownerFile))), waivers_sha256: jcsSha256(waiver), verified: true, ...fields};
-  const public_key = reviewSigner(t, root)(review);
+  const public_key = reviewSigner(t, root)(JSON.parse(JSON.stringify(review)));
   put(root, '.forge/approvers.json', {approvers:{['@' + waiver.approved_by]:{public_key}}});
   return JSON.parse(readFileSync(join(root, 'changes/CHG-001/reviews', role + '.json'), 'utf8'));
 }
@@ -279,7 +281,7 @@ test('waivers require human provenance, tracking, a current window and the exact
   assert.equal(active({...valid, approval: signWaiver(t,cwd,valid,['@example/security'])}), false, 'last matching rule and preferred file');
   put(cwd, '.github/CODEOWNERS', '/.forge/ @example/security\n');
   for (const fields of [{branch_protection:{required_approving_review_count:1}}, {base_branch:'other'},
-    {approved_commit_sha:'a'.repeat(40)}, {codeowners_sha256:'0'.repeat(64)}]) {
+    {base_commit_sha:undefined}, {base_commit_sha:'a'.repeat(40)}, {approved_commit_sha:'a'.repeat(40)}, {codeowners_sha256:'0'.repeat(64)}]) {
     assert.equal(active({...valid,approval:signWaiver(t,cwd,valid,['@example/security'],fields)}),false);
   }
   const approval = signWaiver(t, cwd, valid, ['@example/security']);
@@ -309,4 +311,28 @@ test('waivers require human provenance, tracking, a current window and the exact
     if (label !== 'changed source') assert.notDeepEqual(waiverErrors(entry, now, cwd), [], label);
   }
   assert.equal(active({...valid, path:'other.ts'}), false);
+});
+
+test('waiver reviews resolve the owning policy on the signed PR base', t => {
+  const cwd = tempRepo(t);
+  reviewTrust(t);
+  const git = (...args: string[]) => execFileSync('git', args, {cwd, encoding:'utf8'}).trim();
+  const policy = '/.forge/waivers.json @alice\n';
+  git('init', '-qb', 'main');
+  put(cwd, 'CODEOWNERS', policy);
+  git('add', 'CODEOWNERS');
+  git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','Base policy');
+  const base = git('rev-parse', 'HEAD');
+  const fields = {base_commit_sha:base, codeowners_sha256:sha256Hex(policy)};
+  git('checkout', '-qb', 'review');
+  put(cwd, '.github/CODEOWNERS', '/.forge/waivers.json @mallory\n');
+  for (const [approver, allowed] of [['mallory', false], ['alice', true]] as const) {
+    const waiver = {approved_by:approver, base_commit_sha:base};
+    const approval = signWaiver(t, cwd, waiver, [], fields);
+    assert.equal(hasWaiverReview(cwd, waiver, approval), allowed);
+  }
+  const waiver = {approved_by:'mallory'};
+  const fakeBase = git('rev-parse','HEAD');
+  const approval = signWaiver(t, cwd, waiver, [], {base_commit_sha:fakeBase});
+  assert.equal(hasWaiverReview(cwd, waiver, approval), false, 'PR commit is unreachable from main');
 });

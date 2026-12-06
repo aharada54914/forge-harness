@@ -17,9 +17,11 @@ function buildClient(t: import('node:test').TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'forge-native-timeout-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const binary = join(root, 'forge-fast');
-  const build = spawnSync('cc', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-DFORGE_HARNESS_ROOT=' + JSON.stringify(root),
+  const build = spawnSync('cc', ['-std=c11', '-O3', '-Wall', '-Wextra', '-Werror', '-DFORGE_HARNESS_ROOT=' + JSON.stringify(root),
     resolve(import.meta.dirname, '../../native/forge-fast.c'), '-o', binary], { encoding: 'utf8' });
   assert.equal(build.status, 0, build.stderr);
+  // Exclude the OS first-launch scan of each newly linked unsigned binary from the hook timer.
+  assert.equal(spawnSync(binary, []).status, 2);
   return { root, binary };
 }
 
@@ -31,7 +33,7 @@ test('the native hook enforces a total deadline and kills a hung hook process gr
     "import { spawn } from 'node:child_process';",
     "import { closeSync, writeFileSync } from 'node:fs';",
     "const sleeper = spawn('/bin/sleep', ['10'], { stdio: 'ignore' });",
-    'writeFileSync(' + JSON.stringify(pidFile) + ', String(sleeper.pid));',
+    'writeFileSync(' + JSON.stringify(pidFile) + ', JSON.stringify([process.pid, sleeper.pid]));',
   ];
   const scripts = {
     // Holds stdout open: the read loop must stop at the deadline.
@@ -39,7 +41,8 @@ test('the native hook enforces a total deadline and kills a hung hook process gr
     // Closes both pipes and keeps running: the non-blocking reaper must stop at the deadline.
     'closed pipes': [...hung, 'closeSync(1); closeSync(2);', 'setTimeout(() => {}, 10000);'],
   };
-  const env = { ...process.env, FORGE_HOOK_TIMEOUT_MS: '150' };
+  const budget = 350;
+  const env = { ...process.env, FORGE_HOOK_TIMEOUT_MS: String(budget) };
   for (const [label, body] of Object.entries(scripts)) {
     writeFileSync(join(root, 'bin/forge-hook.mjs'), body.join('\n'));
     for (const host of ['claude-code', 'antigravity', 'codex']) {
@@ -48,7 +51,7 @@ test('the native hook enforces a total deadline and kills a hung hook process gr
       const result = spawnSync(binary, ['hook', '--host', host], { cwd: root, input: '{}', encoding: 'utf8', env, timeout: 8000 });
       const elapsed = performance.now() - started;
       assert.equal(result.signal, null, label);
-      assert.ok(elapsed < 3000, `${label}/${host} took ${Math.round(elapsed)} ms`);
+      assert.ok(elapsed < budget + 50, `${label}/${host} took ${Math.round(elapsed)} ms`);
       if (host === 'antigravity') {
         assert.equal(result.status, 0, label);
         assert.equal(result.stdout, '{"decision":"deny","reason":"hook_fallback_timeout"}\n');
@@ -59,7 +62,8 @@ test('the native hook enforces a total deadline and kills a hung hook process gr
         assert.match(result.stdout, /hook_fallback_timeout/);
         assert.match(result.stderr, /^HOOK_FAIL_CLOSED: hook_fallback_timeout/);
       }
-      const sleeper = Number(readFileSync(pidFile, 'utf8'));
+      const [hook, sleeper] = JSON.parse(readFileSync(pidFile, 'utf8'));
+      assert.equal(alive(hook), false, `${label}/${host} did not reap the direct hook child`);
       const until = Date.now() + 2000;
       while (alive(sleeper) && Date.now() < until) spawnSync('/bin/sleep', ['0.05']);
       assert.equal(alive(sleeper), false, `${label}/${host} left the hook's child process running`);
@@ -101,7 +105,7 @@ test('a connected daemon that stalls returns a host-specific timeout within the 
       assert.equal(code, host === 'antigravity' ? 0 : 2);
       assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), host === 'antigravity'
         ? { decision: 'deny', reason: 'hook_timeout' } : { permissionDecision: 'deny', reason: 'hook_timeout' });
-      assert.ok(elapsed >= 145 && elapsed < 600, `${host} took ${elapsed} ms`);
+      assert.ok(elapsed >= 100 && elapsed < 200, `${host} took ${elapsed} ms`);
     } finally {
       socket.destroy();
     }
@@ -123,12 +127,12 @@ for size in [4096, 1]:
     except BlockingIOError: pass
 os.set_blocking(w, True)
 start = time.monotonic()
-p = subprocess.run([sys.argv[1], 'hook', '--host', sys.argv[2]], stdout=w, input=b'{}', timeout=2)
-assert p.returncode == (0 if sys.argv[2] == 'antigravity' else 2), p.returncode
-assert time.monotonic() - start < 0.75
+p = subprocess.run([sys.argv[1], 'hook', '--host', sys.argv[2]], stdout=w, input=b'{}')
+assert p.returncode == 2, p.returncode
+assert time.monotonic() - start < 0.22
 `;
   for (const host of ['antigravity','codex']) {
-    const result = spawnSync('python3',['-c',script,binary,host], {cwd:root, encoding:'utf8',
+    const result = spawnSync('python3',['-c',script,binary,host], {cwd:root, encoding:'utf8', timeout:3000,
       env:{...process.env, FORGE_HOOK_TIMEOUT_MS:'150'}});
     assert.equal(result.status,0,result.stderr);
   }
