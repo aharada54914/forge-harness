@@ -12,11 +12,11 @@ const model = 'gpt-6.2-sol';
 // The parent selects and reads the bundle. No project-supplied program runs with provider access.
 export async function codexReview(root: string, cwd: string, run: WorkflowRun, phase: string, role: string,
   digest: string, authorFamily: string, inputs: Set<string>, reviewFiles: string[]) {
-  cwd = realpathSync(cwd);
+  cwd = realpathSync.native(cwd);
   const files = [...new Set([...inputs].map(file => relative(root, file)).concat(reviewFiles))];
   const contents = Object.fromEntries(files.map(file => {
     const path = resolve(cwd, file);
-    if (!path.startsWith(cwd + sep) || realpathSync(path) !== path ||
+    if (!path.startsWith(cwd + sep) || realpathSync.native(path) !== path ||
         file.split(/[\\/]/).some(s => s.startsWith('.env') || s === '.git') || !statSync(path).isFile()) {
       throw new ForgeError('INVALID_REVIEW_INPUT', 2, file);
     }
@@ -43,7 +43,7 @@ export async function codexReview(root: string, cwd: string, run: WorkflowRun, p
   if (result.exitCode || result.truncated || result.timedOut) {
     const diagnostic = scrubSecrets(result.stdout + '\n' + result.stderr);
     const denied = diagnostic.split('\n').some(line => /(?:write|create|rename|unlink|FileSystemWrite)/i.test(line)
-      && /EPERM|Operation not permitted|EROFS|Read-only file system|FileSystemWrite/i.test(line) && [cwd,realpathSync(root)].some(path => line.includes(path)));
+      && /EPERM|Operation not permitted|EROFS|Read-only file system|FileSystemWrite/i.test(line) && [cwd,realpathSync.native(root)].some(path => line.includes(path)));
     throw new ForgeError(denied ? 'EVALUATOR_MUTATED_WORKTREE' : 'EVALUATOR_FAILED',2,role + ' ' + diagnostic.slice(-1000));
   }
   const events = result.stdout.trim().split('\n').map(line => JSON.parse(line));

@@ -1,4 +1,4 @@
-import {existsSync,mkdirSync,readFileSync,symlinkSync,statSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
+import {closeSync,existsSync,mkdirSync,mkdtempSync,readFileSync,symlinkSync,statSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
 import {dirname,join,relative,sep} from 'node:path';
 import {computeInputContentDigests,seatbeltInputMask} from '../src/ledger/worktree-digest.ts';
 import {inVerificationCopy} from '../src/ledger/quality-evidence.ts';
@@ -23,13 +23,13 @@ export async function inputs() {
     git(root,['add','tracked']);
     const head=commitTree(root,git(root,['write-tree']),'fixture');git(root,['update-ref','HEAD',head]);
     symlinkSync('tracked',join(root,'link-relative'));symlinkSync(join(root,'tracked'),join(root,'link-absolute'));
-    const {linuxInputMasks}=await internals('../src/packs/support.ts',['linuxInputMasks']);
+    const {linuxInputMasks,sandboxPrefix}=await internals('../src/packs/support.ts',['linuxInputMasks','sandboxPrefix']);
     const mask=seatbeltInputMask(root).match(/#"\/([^"]+)"/)?.[1];
     if(!mask) throw Error('Unrecognized Seatbelt mask');
     const seatbelt=new RegExp('^'+mask);
     const masks=join(tmp.root,'masks'); mkdirSync(masks);
-    const args:string[]=linuxInputMasks([root],masks,[root]), masked:string[]=[];
-    for(let i=0;i<args.length;i+=3) masked.push(relative(root,args[i+2]));
+    const bindings:Map<string,string>=linuxInputMasks([root],masks,[root]);
+    const masked=[...bindings.keys()].map(path=>relative(root,path));
     const copied=await inVerificationCopy(root,head,async cwd=>files.map(([p])=>existsSync(join(cwd,p)) && readFileSync(join(cwd,p),'utf8')==='sample'));
     const results=files.map(([p,expected],i)=>{
       const file=join(root,p), before=JSON.stringify(computeInputContentDigests(root));
@@ -51,14 +51,38 @@ export async function inputs() {
         digestError==='EXTERNAL_WORKTREE_SYMLINK' && copyError===digestError;
       return [{action:r?'compare original input bytes':'reject external input',to:{...s,checked:true},violation:valid?undefined:'InputScope'}];
     });
-    for (let i=0; i<args.length; i+=3) {
-      const source=args[i+1], path=args[i+2];
+    for (const [path,source] of bindings) {
       const envFile=path.split(sep).at(-1)!.startsWith('.env') && statSync(path).isFile();
       const valid=envFile ? source==='/dev/null' : (statSync(source).mode & 0o777)===0 &&
         statSync(source).isDirectory()===statSync(path).isDirectory();
       if (!valid) report.violations.BwrapPathReadability=['mask '+relative(root,path)];
     }
     report.checks=4*files.length+3;
+    if (process.platform==='linux') {
+      // /etc/hosts is visible through the implicit / bind. Private /tmp is hidden
+      // except for directories explicitly mounted back into the namespace.
+      const broker=join(tmp.root,'broker'), socket=join(broker,'sock');
+      const hidden=join(tmp.root,'hidden'), missing=join(root,'missing');
+      const source=join(masks,'file');
+      for (const [target,expected] of [['/etc/hosts','bound'],[hidden,'hidden'],[missing,'refused'],[join(root,'link-relative'),'refused']]) {
+        const parent={denied:[],linux:{reads:['/'], files:[], protectedRoots:[], isolated:false, masks:new Map([[target,source]])}};
+        const context={directory:broker,firstSocket:socket,socket,ancestors:[parent]};
+        const childMasks=mkdtempSync(join(tmp.root,'child-masks-')), fds:number[]=[];
+        let actual;
+        try {
+          const args:string[]=sandboxPrefix(root,root,{cwd:root},context,[],undefined,childMasks,fds);
+          actual=args.some((arg,i)=>arg==='--ro-bind' && args[i+1]===source && args[i+2]===target)?'bound':'hidden';
+        } catch(error) {
+          if ((error as {code?:string}).code!=='SANDBOX_UNAVAILABLE') throw error;
+          actual='refused';
+        } finally {
+          fds.forEach(closeSync);
+          rmdirSync(join(childMasks,'dir'));
+        }
+        report.checks++;
+        if(actual!==expected) report.violations.InheritedMask=[target,expected,actual];
+      }
+    }
     return report;
   } finally {
     const mask=join(tmp.root,'masks','dir');

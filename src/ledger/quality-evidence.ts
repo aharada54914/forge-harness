@@ -15,7 +15,7 @@ function blocked(code: string, detail: string): never { throw new ForgeError(cod
 
 function local(root: string, name: string) {
   const path = resolve(root, name);
-  if (!path.startsWith(realpathSync(root) + sep) || realpathSync(path) !== path ||
+  if (!path.startsWith(realpathSync.native(root) + sep) || realpathSync.native(path) !== path ||
       toPosix(relative(root, path)).split('/').some(p => p.startsWith('.env'))) {
     blocked('INVALID_REVIEW_INPUT', name);
   }
@@ -144,7 +144,7 @@ export function copyWorkingInputs(root: string, copyRoot: string, installedOnly 
           const target = join(copyRoot, inputSymlinkTarget(root, rel));
           // Windows needs the target type even when the copy has not reached it yet.
           const type = process.platform === 'win32' && statSync(input).isDirectory() ? 'dir' : 'file';
-          symlinkSync(toPosix(relative(dirname(out), target)) || '.', out, type);
+          symlinkSync(relative(dirname(out), target) || '.', out, type);
         } else blocked('UNSUPPORTED_WORKTREE_ENTRY', rel);
       }
     }
@@ -230,7 +230,7 @@ export function saveQualityReceipt(root: string, run: WorkflowRun | undefined, n
   const receipt = {...body, evidence_sha256:jcsSha256(body)};
   const dir = run ? join(root,'changes',run.change_id,'evidence') : join(root,'.forge/evidence');
   mkdirSync(dir,{recursive:true});
-  if (realpathSync(dir) !== join(realpathSync(root),relative(root,dir))) blocked('INVALID_EVIDENCE_PATH',dir);
+  if (realpathSync.native(dir) !== join(realpathSync.native(root),relative(root,dir))) blocked('INVALID_EVIDENCE_PATH',dir);
   writeAtomic(join(dir,(!run && name === 'verify' ? 'last-verify' : name)+'.json'),JSON.stringify(receipt)+'\n');
   return receipt;
 }

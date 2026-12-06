@@ -22,6 +22,7 @@ function world(t: TestContext) {
   const root = tempRepo(t);
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: GIT_ENV }).trim();
   git('init', '-qb', 'main');
+  git('config', 'core.autocrlf', 'false');
   const signer = reviewSigner(t, root);
   /** Signs a github-pr-review attestation for `waiver` and pins the approver's key, exactly like a real receipt. */
   const sign = (waiver: { approved_by: string }, fields: Record<string, unknown>) => {
@@ -85,7 +86,7 @@ test('P7: the waiver approver must own .forge/waivers.json under the first CODEO
     if (c.symlink) {
       mkdirSync(join(root, 'docs'), { recursive: true });
       rmSync(join(root, 'docs/CODEOWNERS'), { force: true });
-      symlinkSync('../CODEOWNERS', join(root, 'docs/CODEOWNERS'));
+      symlinkSync(join('..', 'CODEOWNERS'), join(root, 'docs/CODEOWNERS'), 'file');
     }
     git('add', '-A');
     git('commit', '-q', '--allow-empty', '-m', 'policy');

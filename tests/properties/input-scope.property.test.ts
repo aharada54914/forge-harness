@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { mutationResults, calibrationReceipt, verifiedCalibration, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
 import { inVerificationCopy } from '../../src/ledger/quality-evidence.ts';
@@ -17,7 +17,7 @@ const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 
   GIT_COMMITTER_EMAIL: 'f@localhost', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
 
 function repo(t: TestContext, files: Record<string, string>, prefix = 'forge-prop-scope-') {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [rel, body] of Object.entries(files)) write(root, rel, body);
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: GIT_ENV }).trim();
@@ -112,7 +112,7 @@ const mutation: Arbitrary<Mutation> = frequency<Mutation>(
 
 test('P8: excluded writes never move the fingerprint; every included byte, mode bit and directory does; reverting restores it', t => {
   const { root } = repo(t, BASE_TREE);
-  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'forge-prop-outside-')));
+  const outside = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-prop-outside-')));
   t.after(() => rmSync(outside, { recursive: true, force: true }));
   writeFileSync(join(outside, 'secret.ts'), 'export {};\n');
   const fp = () => {
@@ -181,7 +181,7 @@ test('P8: excluded writes never move the fingerprint; every included byte, mode 
         case 'escape': {
           const dir = join(root, m.where === 'src' ? 'src' : 'node_modules/pkg');
           const link = join(dir, 'escape');
-          const target = { outside: join(outside, 'secret.ts'), parent: '../../..', excluded: join(root, '.forge/evidence/verify.json'),
+          const target = { outside: join(outside, 'secret.ts'), parent: join('..', '..', '..'), excluded: join(root, '.forge/evidence/verify.json'),
             dangling: join(root, 'src/missing.ts') }[m.target];
           if (!fixtureLink(target, link, m.target === 'parent' ? 'dir' : 'file')) break;
           undo.push(() => rmSync(link));
@@ -225,7 +225,8 @@ test('P8: the verification copy reproduces the exact fingerprint, unstaged edits
       const target = directory ? dirname(file) : file;
       mkdirSync(join(root, 'tests'), { recursive: true });
       const name = 'tests/link-' + k;
-      if (fixtureLink(absolute ? join(root, target) : join('..', target), join(root, name), directory ? 'dir' : 'file')) {
+      const destination = join(root, name), source = join(root, target);
+      if (fixtureLink(absolute ? source : relative(dirname(destination), source) || '.', destination, directory ? 'dir' : 'file')) {
         links.set(name, target);
       }
     });
@@ -240,7 +241,7 @@ test('P8: the verification copy reproduces the exact fingerprint, unstaged edits
       for (const [name, target] of links) {
         const link = join(cwd, name);
         assert.ok(lstatSync(link).isSymbolicLink());
-        assert.equal(realpathSync(link), join(cwd, target), 'links are relocated into the copy');
+        assert.equal(realpathSync.native(link), join(cwd, target), 'links are relocated into the copy');
       }
     });
   }, { runs: 12 });

@@ -426,11 +426,11 @@ function linuxMaskEntries(dir: string) {
 }
 
 // Enumerate names only. The empty read-only mounts hide underlying data even from native children.
-function linuxInputMasks(roots: string[], maskRoot: string, protectedRoots: string[]): string[] {
+function linuxInputMasks(roots: string[], maskRoot: string, protectedRoots: string[]): Map<string, string> {
   const fileMask = join(maskRoot, 'file'), dirMask = join(maskRoot, 'dir');
   writeFileSync(fileMask, '', {flag:'wx',mode:0});
   mkdirSync(dirMask, {mode:0});
-  const args: string[] = [];
+  const masks = new Map<string, string>();
   const seen = new Set<string>();
   const visit = (dir: string): void => {
     if (dir === maskRoot || seen.has(dir)) return;
@@ -440,7 +440,7 @@ function linuxInputMasks(roots: string[], maskRoot: string, protectedRoots: stri
       if (entry.name.startsWith('.env') || protectedRoots.some(root => within(root, path) && excludedWorktreeInput(relative(root,path)))) {
         if (entry.isSymbolicLink()) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Cannot safely mask a protected symlink.');
         const source = entry.isDirectory() ? dirMask : entry.name.startsWith('.env') ? '/dev/null' : fileMask;
-        args.push('--ro-bind', source, path);
+        masks.set(path, source);
       } else if (entry.isDirectory()) visit(path);
     }
   };
@@ -448,14 +448,14 @@ function linuxInputMasks(roots: string[], maskRoot: string, protectedRoots: stri
     if (error instanceof ForgeError) throw error;
     throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Unable to enumerate protected environment paths.');
   }
-  return args;
+  return masks;
 }
 
 interface SandboxScope {
   writes: string[];
   denied: string[];
   readLimit: string;
-  linux?: {reads: string[]; files: string[]; protectedRoots: string[]; isolated: boolean};
+  linux?: {reads: string[]; files: string[]; protectedRoots: string[]; masks: Map<string, string>; isolated: boolean};
   masks: string[];
   localhost: boolean;
 }
@@ -559,13 +559,25 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
     if (opts.readOnlyWorktree || opts.isolatedInputs) protectedRoots.push(projectReads[0]);
     for (const parent of parents) {
       if (grants.some(p => (!parent.reads.some(dir => within(dir,p)) && !(readFiles.includes(p) && parent.files.includes(p))) ||
+          [...parent.masks.keys()].some(mask => within(mask,p)) ||
           p.split(sep).some(part => part.startsWith('.env')) || parent.protectedRoots.some(root => within(root,p) && excludedWorktreeInput(relative(root,p))))) {
         throw unavailable('Nested mount exceeds its parent.');
       }
     }
     if (context && parents.length && grants.some(p => within(p, context.directory) || within(context.directory, p)))
       throw unavailable('Cannot grant the broker directory.');
+    // The last covering mount decides whether a host path is visible in the child.
+    const layers: {path: string; host: boolean}[] = [];
+    const hostBind = (path: string) => {
+      layers.push({path, host:true});
+      args.push('--ro-bind', path, path);
+    };
+    const hide = (flag: string, path: string) => {
+      layers.push({path, host:false});
+      args.push(flag, path);
+    };
     const mount = (source: string, writable = false) => {
+      layers.push({path:source, host:true});
       const flag = writable ? '--bind' : '--ro-bind';
       if (parents.length) {
         const fd = openLinuxPath(source);
@@ -574,36 +586,56 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
       } else args.push(flag, source, source);
     };
     if (isolated) {
-      for (const dir of ['/usr', '/bin', '/lib', '/lib64', '/sbin'].filter(existsSync)) args.push('--ro-bind', dir, dir);
-    } else args.push('--ro-bind', '/', '/');
+      for (const dir of ['/usr', '/bin', '/lib', '/lib64', '/sbin'].filter(existsSync)) hostBind(dir);
+    } else hostBind('/');
     // Hide private homes, IPC endpoints and temporary data before re-exposing the selected worktree.
     const privateRoots = isolated ? [] : ['/home', '/root', '/run', '/tmp', '/var/tmp'].filter(existsSync);
-    for (const dir of privateRoots) args.push('--tmpfs', dir);
+    for (const dir of privateRoots) hide('--tmpfs', dir);
     for (const dir of reads) mount(dir);
     for (const file of readFiles) mount(file);
-    args.push('--dev', '/dev', '--proc', '/proc');
+    hide('--dev', '/dev');
+    hide('--proc', '/proc');
     for (const dir of writes) mount(dir, true);
     if (opts.allowModelCliAccess) {
       const home = evaluatorHome(opts);
-      for (const dir of MODEL_CLI_READS.map(p => join(home, p)).filter(existsSync)) args.push('--ro-bind', dir, dir);
-      for (const dir of MODEL_CLI_STATE.map(p => join(home, p)).filter(existsSync)) args.push('--bind', dir, dir);
-      for (const file of ['/etc/resolv.conf', '/etc/hosts', '/etc/ssl', '/etc/ca-certificates'].filter(existsSync)) args.push('--ro-bind', file, file);
+      for (const dir of MODEL_CLI_READS.map(p => join(home, p)).filter(existsSync)) hostBind(dir);
+      for (const dir of MODEL_CLI_STATE.map(p => join(home, p)).filter(existsSync)) mount(dir, true);
+      for (const file of ['/etc/resolv.conf', '/etc/hosts', '/etc/ssl', '/etc/ca-certificates'].filter(existsSync)) hostBind(file);
     }
     for (const dir of denied) mount(dir);
     for (const dir of new Set((context?.ancestors ?? []).flatMap(s => s.denied)))
       if (writes.some(w => within(w, dir))) mount(dir);
-    if (peer) args.push('--tmpfs',dirname(peer.dir),'--ro-bind',peer.dir,peer.dir,'--remount-ro',dirname(peer.dir));
+    if (peer) {
+      hide('--tmpfs', dirname(peer.dir));
+      hostBind(peer.dir);
+      args.push('--remount-ro',dirname(peer.dir));
+    }
     if (context) {
-      args.push('--tmpfs', context.directory, '--ro-bind', context.socket, context.firstSocket, '--remount-ro', context.directory);
+      hide('--tmpfs', context.directory);
+      args.push('--ro-bind', context.socket, context.firstSocket, '--remount-ro', context.directory);
     }
     if (!maskRoot) throw unavailable('Missing input mask directory.');
     // Reapply each ancestor's exclusions to every directory the child mounts from the host.
     const maskDirs = [...new Set([...projectReads, ...writes, ...denied, ...parents.flatMap(parent =>
       parent.protectedRoots.filter(root => grants.some(grant => within(grant, root))))])];
-    args.push(...linuxInputMasks(maskDirs, maskRoot, protectedRoots));
+    const masks = linuxInputMasks(maskDirs, maskRoot, protectedRoots);
+    for (const parent of parents) for (const [path, source] of parent.masks) {
+      if (!layers.findLast(layer => within(layer.path, path))?.host) continue;
+      try {
+        const fd = openLinuxPath(path);
+        try {
+          const target = fstatSync(fd);
+          if (statSync(source).isDirectory() ? !target.isDirectory() : !target.isFile()) {
+            throw unavailable('Inherited mask target changed type.');
+          }
+        } finally { closeSync(fd); }
+      } catch { throw unavailable('Cannot reapply an inherited input mask.'); }
+      masks.set(path, source);
+    }
+    for (const [path, source] of masks) args.push('--ro-bind', source, path);
     scopes?.push({writes, denied:[...denied, ...(opts.readOnlyWorktree ? [projectReads[0]] : [])],
       localhost:!opts.denyLoopback && opts.allowLocalhost !== false, readLimit:'', masks:[],
-      linux:{reads:[...reads,...writes], files:readFiles, protectedRoots, isolated}});
+      linux:{reads:[...reads,...writes], files:readFiles, protectedRoots, masks, isolated}});
     args.push('--cap-drop', 'ALL');
     for (const dir of privateRoots) args.push('--remount-ro', dir);
     if (isolated) args.push('--remount-ro', '/');
@@ -632,8 +664,7 @@ export function seatbeltActive(): boolean {
 export async function runSandboxedCommand(argv: readonly string[], opts: SandboxOptions): Promise<CmdResult> {
   const darwin = process.platform === 'darwin';
   const inherited = process.env.FORGE_OS_SANDBOX_ACTIVE === '1';
-  const linux = process.platform === 'linux' && (inherited || existsSync('/usr/bin/bwrap'));
-  const active = darwin ? seatbeltActive() : linux && inherited;
+  const active = darwin ? seatbeltActive() : process.platform === 'linux' && inherited;
   const broker = process.env.FORGE_SANDBOX_BROKER_SOCK;
   if (darwin && !active && process.env.FORGE_OS_SANDBOX_ACTIVE === '1') throw unavailable('Cannot confirm inherited Seatbelt.');
   if (active && (process.env.FORGE_OS_SANDBOX_ACTIVE !== '1' || !broker || !validBrokerSocket(broker))) {
@@ -649,7 +680,7 @@ export async function runSandboxedCommand(argv: readonly string[], opts: Sandbox
       return await requestNestedCommand(broker!, {argv:[...argv], opts:{...opts, env:forwarded}, temp, path:process.env.PATH ?? ''});
     }
     let context: BrokerContext | undefined;
-    if (linux && !opts.allowModelCliAccess) {
+    if (process.platform === 'linux' && !opts.allowModelCliAccess && existsSync('/usr/bin/bwrap')) {
       brokerDir = mkdtempSync('/tmp/fg-');
       const socket = join(brokerDir, 'b.sock');
       context = {directory:brokerDir,firstSocket:socket,socket,ancestors:[]};

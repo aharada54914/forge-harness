@@ -35,6 +35,7 @@ test('P7: a waiver review binds only when the signed base is the merge-base of t
   const root = tempRepo(t);
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', input: '', env: GIT_ENV }).trim();
   git('init', '-qb', 'main');
+  git('config', 'core.autocrlf', 'false');
   const signer = reviewSigner(t, root);
   const sign = (waiver: { approved_by: string }, fields: Record<string, unknown>) => {
     const review = { role: ROLE, mechanism: ROLE, pr_number: 42, review_id: 712, approver: waiver.approved_by, approver_teams: [],

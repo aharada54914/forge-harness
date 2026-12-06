@@ -93,6 +93,7 @@ test('nested sandboxes retain outer file masks, denied writes and disabled IP lo
     "import {join} from 'node:path';",
     "import {runSandboxedCommand as run} from " + JSON.stringify(join(harness, 'src/packs/support.ts')) + ";",
     "const root = process.cwd(), work = process.env.TMPDIR;",
+    "if (process.platform === 'linux') assert.equal(process.permission.has('fs.read', '/usr/bin/bwrap'), false);",
     "await assert.rejects(run(['/usr/bin/true'], {cwd:root}), {code:'SANDBOX_UNAVAILABLE'});",
     "const opts = {cwd:work, allowedReadDirs:[root], allowLocalhost:true};",
     "assert.equal((await run(['/usr/bin/touch','permitted'],opts)).exitCode,0);",
