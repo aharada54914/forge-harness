@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, globSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
-import { computeDependencyDigest, computeWorktreeStateDigest, worktreeFingerprint } from './ledger/worktree-digest.ts';
+import { computeWorktreeStateDigest, worktreeFingerprint } from './ledger/worktree-digest.ts';
 import { allowSingleVendorFallback, cleanHead, evaluatorIndependence, inVerificationCopy, inCheckCheckout, reviewInputs, reviewerRoles, saveQualityReceipt, validPerspectiveReview } from './ledger/quality-evidence.ts';
 import { modelFamily } from './pure/model-family.ts';
-import { verifiedCalibrationHash } from './ledger/gate-calibration.ts';
+import { verifiedCalibration } from './ledger/gate-calibration.ts';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { ForgeError, HOST_IDS, type HostId, type RiskTier, type WorkflowRun } from './contracts.ts';
@@ -42,6 +42,7 @@ const HELP = [
   'overdrive --resume CHG-NNN            Continue the stored exit predicate',
   'unblock CHG-NNN --reverify            Recheck isolation and refresh a blocked grant',
   'verify [--scope all|app|ddd|sql|cloud] [--force]  Run sensors and optionally repeat the sandboxed tests',
+  'verify --merged-sha SHA [--change CHG-NNN]  Run typecheck and unit smoke on the merge result',
   'eval --phase spec|gate|visual --change CHG-NNN --author-model ID [--evaluator-command CMD]... [--allow-model-cli --review-file FILE...] [--print-inputs]',
   'diagnose <symptom> [--attack-premise --change ID --gate ID --premise TEXT --probe CMD]',
   'interrogate --findings FILE           Check existing local regression tests',
@@ -56,10 +57,10 @@ const HELP = [
   'domain statechart SPEC [--mutations FILE] [--view FILE] [--name NAME]',
   'sql validate|verify|observe|handoff [--contract FILE] [--migrations DIR] [--baseline-ref REF]',
   'sql verify [--verifier CMD]            Run the isolated target-engine verifier',
-  'sql observe [--observer CMD]           Observe the database state read-only before any retry',
+  'sql observe [--db FILE | --observer-cmd CMD | --observation-file FILE]           Observe the database state read-only before any retry',
   'cloud plan|validate [--unit NAME] [--write-workflow]',
   'cloud preview|verify [--unit NAME] [--ci-run-id ID] [--stage preview|apply]  Import or check signed receipts',
-  'cloud observe [--unit NAME]            Report the recorded cloud state without changing it',
+  'cloud observe|verify [--unit NAME] [--observer-cmd CMD | --observation-file FILE]  Observe provider health and drift',
   'cloud apply --unit NAME --approval-ref REF --approved-by LOGIN  Authorize the previewed change in the <env>-apply job',
   'dashboard [--export FILE | --serve [--port N]]',
   'status                                Print the dashboard snapshot',
@@ -193,7 +194,7 @@ function commentFindings(root: string, files: string[], diff = false): Finding[]
     const changed = diff ? addedLines(root, file) : null;
     if (changed?.size === 0) return [];
     return sourceComments(name, readFileSync(file, 'utf8'))
-      .filter(hit => (!changed || changed.has(hit.line)) && !activeWaiver(entries, name, hit))
+      .filter(hit => (!changed || changed.has(hit.line)) && !activeWaiver(entries, name, hit, Date.now(), root))
       .map(hit => finding('ANTI_ALIBI', hit.rule + ': ' + hit.excerpt, 'Remove the suppression or cite its approved exception.', {
         engine: 'comment-sicko', file: name, line: hit.line,
       }));
@@ -240,7 +241,7 @@ function verifyChange(root: string, id: string, watch?: WatchInput) {
 
 type TestRow = {name: string; gate_id: string; exitCode: number; detail: {command: string; exit_code: number; output_sha256: string}};
 
-function reusableTestProof(root: string, run: WorkflowRun | undefined, head: string, digest: string, dependencies: string, calibration: string, commands: string[]) {
+function reusableTestProof(root: string, run: WorkflowRun | undefined, head: string, digest: string, dependencies: string, calibration: NonNullable<ReturnType<typeof verifiedCalibration>>, commands: string[]) {
   const file = run ? join(root,'changes',run.change_id,'evidence/verify.json') : join(root,'.forge/evidence/last-verify.json');
   try {
     if (realpathSync(file) !== join(realpathSync(root), relative(root,file))) return;
@@ -249,30 +250,11 @@ function reusableTestProof(root: string, run: WorkflowRun | undefined, head: str
     if (body.status !== 'PASS' || body.exitCode !== 0 || body.source_command !== 'verify' ||
         body.change_id !== run?.change_id || body.run_id !== run?.run_id || body.spec_baseline_sha256 !== run?.spec_baseline_sha256 ||
         body.exit_predicate_sha256 !== jcsSha256(run?.exit_predicate ?? null) || body.head_sha !== head || body.worktree_digest !== digest || body.dependency_digest !== dependencies || body.gate_calibration_verified !== true ||
-        body.gate_calibration_sha256 !== calibration || jcsSha256(body) !== evidence_sha256) return;
+        body.gate_calibration_sha256 !== calibration.hash || jcsSha256(body) !== evidence_sha256) return;
     const rows: TestRow[] = body.checks.filter((row: TestRow) => row.name === 'test');
-    if (rows.length === commands.length && rows.every((row,i) => row.gate_id === 'check-'+(i+1) && row.exitCode === 0 &&
+    if (rows.length === commands.length && rows.every((row,i) => row.gate_id === calibration.commands.get(commands[i]) && row.exitCode === 0 &&
         row.detail.exit_code === 0 && row.detail.command === scrubSecrets(commands[i]) && /^[a-f0-9]{64}$/.test(row.detail.output_sha256))) return {rows, receipt};
   } catch { /* A missing or invalid proof requires fresh execution. */ }
-}
-
-// Match the suites selected by project acceptance commands to semantic mutation trials.
-function acceptanceSuites(root: string, commands: Iterable<string>): string[] {
-  const suites = new Set<string>();
-  const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
-  for (const command of commands) {
-    const args = tokenize(command);
-    const named = args.filter(arg => testFile.test(arg));
-    for (const arg of named) {
-      if (arg.includes('*') || arg.includes('?') || arg.includes('[')) {
-        for (const file of globSync(arg, {cwd:root})) suites.add(file);
-      } else suites.add(relative(root,resolve(root,arg)));
-    }
-    if (args.includes('--test') && !named.length) {
-      for (const file of walk(root,testFilePath => testFile.test(testFilePath))) suites.add(relative(root,file));
-    }
-  }
-  return [...suites];
 }
 
 async function verify(root: string, scope: string, watch?: WatchInput, id?: string, force = false) {
@@ -341,38 +323,45 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
       const manifest = existsSync(join(root,'package.json')) ? object(documentAt(root,'package.json')) : {};
       const commands = new Set(run?.exit_predicate?.check_commands ?? []);
       const script = (manifest.scripts as Record<string,string> | undefined)?.test;
-      const targets = new Set(commands);
-      if (typeof script === 'string') {
-        commands.add('npm test');
-        for (const step of script.split(/\s+(?:&&|\|\||;)\s+/)) targets.add(step);
-      }
-      const suites = resolve(root) === resolve(HARNESS) ? [] : acceptanceSuites(root,targets);
-      calibrationHash = verifiedCalibrationHash(root,HARNESS,suites);
+      if (typeof script === 'string') commands.add('npm test');
+      const calibration = verifiedCalibration(root,HARNESS,commands);
+      calibrationHash = calibration?.hash;
       checks.push({name:'gate-calibration',exitCode:calibrationHash ? 0 : 2, detail:calibrationHash ? 'PASS' : 'UNCALIBRATED_GATE'});
       const {meetsMetric} = await import('./overdrive/engine.ts');
       const metricCommand = run?.exit_predicate?.check_commands.at(-1);
-      try { initial = worktreeFingerprint(root); }
+      try { initial = worktreeFingerprint(root,true); }
       catch (e) { if (!(e instanceof ForgeError && e.code === 'NOT_A_GIT_WORKTREE')) throw e; }
-      if (!initial || initial.head === 'UNBORN') throw new ForgeError('VERIFY_INCOMPLETE',2,'Verification requires a Git worktree with a committed HEAD.');
+      if (!initial?.dependencyDigest || initial.head === 'UNBORN') throw new ForgeError('VERIFY_INCOMPLETE',2,'Verification requires a Git worktree with a committed HEAD.');
+      if (!calibration) throw new ForgeError('UNCALIBRATED_GATE',2,'Every acceptance command requires a calibrated gate.');
       if (!commands.size) throw new ForgeError('VERIFY_INCOMPLETE',2,'No project test or declared check commands.');
       head = initial.head;
       digest = initial.digest;
-      const installed = dependencies = computeDependencyDigest(root);
+      const installed = dependencies = initial.dependencyDigest;
+      const sameInputs = (cwd: string) => {
+        const snapshot = worktreeFingerprint(cwd,true);
+        return snapshot.digest === digest && snapshot.dependencyDigest === installed;
+      };
       const fingerprint = initial;
-      const currentProof = () => calibrationHash !== undefined && checks.every(c => c.exitCode === 0)
-        ? reusableTestProof(root,run,fingerprint.head,fingerprint.digest,installed,calibrationHash,[...commands]) : undefined;
+      const currentProof = () => calibration !== undefined && checks.every(c => c.exitCode === 0)
+        ? reusableTestProof(root,run,fingerprint.head,fingerprint.digest,installed,calibration,[...commands]) : undefined;
       cached = force ? undefined : currentProof();
       if (cached) {
         checks.push(...cached.rows);
       } else {
         const runChecks = async (cwd: string, objectDirs: string[], readOnlyWorktree: boolean) => {
-          if (!readOnlyWorktree && computeWorktreeStateDigest(cwd) !== digest) throw new ForgeError('VERIFY_INCOMPLETE',2,'Check checkout differs from the fingerprinted inputs.');
-          for (const [index, command] of [...commands].entries()) {
+          const checkCopy = () => {
+            if (!readOnlyWorktree && !sameInputs(cwd)) {
+              throw new ForgeError('VERIFY_INCOMPLETE',2,'Verification copy differs from the fingerprinted worktree or dependencies.');
+            }
+          };
+          for (const command of commands) {
+            checkCopy();
             const res = await runSandboxedCommand(tokenize(command),{cwd,allowedReadDirs:objectDirs,requireOsSandbox:true,isolatedInputs:true,readOnlyWorktree});
+            checkCopy();
             const empty = /^(?:#|ℹ) tests 0\s*$/m.test(res.stdout);
             const passed = !res.exitCode && !res.timedOut && !empty && (!run?.exit_predicate?.metric_target ||
               metricCommand !== command || meetsMetric(res.stdout,run.exit_predicate.metric_target));
-            checks.push({name:'test',gate_id:'check-'+(index+1),exitCode:passed ? 0 : 1,detail:{command:scrubSecrets(command),
+            checks.push({name:'test',gate_id:calibration.commands.get(command)!,exitCode:passed ? 0 : 1,detail:{command:scrubSecrets(command),
               exit_code:res.exitCode,stdout_sha256:jcsSha256(res.stdout),output_sha256:jcsSha256([res.stdout,res.stderr]),...(passed ? {} : {stderr:scrubSecrets(res.stderr).slice(-2048)})}});
           }
         };
@@ -382,8 +371,7 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
           await inVerificationCopy(root, head, (cwd, dirs) => runChecks(cwd, dirs, false));
         }
       }
-      if ((!cached || checks.some(row => row.name === 'cloud')) && (computeWorktreeStateDigest(root) !== digest ||
-          computeDependencyDigest(root) !== dependencies)) throw new ForgeError('VERIFY_INCOMPLETE',2,'Inputs changed during verification.');
+      if ((!cached || checks.some(row => row.name === 'cloud')) && !sameInputs(root)) throw new ForgeError('VERIFY_INCOMPLETE',2,'Inputs changed during verification.');
       prior = force ? currentProof() : cached;
     } catch (error) {
       checks.push({name:'verification',exitCode:2,detail:error instanceof Error ? error.message : String(error)});
@@ -630,32 +618,40 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       return send(validation.diagnostic);
     }
     case 'sql': {
-      const a = argumentsFor(rest, { strings: ['contract', 'migrations', 'baseline-ref', ...(sub === 'verify' ? ['verifier'] : sub === 'observe' ? ['observer'] : [])] });
+      const a = argumentsFor(rest, { strings: ['contract', 'migrations', 'baseline-ref', ...(sub === 'verify' ? ['verifier'] : sub === 'observe' ? ['observer', 'observer-cmd', 'db', 'observation-file'] : [])] });
       const contract = resolve(root, a.get('contract') ?? 'db/sql-contract.yaml');
       const migrations = a.get('migrations') && resolve(root, a.need('migrations'));
       const sql = await import('./packs/sql.ts');
       const opts = { baselineRef: a.get('baseline-ref') };
       if (sub === 'validate') return send(sql.validateSqlContract(contract, migrations, HARNESS, opts).diagnostic);
       if (sub === 'handoff') return send(sql.generateSqlHandoff(contract, migrations, HARNESS, opts));
-      if (sub === 'observe') return send(await sql.observeSqlState(contract, migrations, HARNESS, { ...opts, observerCommand: a.get('observer') }));
+      if (sub === 'observe') return send(await sql.observeSqlState(contract, migrations, HARNESS, { ...opts, observerCommand: a.get('observer-cmd') ?? a.get('observer'), db: a.get('db'), observationFile: a.get('observation-file') }));
       if (sub !== 'verify') usage('Expected sql validate, verify, observe or handoff');
       return send(await sql.verifySqlMigrations(contract, migrations, HARNESS, { ...opts, verifierCommand: a.get('verifier') }));
     }
     case 'cloud': {
       const cloud = await import('./packs/cloud.ts');
       if (sub === 'preview' || sub === 'apply' || sub === 'observe' || sub === 'verify') {
-        const a = argumentsFor(rest, { strings: ['unit', 'ci-run-id', 'stage', 'repository', 'approval-ref', 'approved-by'] });
+        const a = argumentsFor(rest, { strings: ['unit', 'ci-run-id', 'stage', 'repository', 'approval-ref', 'approved-by', ...(sub === 'observe' || sub === 'verify' ? ['observer-cmd', 'observation-file'] : [])] });
         const stage = a.get('stage');
         if (stage !== undefined && stage !== 'preview' && stage !== 'apply') usage('Expected --stage preview or apply');
         return send(await cloud.runCloudStage(root, HARNESS, sub, { unit: a.get('unit'), ciRunId: a.get('ci-run-id'), ciStage: stage,
-          ciRepository: a.get('repository'), approvalRef: a.get('approval-ref'), approvedBy: a.get('approved-by') }));
+          ciRepository: a.get('repository'), approvalRef: a.get('approval-ref'), approvedBy: a.get('approved-by'),
+          observerCommand: a.get('observer-cmd'), observationFile: a.get('observation-file') }));
       }
       if (sub !== 'plan' && sub !== 'validate') usage('Expected cloud plan, validate, preview, apply, observe or verify');
       const a = argumentsFor(rest, { strings: ['unit'], flags: ['write-workflow'] });
       return send(await cloud.planAndValidateCloud(root, HARNESS, { mode: sub, unit: a.get('unit'), writeWorkflow: a.flag('write-workflow') }));
     }
     case 'verify': {
-      const a = argumentsFor(args, { strings: ['scope','change'], flags:['force'] });
+      const a = argumentsFor(args, { strings: ['scope','change','merged-sha'], flags:['force'] });
+      if (a.get('merged-sha') !== undefined) {
+        const ids = a.get('change') ? [changeId(a.need('change'))] : readdirSync(join(root,'changes')).filter(id =>
+          /^CHG-\d{3,}$/.test(id) && existsSync(join(root,'changes',id,'state.json')) &&
+          !['DELIVERED','RECONCILED'].includes(readState(root,id).state));
+        if (ids.length !== 1) usage('Select the change with --change CHG-NNN');
+        return send(await (await import('./overdrive/engine.ts')).reverifyMergedTree(root,readState(root,ids[0]),a.need('merged-sha')));
+      }
       return send(await verify(root, a.get('scope') ?? 'all',undefined,a.get('change') && changeId(a.need('change')),a.flag('force')));
     }
     case 'eval': {

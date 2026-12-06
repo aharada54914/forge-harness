@@ -1,0 +1,25 @@
+title: Resolve the ten major final implementation audit findings on aee5a0b
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-002/exit-predicate.json
+    baseline_sha256: "7dd3e4fc1b3a346edecdb2c4e01376c61b57c4882c7fc7238a2342be4df87dd7"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+defect_layer: code-defect
+diagnosis_ref: "git:aee5a0b85c60bb27191099d1483030048347b6d7"
+schema: forge-change-request/v1
+change_id: CHG-002
+execution_mode: overdrive
+change_kind: bugfix
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-002/decisions.tsv

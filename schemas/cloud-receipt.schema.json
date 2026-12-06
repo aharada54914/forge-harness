@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://forge-harness.dev/schemas/cloud-receipt.schema.json",
   "title": "Derived Cloud Plan, Preview, Apply, and Observation Receipt",
-  "description": "Immutable evidence envelope derived deterministically by `forge cloud` (synth / attest / preview / apply / observe) and verified across CI OIDC jobs via artifact attestation. The contract term `phase` maps to `receipt_kind`; the contract term `APPLIED` maps to an apply receipt in the applied phase (`cloud_state` APPLY_AUTHORIZED, EXECUTING, or UNKNOWN), since the canonical cloud state machine (specs/04 ALLOWED_CLOUD_TRANSITIONS) has no separate APPLIED state. Preview-binding fields are required only for PREVIEW_READY and applied-phase apply receipts; approval_ref/applied_at only for applied-phase apply receipts; failure_reason for BLOCKED/FAILED.",
+  "description": "Immutable cloud evidence. SYNTHESIZED binds the intent and input inventory. APPLIED records completed provider execution before post-deploy verification.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -89,10 +89,12 @@
         "ROUTED",
         "PLANNED",
         "LOCAL_VALIDATED",
+        "SYNTHESIZED",
         "PREPARE_AUTHORIZED",
         "PREVIEW_READY",
         "APPLY_AUTHORIZED",
         "EXECUTING",
+        "APPLIED",
         "OBSERVED",
         "VERIFIED",
         "EVIDENCE_COMPLETE",
@@ -143,6 +145,14 @@
     },
     "secrets_scrubbed": {
       "const": true
+    },
+    "intent_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "attestation_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
     }
   },
   "allOf": [
@@ -164,6 +174,7 @@
               "ROUTED",
               "PLANNED",
               "LOCAL_VALIDATED",
+              "SYNTHESIZED",
               "BLOCKED",
               "FAILED"
             ]
@@ -219,6 +230,7 @@
             "enum": [
               "APPLY_AUTHORIZED",
               "EXECUTING",
+              "APPLIED",
               "NO_CHANGE",
               "BLOCKED",
               "FAILED",
@@ -284,6 +296,7 @@
                 "enum": [
                   "APPLY_AUTHORIZED",
                   "EXECUTING",
+                  "APPLIED",
                   "UNKNOWN"
                 ]
               }
@@ -315,6 +328,7 @@
             "enum": [
               "APPLY_AUTHORIZED",
               "EXECUTING",
+              "APPLIED",
               "UNKNOWN"
             ]
           }

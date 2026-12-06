@@ -196,6 +196,11 @@ export const scrubSecrets = (s: string): string => {
 
 /** Detached role attestations use operator-provisioned Ed25519 keys outside the repository. */
 export function authenticatedReceipt(repoRoot: string, role: string, file: string) {
+  try { return authenticatedAttestation(repoRoot, role, JSON.parse(readFileSync(file, 'utf8'))); }
+  catch { return null; }
+}
+
+export function authenticatedAttestation(repoRoot: string, role: string, envelope: unknown) {
   if (!/^[a-z][a-z0-9-]*$/.test(role)) return null;
   try {
     const root = realpathSync(repoRoot);
@@ -204,7 +209,7 @@ export function authenticatedReceipt(repoRoot: string, role: string, file: strin
     const trust = realpathSync(existsSync(scoped) ? scoped : join(store, role + '.pem'));
     if (trust === root || trust.startsWith(root + sep)) return null;
     const key = createPublicKey(readFileSync(trust));
-    const { signature, ...payload } = JSON.parse(readFileSync(file, 'utf8'));
+    const { signature, ...payload } = envelope as Record<string, any>;
     if (key.asymmetricKeyType !== 'ed25519' || payload.role !== role || payload.repository !== root ||
         typeof signature !== 'string' || !verify(null, Buffer.from(canonicalizeJcs(payload)), key, Buffer.from(signature, 'base64'))) return null;
     return { payload, signer: sha256(key.export({ type: 'spki', format: 'der' })), digest: jcsSha256(payload) };

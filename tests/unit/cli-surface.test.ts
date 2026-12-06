@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { runCloudStage } from '../../src/packs/cloud.ts';
 import { put, schema, tempRepo } from './fixtures.ts';
@@ -92,7 +93,9 @@ process.stdin.on('data', chunk => input += chunk).on('end', () => {
   const mode = process.argv[2];
   if (mode === 'garbled') return console.log('connection reset');
   const applied = mode === 'synced' ? request.migrations.map(m => m.path) : mode === 'pending' ? [request.migrations[0].path] : ['db/migrations/002.sql'];
-  console.log(JSON.stringify({input_sha256: request.input_sha256, engine: request.engine, applied}));
+  const telemetry = mode === 'history-only' ? {applied} : {active_queries: [], open_transactions: [], blocking_locks: [],
+    invalid_indexes: [], partial_ddl_detected: false, applied_migrations: applied, schema_objects: [{name: 'invoices', type: 'table'}]};
+  console.log(JSON.stringify({input_sha256: request.input_sha256, engine: request.engine, ...telemetry}));
 });
 `);
   git('add', '-A'); git('commit', '-qm', 'Invoices');
@@ -110,63 +113,146 @@ process.stdin.on('data', chunk => input += chunk).on('end', () => {
   assert.equal(drift.observation.db_state, 'DRIFTED');
   assert.ok(drift.diagnostic.findings.some((f: {code: string}) => f.code === 'SQL_STATE_DRIFT'));
   assert.equal(observe('garbled', 3).observation.db_state, 'UNKNOWN');
+  assert.equal(observe('history-only', 3).observation.db_state, 'UNKNOWN');
+  assert.equal(forge(['sql', 'observe', '--observer-cmd', 'node observer.mjs synced'], 0).observation.db_state, 'IN_SYNC');
+
+  const snapshot = {active_queries: [], open_transactions: [], blocking_locks: [], invalid_indexes: [],
+    schema_objects: [{name: 'invoices', type: 'table'}], applied_migrations: ['db/migrations/001.sql'], partial_ddl_detected: false};
+  for (const hazard of [{partial_ddl_detected: true}, {blocking_locks: ['waiting']}, {invalid_indexes: ['invalid']}]) {
+    put(root, 'telemetry.json', {...snapshot, ...hazard});
+    assert.equal(forge(['sql', 'observe', '--observation-file', 'telemetry.json'], 3).observation.db_state, 'UNKNOWN');
+  }
+  put(root, 'telemetry.json', snapshot);
+  assert.equal(forge(['sql', 'observe', '--observation-file', 'telemetry.json'], 0).observation.db_state, 'PENDING');
+
+  const sqlite = (code: number) => forge(['sql', 'observe', '--db', 'target.sqlite'], code).observation;
+  assert.equal(sqlite(3).db_state, 'UNKNOWN');
+  assert.equal(existsSync(join(root, 'target.sqlite')), false);
+  const db = new DatabaseSync(join(root, 'target.sqlite'));
+  t.after(() => db.close());
+  assert.equal(sqlite(3).db_state, 'UNKNOWN'); // Missing history table.
+  db.exec("CREATE TABLE _forge_migrations (path TEXT); CREATE TABLE invoices (id INTEGER, memo TEXT);");
+  db.prepare('INSERT INTO _forge_migrations VALUES (?)').run('db/migrations/001.sql');
+  const partial = sqlite(0);
+  assert.equal(partial.db_state, 'PENDING');
+  assert.equal(partial.catalog.schema_objects, 2);
+  db.exec('CREATE TABLE invoice_lines (id INTEGER, invoice_id INTEGER)');
+  db.prepare('INSERT INTO _forge_migrations VALUES (?)').run('db/migrations/002.sql');
+  assert.equal(sqlite(0).db_state, 'IN_SYNC');
+  db.exec("CREATE TABLE partial_ddl_lock (reason TEXT); INSERT INTO partial_ddl_lock VALUES ('incomplete');");
+  assert.equal(sqlite(3).db_state, 'UNKNOWN');
   assert.equal(readFileSync(join(root, 'db/migrations/001.sql'), 'utf8'), 'CREATE TABLE public.invoices (id integer, memo text);');
 });
 
-test('cloud preview, verify and observe read signed receipts and apply stays a CI-only one-way door', async t => {
-  const {root, git, forge} = project(t);
+test('cloud stages bind CI signatures, artifacts, human approval, and live provider observations', async t => {
+  const { root, git, forge } = project(t);
   const intent = schema('cloud-intent').examples[1];
   const intentPath = intent.stack_path + '/cloud-intent.yaml';
+  const lock = 'locked dependencies';
   put(root, intentPath, intent);
+  put(root, 'package-lock.json', lock);
+  put(root, 'observe.mjs', `let body = ''; for await (const chunk of process.stdin) body += chunk;
+const mode = process.argv[2], request = JSON.parse(body);
+console.log(JSON.stringify({...request, environment: mode === 'wrong' ? 'prod' : request.environment,
+  ...(mode === 'during-deploy' && {observed_at: request.applied_at}),
+  stack_status: 'UPDATE_COMPLETE', in_progress_operations: mode === 'busy' ? ['updating'] : [],
+  drift_status: 'IN_SYNC', resource_health: 'HEALTHY', contract_outputs_verified: mode !== 'bad-outputs'}));`);
   git('add', '-A'); git('commit', '-qm', 'Billing stack');
   const head = git('rev-parse', 'HEAD');
-  const sha = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
-  const dir = join(root, '.forge/evidence/cloud', intent.unit_id);
-  const record = (fields: Record<string, unknown>) => {
-    const receipt = {schema: 'forge-cloud-receipt/v1', receipt_kind: 'preview', provider: intent.provider, unit_id: intent.unit_id,
-      environment: intent.environment, source_revision: head, input_artifacts: [{path: intentPath, sha256: sha(readFileSync(join(root, intentPath)))}],
-      dependency_lock_sha256: 'c'.repeat(64), predecessor_receipt_sha256s: ['d'.repeat(64)], cloud_state: 'PREVIEW_READY',
-      preview_sha256: 'e'.repeat(64), preview_expires_at: new Date(Date.now() + 1800000).toISOString(),
-      provider_change_ref: 'arn:aws:cloudformation:ap-northeast-1:123456789012:changeSet/billing/abc', has_destructive_replace: false,
-      ci_run_id: '123', issued_at: new Date(Date.now() - 60000).toISOString(), secrets_scrubbed: true, ...fields};
-    const body = JSON.stringify(receipt, null, 2) + '\n';
-    put(root, '.forge/evidence/cloud/' + intent.unit_id + '/' + receipt.receipt_kind + '-' + sha(body) + '.json', body);
-    put(root, '.forge/evidence/cloud/' + intent.unit_id + '/latest.json', body);
+  const sha = (body: string | Buffer) => createHash('sha256').update(body).digest('hex');
+  const directory = '.forge/evidence/cloud/' + intent.unit_id + '/';
+  const record = (receipt: { receipt_kind: string }) => {
+    const body = JSON.stringify(receipt) + '\n';
+    put(root, directory + receipt.receipt_kind + '-' + sha(body) + '.json', body);
+    put(root, directory + 'latest.json', body);
+    return sha(body);
   };
-  const codes = (result: {diagnostic: {findings: Array<{code: string}>}}) => result.diagnostic.findings.map(f => f.code);
-  assert.deepEqual(codes(forge(['cloud', 'preview'], 2)), ['CLOUD_PREVIEW_REQUIRES_CI']);
-  assert.ok(codes(forge(['cloud', 'observe'], 2)).includes('CLOUD_RECEIPT_MISSING'));
-  assert.ok(codes(forge(['cloud', 'verify'], 2)).includes('CLOUD_RECEIPT_MISSING'));
-  record({});
-  assert.equal(forge(['cloud', 'verify'], 0).receipts[0].receipt.cloud_state, 'PREVIEW_READY');
-  assert.equal(forge(['cloud', 'observe'], 0).diagnostic.status, 'PASS');
-  // Local apply never crosses the door, even with a current preview and a named human.
-  const local = forge(['cloud', 'apply', '--unit', intent.unit_id, '--approval-ref', 'github-environment:staging-apply:run/123', '--approved-by', 'dana'], 2);
-  assert.deepEqual(codes(local), ['IRREVERSIBLE_BOUNDARY_PAUSE']);
-  assert.equal(local.apply_authorization, undefined);
-  const ci = {GITHUB_ACTIONS: 'true', GITHUB_RUN_ID: '123', FORGE_CLOUD_ENVIRONMENT: intent.environment + '-apply', GITHUB_REPOSITORY: 'forge/example'};
-  const approvals = async () => [{state: 'approved', user: {login: 'dana', type: 'User'}, environments: [{name: intent.environment + '-apply'}]}];
-  const apply = (opts: Record<string, unknown>) => runCloudStage(root, harness, 'apply', {unit: intent.unit_id,
-    approvalRef: 'github-environment:' + intent.environment + '-apply:run/123', approvedBy: 'dana', env: ci, fetchApprovals: approvals, ...opts});
-  const authorized = await apply({});
-  assert.equal(authorized.diagnostic.exit_code, 0);
-  assert.equal(authorized.apply_authorization?.provider_change_ref, 'arn:aws:cloudformation:ap-northeast-1:123456789012:changeSet/billing/abc');
-  for (const opts of [{approvedBy: 'release-bot'}, {fetchApprovals: async () => []}, {approvalRef: 'github-environment:prod-apply:run/123'},
-    {env: {...ci, FORGE_CLOUD_ENVIRONMENT: intent.environment + '-preview'}}, {env: {...ci, GITHUB_ACTIONS: undefined}}]) {
-    const paused = await apply(opts);
-    assert.equal(paused.diagnostic.exit_code, 2, JSON.stringify(opts));
-    assert.deepEqual(codes(paused), ['IRREVERSIBLE_BOUNDARY_PAUSE']);
+  const previewHash = 'e'.repeat(64);
+  const pin = 'forge/trusted/.github/workflows/delivery.yml@' + 'a'.repeat(40);
+  const ci = { GITHUB_ACTIONS: 'true', GITHUB_RUN_ID: '123', GITHUB_SHA: head, FORGE_CLOUD_ENVIRONMENT: intent.environment + '-apply',
+    GITHUB_REPOSITORY: 'forge/example', FORGE_CLOUD_ATTEST_WORKFLOW: pin };
+  // Only the independent verifier's allowlisted receipt bytes and signing policy pass this fixture.
+  const signatures = join(root, '.forge/signatures.json');
+  put(root, '.forge/tools/gh', `#!${process.execPath}
+const fs = require('node:fs'), crypto = require('node:crypto'), args = process.argv.slice(2);
+const [command, verify, file, ...options] = args;
+if (command !== 'attestation' || verify !== 'verify' || JSON.stringify(options) !== JSON.stringify(${JSON.stringify([
+    '--repo', 'forge/example', '--signer-workflow', pin.split('@')[0], '--signer-digest', pin.split('@')[1], '--source-digest', head, '--deny-self-hosted-runners'
+  ])})) process.exit(1);
+const digest = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+process.exit(JSON.parse(fs.readFileSync(${JSON.stringify(signatures)})).includes(digest) ? 0 : 1);`);
+  chmodSync(join(root, '.forge/tools/gh'), 0o755);
+  for (const [name, value] of Object.entries({PATH: join(root, '.forge/tools') + ':' + process.env.PATH, ...ci})) {
+    const previous = process.env[name];
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+    process.env[name] = value;
   }
-  record({preview_expires_at: new Date(Date.now() - 1000).toISOString(), issued_at: new Date(Date.now() - 600000).toISOString()});
-  assert.equal((await apply({})).diagnostic.exit_code, 2);
-  assert.ok(codes(forge(['cloud', 'observe'], 1)).includes('CLOUD_PREVIEW_EXPIRED'));
-  record({receipt_kind: 'apply', cloud_state: 'EXECUTING', approval_ref: 'github-environment:staging-apply:run/123',
-    applied_at: new Date(Date.now() - 30000).toISOString(), issued_at: new Date(Date.now() - 20000).toISOString()});
+  const common = {schema: 'forge-cloud-receipt/v1', provider: intent.provider, unit_id: intent.unit_id, environment: intent.environment,
+    source_revision: head, intent_sha256: sha(readFileSync(join(root,intentPath))), ci_run_id: '123',
+    input_artifacts: [{path:'template.json',sha256:sha('{}')},{path:'source-manifest',sha256:sha('inventory')}],
+    dependency_lock_sha256: sha(sha(lock) + ' package-lock.json\0'), issued_at: new Date(Date.now() - 60_000).toISOString(), secrets_scrubbed: true};
+  const synth = { ...common, receipt_kind: 'plan', cloud_state: 'SYNTHESIZED', predecessor_receipt_sha256s: [] };
+  const codes = (result: {diagnostic: {findings: Array<{code: string}>}}) => result.diagnostic.findings.map(f => f.code);
+  const observe = (mode: string, expected: number, stage = 'observe') => forge(['cloud', stage, '--observer-cmd', 'node observe.mjs ' + mode], expected);
+  assert.deepEqual(codes(forge(['cloud', 'preview'], 2)), ['CLOUD_PREVIEW_REQUIRES_CI']);
   assert.ok(codes(forge(['cloud', 'observe'], 3)).includes('CLOUD_STATE_UNKNOWN'));
-  record({});
-  writeFileSync(join(root, '.forge/evidence/cloud', intent.unit_id, 'latest.json'), readFileSync(join(dir, 'latest.json'), 'utf8').replace('"123"', '"124"'));
-  assert.ok(codes(forge(['cloud', 'verify'], 1)).includes('CLOUD_RECEIPT_UNANCHORED'));
-  record({});
-  put(root, intentPath, {...intent, monthly_budget_usd: 700});
-  assert.ok(codes(forge(['cloud', 'verify'], 1)).includes('CLOUD_RECEIPT_STALE'));
+  assert.equal(observe('busy', 3).observations[0].state, 'UNKNOWN');
+  assert.equal(observe('wrong', 3).observations[0].state, 'UNKNOWN');
+  assert.equal(observe('steady', 0).observations[0].state, 'IN_SYNC');
+  assert.ok(codes(forge(['cloud', 'verify'], 1)).includes('CLOUD_NOT_APPLIED'));
+  const synthHash = record(synth);
+  const attestedHash = record({...synth, predecessor_receipt_sha256s:[synthHash]});
+  const inputDir = directory + 'inputs/' + synthHash + '/';
+  put(root, inputDir + 'template.json', '{}');
+  put(root, inputDir + 'source-manifest', 'inventory');
+  const preview = {...common, receipt_kind:'preview', cloud_state:'PREVIEW_READY', attestation_sha256:attestedHash,
+    predecessor_receipt_sha256s:[attestedHash], preview_sha256:previewHash, has_destructive_replace:false,
+    preview_expires_at:new Date(Date.now()+30*60_000).toISOString(), provider_change_ref:'arn:aws:cloudformation:ap-northeast-1:123456789012:changeSet/billing/abc'};
+  const previewDigest = record(preview);
+  const allow = (...hashes:string[]) => writeFileSync(signatures,JSON.stringify(hashes));
+  allow(attestedHash,previewDigest);
+  assert.ok(codes(observe('steady', 1, 'verify')).includes('CLOUD_NOT_APPLIED'));
+  const approval = {state:'approved',user:{login:'dana',type:'User'},environments:[{name:intent.environment+'-apply'}],
+    comment:JSON.stringify({target_sha:head,preview_sha256:previewHash})};
+  const apply = (overrides: Record<string,unknown> = {}) => runCloudStage(root,harness,'apply',{unit:intent.unit_id, env:ci, approvedBy:'dana',
+    approvalRef:'github-environment:'+intent.environment+'-apply:run/123',fetchApprovals:async()=>[approval], ...overrides});
+  const authorized = await apply();
+  assert.equal(authorized.diagnostic.exit_code,0,JSON.stringify(authorized.diagnostic.findings));
+  assert.equal(authorized.apply_authorization?.preview_sha256,previewHash);
+  const reject = async (reason: RegExp, opts: Record<string,unknown> = {}) => {
+    const r = await apply(opts);
+    assert.equal(r.diagnostic.exit_code,2);
+    assert.match(r.diagnostic.findings[0].message,reason);
+    assert.equal(r.apply_authorization,undefined);
+  };
+  rmSync(join(root,inputDir,'template.json'));
+  await reject(/Missing|ENOENT/);
+  put(root,inputDir+'template.json','modified');
+  await reject(/modified CI artifact/);
+  put(root,inputDir+'template.json','{}');
+  put(root,'package-lock.json','modified');
+  await reject(/Changed dependency locks/);
+  put(root,'package-lock.json',lock);
+  record({...preview, predecessor_receipt_sha256s:['0'.repeat(64)]});
+  await reject(/predecessor|ENOENT/);
+  record({...preview,ci_run_id:'124'});
+  await reject(/identity/);
+  record(preview);
+  allow(previewDigest);
+  await reject(/Invalid attested signature/);
+  allow(attestedHash,previewDigest);
+  for (const comment of ['', JSON.stringify({target_sha:head,preview_sha256:'f'.repeat(64)}),JSON.stringify({target_sha:'different',preview_sha256:previewHash})])
+    await reject(/No human approval/, {fetchApprovals:async()=>[{...approval,comment}]});
+  await reject(/human approval/, {approvedBy:'release-bot'});
+  await reject(/CI environment/, {env:{...ci,GITHUB_ACTIONS:'false'}});
+  record({...preview,preview_expires_at:new Date(Date.now()-1000).toISOString()});
+  await reject(/unexpired/);
+  const applied = {...preview, receipt_kind:'apply', cloud_state:'APPLIED', approval_ref:'github-environment:'+intent.environment+'-apply:run/123',
+    predecessor_receipt_sha256s:[previewDigest], applied_at:new Date(Date.now()-30_000).toISOString(), issued_at:new Date(Date.now()-10_000).toISOString()};
+  const appliedHash = record(applied);
+  allow(attestedHash,previewDigest,appliedHash);
+  assert.equal(forge(['cloud','verify'],3).diagnostic.status,'UNKNOWN');
+  assert.equal(observe('during-deploy',3,'verify').diagnostic.status,'UNKNOWN');
+  assert.ok(codes(observe('bad-outputs',1,'verify')).includes('CLOUD_CONTRACT_FAILED'));
+  assert.equal(observe('steady',0,'verify').diagnostic.status,'PASS');
 });

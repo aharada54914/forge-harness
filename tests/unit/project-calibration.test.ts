@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { verifiedCalibration } from '../../src/ledger/gate-calibration.ts';
 import { computeDependencyDigest } from '../../src/ledger/worktree-digest.ts';
 import { put, tempRepo } from './fixtures.ts';
 
@@ -12,7 +13,7 @@ const suite = "import assert from 'node:assert/strict';\nimport test from 'node:
   "test('prices every unit', () => {\n  assert.equal(lineCents(250, 3), 750);\n});\n\n" +
   "test('rejects empty lines', () => {\n  assert.throws(() => lineCents(250, 0), RangeError);\n});\n";
 const catalog = [
-  {id:'add-instead-of-multiply',path:'src/pricing.mjs',find:'unitCents * quantity',replace:'unitCents + quantity',test:'tests/pricing.test.mjs',title:'prices every unit',expected:'KILLED',gate_id:'pricing'},
+  {id:'add-instead-of-multiply',check_command:'node --test tests/pricing.test.mjs',path:'src/pricing.mjs',find:'unitCents * quantity',replace:'unitCents + quantity',test:'tests/pricing.test.mjs',title:'prices every unit',expected:'KILLED',gate_id:'pricing'},
   {id:'pricing-syntax-control',path:'src/pricing.mjs',find:"throw new RangeError('Invalid quantity');",replace:"throw new RangeError('Invalid quantity';",test:'tests/pricing.test.mjs',title:'rejects empty lines',expected:'INVALID_MUTANT',gate_id:'pricing'},
 ];
 
@@ -28,7 +29,7 @@ test('verify needs the project catalog calibration and reruns tests when install
   put(root, '.gitignore', 'node_modules/\n.forge/run/\n.forge/cache/\n.forge/evidence/\n');
   put(root, 'src/pricing.mjs', pricing);
   put(root, 'tests/pricing.test.mjs', suite);
-  put(root, 'node_modules/dep/index.js', 'export const rate = 1;\n');
+  put(root, 'packages/sub/node_modules/dep/index.js', 'export const rate = 1;\n');
   forge(['init', root]);
   git('add', '-A');
   git('commit', '-qm', 'Pricing fixture');
@@ -47,27 +48,34 @@ test('verify needs the project catalog calibration and reruns tests when install
   put(root, '.mutations', catalog.map(row => JSON.stringify(row)).join('\n') + '\n');
   git('add', '.mutations');
   git('commit', '-qm', 'Pricing mutants');
-  assert.equal(verify(2).failed_gate_id, 'gate-calibration');
+  const unmeasured = verify(2);
+  assert.equal(unmeasured.failed_gate_id, 'gate-calibration', JSON.stringify(unmeasured));
 
   const calibration = forge(['gate-calibration']);
   assert.equal(calibration.killed, 1);
   assert.equal(calibration.total_valid_mutants, 1);
   assert.deepEqual(calibration.gates.map((g: {gate_id: string}) => g.gate_id), ['pricing']);
+  for (const uncalibrated of ['/usr/bin/true','python3 verify.py','sh verify.sh','sqlite3 orders.db']) {
+    assert.equal(verifiedCalibration(root,harness,[uncalibrated]), undefined, uncalibrated);
+  }
+  assert.equal(verifiedCalibration(root,harness,['node --test tests/pricing.test.mjs'])?.commands.get('node --test tests/pricing.test.mjs'), 'pricing');
   const fresh = verify();
+  assert.equal(fresh.checks.find((c: {name: string}) => c.name === 'test').gate_id,'pricing');
   assert.equal(fresh.status, 'PASS');
   assert.equal(fresh.cached_test_execution, false);
   assert.equal(fresh.dependency_digest, computeDependencyDigest(root));
   assert.equal(verify().cached_test_execution, true);
 
   // Installed dependencies sit outside the worktree fingerprint but still invalidate the proof.
-  appendFileSync(join(root, 'node_modules/dep/index.js'), 'export const extra = 2;\n');
+  appendFileSync(join(root, 'packages/sub/node_modules/dep/index.js'), 'export const extra = 2;\n');
+  assert.notEqual(computeDependencyDigest(root), fresh.dependency_digest);
   const rerun = verify();
   assert.equal(rerun.status, 'PASS');
   assert.equal(rerun.cached_test_execution, false);
   assert.notEqual(rerun.dependency_digest, fresh.dependency_digest);
   assert.equal(rerun.worktree_digest, fresh.worktree_digest);
   assert.equal(verify().cached_test_execution, true);
-  put(root, 'node_modules/.cache/tool/state', 'scratch');
+  put(root, 'packages/sub/node_modules/.cache/tool/state', 'scratch');
   assert.equal(verify().cached_test_execution, true);
 
   // A calibrated pricing test cannot vouch for a newly selected acceptance suite.
@@ -85,4 +93,61 @@ test('verify needs the project catalog calibration and reruns tests when install
   writeFileSync(source, readFileSync(source, 'utf8').replace('quantity < 1', 'quantity <= 0'));
   git('commit', '-qam', 'Equivalent guard');
   assert.equal(verify(2).failed_gate_id, 'gate-calibration');
+});
+
+test('native acceptance commands kill their own semantic mutants and reject unrelated errors', {skip: process.platform !== 'darwin' && !existsSync('/usr/bin/bwrap')}, t => {
+  const root = tempRepo(t);
+  const python = 'python3 check.py';
+  const shell = 'sh check.sh';
+  put(root, 'total.sql', 'SELECT 3 * 5;\n');
+  put(root, 'check.py', [
+    'import sqlite3, sys',
+    'query = open("total.sql").read()',
+    'if sqlite3.connect(":memory:").execute(query).fetchone()[0] != 15:',
+    '    print("price assertion failed")',
+    '    sys.exit(1)',
+  ].join('\n') + '\n');
+  put(root, 'price.sh', 'price=15\n');
+  put(root, 'check.sh', '. ./price.sh\nif [ "$price" != 15 ]; then echo "shell price assertion failed"; exit 1; fi\n');
+  const price = {id:'sql-total', gate_id:'sql-price', check_command:python, path:'total.sql', test:'check.py', title:'sql computes price',
+    failure_marker:'price assertion failed', find:'3 * 5', replace:'3 + 5', expected:'KILLED'};
+  const rows = [price,
+    {id:'shell-total', gate_id:shell, path:'price.sh', test:'check.sh', title:'shell computes price',
+      failure_marker:'shell price assertion failed', find:'price=15', replace:'price=10', expected:'KILLED'},
+    {...price, id:'invalid-python', path:'check.py', find:'import sqlite3, sys', replace:'import )', expected:'INVALID_MUTANT'},
+  ];
+  const measure = () => spawnSync(process.execPath,[join(harness,'tests/mutations/run-mutations.ts'),'--root',root],{encoding:'utf8'});
+  put(root,'.mutations',rows.map(row => JSON.stringify(row)).join('\n'));
+  const measured = measure();
+  assert.equal(measured.status,0,measured.stderr);
+  assert.equal(JSON.parse(measured.stdout).killed,2);
+  const calibrated = verifiedCalibration(root,harness,[python,shell]);
+  assert.equal(calibrated?.commands.get(python),'sql-price');
+  assert.equal(calibrated?.commands.get(shell),shell);
+  assert.equal(verifiedCalibration(root,harness,['/usr/bin/true']),undefined);
+  const git = (...args: string[]) => execFileSync('git',['-C',root,'-c','user.name=Test','-c','user.email=test@localhost',...args]);
+  const forge = (...args: string[]) => spawnSync(process.execPath,[join(harness,'bin/forge.mjs'),...args,'--json'],{cwd:root,encoding:'utf8'});
+  git('init','-qb','main');
+  put(root,'.gitignore','.forge/cache/\n.forge/run/\n.forge/evidence/\n');
+  assert.equal(forge('init').status,0);
+  git('add','.');
+  git('commit','-qm','Native acceptance fixture');
+  assert.equal(forge('plan','Observe pricing','--check',python,'--check',shell).status,0);
+  git('add','.');
+  git('commit','-qm','Track pricing goals');
+  const verify = () => forge('verify','--change','CHG-001');
+  const complete = verify();
+  assert.equal(complete.status,0,complete.stdout + complete.stderr);
+  assert.deepEqual(JSON.parse(complete.stdout).checks.filter((row:{name:string}) => row.name === 'test')
+    .map((row:{gate_id:string}) => row.gate_id), ['sql-price',shell]);
+
+  rows[0] = {...price, replace:'missing_column'};
+  put(root,'.mutations',rows.map(row => JSON.stringify(row)).join('\n'));
+  const broken = measure();
+  assert.notEqual(broken.status,0);
+  assert.match(broken.stderr,/Unexpected test failure for sql-total/);
+  assert.equal(verifiedCalibration(root,harness,[python]),undefined);
+  const stale = verify();
+  assert.equal(stale.status,2,stale.stdout);
+  assert.equal(JSON.parse(stale.stdout).code,'UNCALIBRATED_GATE');
 });

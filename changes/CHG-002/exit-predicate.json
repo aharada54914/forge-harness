@@ -1,0 +1,10 @@
+{
+  "exit_predicate": {
+    "summary": "Resolve the ten major final implementation audit findings on aee5a0b",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}

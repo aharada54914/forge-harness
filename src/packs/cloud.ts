@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { canonicalizeJcs } from '../pure/jcs.ts';
 import {
+  authenticatedReceipt,
+  tokenize,
   finding,
   git,
   gitHead,
@@ -29,7 +31,7 @@ import { parseYaml, toYaml } from './yaml.ts';
 import { isHumanApprover } from '../pure/human-approver.ts';
 
 type Provider = 'azure' | 'aws';
-type CloudState = 'PLANNED' | 'LOCAL_VALIDATED' | 'PREVIEW_READY' | 'EXECUTING' | 'BLOCKED' | 'FAILED';
+type CloudState = 'PLANNED' | 'LOCAL_VALIDATED' | 'SYNTHESIZED' | 'APPLIED' | 'PREVIEW_READY' | 'EXECUTING' | 'BLOCKED' | 'FAILED';
 
 export interface CloudIntent {
   schema: 'forge-cloud-intent/v1';
@@ -53,6 +55,8 @@ export interface CloudReceipt {
   input_artifacts: Array<{ path: string; sha256: string }>;
   dependency_lock_sha256: string;
   predecessor_receipt_sha256s: string[];
+  intent_sha256?: string;
+  attestation_sha256?: string;
   cloud_state: CloudState;
   preview_sha256?: string;
   preview_expires_at?: string;
@@ -87,6 +91,7 @@ export interface CloudResult {
   diagnostic: Diagnostic;
   receipts: Array<{ unit: string; path: string; receipt: CloudReceipt }>;
   workflowPath?: string;
+  observations?: Array<{ unit_id: string; environment: string; state: 'UNKNOWN' | 'IN_SYNC' | 'DRIFTED' }>;
   /** Present only when every apply precondition holds inside the authorized CI environment. */
   apply_authorization?: { unit_id: string; environment: string; provider_change_ref: string; preview_sha256?: string;
     approval_ref: string; approved_by: string; ci_run_id: string };
@@ -496,12 +501,15 @@ const inventory = [
   '    for f in files:',
   '        path = f["path"].encode("utf8")',
   '        sources.write(f["mode"].encode()+b" "+f["sha"].encode()+b" "+path+b"\\0")',
-  '        if pathlib.PurePosixPath(f["path"]).name in locks:',
+  '        lock = pathlib.PurePosixPath(f["path"]).name in locks',
+  '        intent = f["path"] == os.environ["INTENT_PATH"]',
+  '        if lock or intent:',
   '            cmd = ["gh","api","repos/"+os.environ["GITHUB_REPOSITORY"]+"/git/blobs/"+f["sha"]]',
   '            blob = json.loads(subprocess.check_output(cmd))',
   '            raw = base64.b64decode(blob["content"])',
   '            if len(raw) != f["size"] or blob["sha"] != f["sha"]: raise ValueError("Invalid dependency blob")',
-  '            deps.write(hashlib.sha256(raw).hexdigest().encode()+b" "+path+b"\\0")',
+  '            if intent: (temp / "intent-digest").write_text(hashlib.sha256(raw).hexdigest())',
+  '            if lock: deps.write(hashlib.sha256(raw).hexdigest().encode()+b" "+path+b"\\0")',
   'if not (temp / "dependencies").stat().st_size: raise ValueError("Missing dependency lock")',
   'FORGE_INVENTORY',
 ].join('\n');
@@ -525,22 +533,24 @@ const synthSteps = (i: CloudIntent): Obj[] => [
         : ['az bicep build --file main.bicep --outfile "$GITHUB_WORKSPACE/forge-synth/template.json"']),
       'cd "$GITHUB_WORKSPACE"',
       inventory,
-      'jq -n --arg provider "$PROVIDER" --arg unit "$UNIT" --arg env "$ENVIRONMENT" --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg issued "$(date -u +%FT%TZ)" --arg template "$(sha256sum forge-synth/template.json | cut -d " " -f1)" --arg source "$(sha256sum "$RUNNER_TEMP/source-manifest" | cut -d " " -f1)" --arg lock "$(sha256sum "$RUNNER_TEMP/dependencies" | cut -d " " -f1)" \'{schema:"forge-cloud-receipt/v1",receipt_kind:"plan",cloud_state:"LOCAL_VALIDATED",provider:$provider,unit_id:$unit,environment:$env,source_revision:$sha,ci_run_id:$run,input_artifacts:[{path:"template.json",sha256:$template},{path:"source-manifest",sha256:$source}],dependency_lock_sha256:$lock,predecessor_receipt_sha256s:[],issued_at:$issued,secrets_scrubbed:true}\' > forge-synth/synthesized.json',
+      'cp "$RUNNER_TEMP/source-manifest" forge-synth/source-manifest',
+      'jq -n --arg intent "$(cat "$RUNNER_TEMP/intent-digest")" --arg provider "$PROVIDER" --arg unit "$UNIT" --arg env "$ENVIRONMENT" --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg issued "$(date -u +%FT%TZ)" --arg template "$(sha256sum forge-synth/template.json | cut -d " " -f1)" --arg source "$(sha256sum "$RUNNER_TEMP/source-manifest" | cut -d " " -f1)" --arg lock "$(sha256sum "$RUNNER_TEMP/dependencies" | cut -d " " -f1)" \'{schema:"forge-cloud-receipt/v1",receipt_kind:"plan",cloud_state:"SYNTHESIZED",intent_sha256:$intent,provider:$provider,unit_id:$unit,environment:$env,source_revision:$sha,ci_run_id:$run,input_artifacts:[{path:"template.json",sha256:$template},{path:"source-manifest",sha256:$source}],dependency_lock_sha256:$lock,predecessor_receipt_sha256s:[],issued_at:$issued,secrets_scrubbed:true}\' > forge-synth/synthesized.json',
     ].join('\n'),
   ),
   upload('forge-synth-' + i.unit_id, 'forge-synth'),
 ];
 
-export const renderCloudWorkflow = (intents: readonly CloudIntent[], pinned = process.env.FORGE_CLOUD_ATTEST_WORKFLOW): string => {
+export const renderCloudWorkflow = (intents: readonly CloudIntent[], pinned = process.env.FORGE_CLOUD_ATTEST_WORKFLOW, intentPaths = new Map<string, string>()): string => {
   if (!pinned || !PIN.test(pinned)) throw new Error('Set FORGE_CLOUD_ATTEST_WORKFLOW to owner/repo/.github/workflows/file.yml@<40-hex-commit>.');
   const jobs: Obj = {};
   for (const i of intents) {
     safeIntent(i);
     const unit = i.unit_id;
+    const intentPath = intentPaths.get(unit) ?? i.stack_path + '/cloud-intent.yaml';
     jobs['synth-' + unit] = {
       'runs-on': 'ubuntu-latest',
       permissions: readPerm,
-      env: { GH_TOKEN: expression('github.token'), STACK: i.stack_path, UNIT: unit, PROVIDER: i.provider, ENVIRONMENT: i.environment },
+      env: { GH_TOKEN: expression('github.token'), STACK: i.stack_path, INTENT_PATH: intentPath, UNIT: unit, PROVIDER: i.provider, ENVIRONMENT: i.environment },
       steps: synthSteps(i),
     };
     for (const [stage, previous] of [
@@ -552,7 +562,7 @@ export const renderCloudWorkflow = (intents: readonly CloudIntent[], pinned = pr
         needs: previous + '-' + unit,
         if: stage === 'apply' ? applyGuard : previewGuard,
         uses: pinned,
-        with: { stage, unit_id: unit, provider: i.provider, environment: i.environment + '-' + stage, region: i.region ?? '', signer: pinned },
+        with: { stage, intent_path: intentPath, unit_id: unit, provider: i.provider, environment: i.environment + '-' + stage, region: i.region ?? '', signer: pinned },
         permissions: trustedPerm,
       };
   }
@@ -576,14 +586,16 @@ const bindInputs = step(
     '[[ "$UNIT" =~ ^[a-z][a-z0-9-]{1,63}$ && "$PROVIDER" =~ ^(aws|azure)$ && "$SCOPE" =~ ^(dev|staging|prod)-(attest|preview|apply)$ ]]',
     'test "${SCOPE##*-}" = "$STAGE"',
     inventory,
+    'test "$(jq -er .intent_sha256 synth/synthesized.json)" = "$(cat "$RUNNER_TEMP/intent-digest")"',
+    'cmp "$RUNNER_TEMP/source-manifest" synth/source-manifest',
     'test "$(jq -er .dependency_lock_sha256 synth/synthesized.json)" = "$(sha256sum "$RUNNER_TEMP/dependencies" | cut -d " " -f1)"',
     'test "$(jq -er ".input_artifacts[1].sha256" synth/synthesized.json)" = "$(sha256sum "$RUNNER_TEMP/source-manifest" | cut -d " " -f1)"',
     'test -f synth/template.json && test ! -L synth/template.json',
     'jq -e --arg unit "$UNIT" --arg env "${SCOPE%-*}" --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg provider "$PROVIDER" --arg template "$(sha256sum synth/template.json | cut -d " " -f1)" \'',
-    '  .schema=="forge-cloud-receipt/v1" and .receipt_kind=="plan" and .cloud_state=="LOCAL_VALIDATED" and .unit_id==$unit and .provider==$provider and .environment==$env and .source_revision==$sha and .ci_run_id==$run and',
+    '  .schema=="forge-cloud-receipt/v1" and .receipt_kind=="plan" and .cloud_state=="SYNTHESIZED" and .unit_id==$unit and .provider==$provider and .environment==$env and .source_revision==$sha and .ci_run_id==$run and',
     '  .secrets_scrubbed==true and (.dependency_lock_sha256|test("^[a-f0-9]{64}$")) and .predecessor_receipt_sha256s==[] and',
     '  (.input_artifacts|length)==2 and .input_artifacts[0]=={path:"template.json",sha256:$template} and .input_artifacts[1].path=="source-manifest" and (.input_artifacts[1].sha256|test("^[a-f0-9]{64}$")) and (.input_artifacts[1]|keys)==["path","sha256"] and (.issued_at|test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and',
-    '  (keys==["ci_run_id","cloud_state","dependency_lock_sha256","environment","input_artifacts","issued_at","predecessor_receipt_sha256s","provider","receipt_kind","schema","secrets_scrubbed","source_revision","unit_id"])\' synth/synthesized.json >/dev/null',
+    '  (keys==["ci_run_id","cloud_state","dependency_lock_sha256","environment","input_artifacts","intent_sha256","issued_at","predecessor_receipt_sha256s","provider","receipt_kind","schema","secrets_scrubbed","source_revision","unit_id"])\' synth/synthesized.json >/dev/null',
   ].join('\n'),
 );
 
@@ -648,7 +660,7 @@ const prepare = step(
     '  az deployment group what-if --resource-group "$RESOURCE_GROUP" --template-file synth/template.json --validation-level ProviderNoRbac --result-format FullResourcePayloads --no-pretty-print --output json > "$RUNNER_TEMP/preview.json"',
     '  jq -e \'.status=="Succeeded" and (.changes|type=="array") and all(.changes[]; .changeType=="Create" or .changeType=="NoChange" or (.changeType=="Modify" and (.delta|type=="array") and all(.delta[]; .propertyChangeType=="Create")))\' "$RUNNER_TEMP/preview.json" >/dev/null',
     'fi',
-    'jq --arg ref "$ref" --arg preview "$(sha256sum "$RUNNER_TEMP/preview.json" | cut -d " " -f1)" --arg exp "$(date -u -d "+1 hour" +%FT%TZ)" --arg now "$(date -u +%FT%TZ)" --arg parent "$(sha256sum attested/attested.json | cut -d " " -f1)" \'.+{receipt_kind:"preview",cloud_state:"PREVIEW_READY",provider_change_ref:$ref,preview_sha256:$preview,has_destructive_replace:false,issued_at:$now,preview_expires_at:$exp,predecessor_receipt_sha256s:[$parent]}\' attested/attested.json > preview.json',
+    'jq --arg ref "$ref" --arg preview "$(sha256sum "$RUNNER_TEMP/preview.json" | cut -d " " -f1)" --arg exp "$(date -u -d "+1 hour" +%FT%TZ)" --arg now "$(date -u +%FT%TZ)" --arg parent "$(sha256sum attested/attested.json | cut -d " " -f1)" \'.+{receipt_kind:"preview",cloud_state:"PREVIEW_READY",attestation_sha256:$parent,provider_change_ref:$ref,preview_sha256:$preview,has_destructive_replace:false,issued_at:$now,preview_expires_at:$exp,predecessor_receipt_sha256s:[$parent]}\' attested/attested.json > preview.json',
   ].join('\n'),
 );
 
@@ -658,8 +670,9 @@ const apply = step(
     verifyFile('preview/preview.json'),
     'jq -s -e --arg parent "$(sha256sum attested/attested.json | cut -d " " -f1)" \'',
     '  (.[0] | del(.receipt_kind,.cloud_state,.issued_at,.predecessor_receipt_sha256s)) as $base | .[1] |',
-    '  del(.receipt_kind,.cloud_state,.issued_at,.predecessor_receipt_sha256s,.preview_sha256,.preview_expires_at,.has_destructive_replace,.provider_change_ref)==$base and .receipt_kind=="preview" and .cloud_state=="PREVIEW_READY" and .predecessor_receipt_sha256s==[$parent] and',
+    '  del(.receipt_kind,.cloud_state,.issued_at,.predecessor_receipt_sha256s,.preview_sha256,.preview_expires_at,.has_destructive_replace,.provider_change_ref,.attestation_sha256)==$base and .attestation_sha256==$parent and .receipt_kind=="preview" and .cloud_state=="PREVIEW_READY" and .predecessor_receipt_sha256s==[$parent] and',
     '  .has_destructive_replace==false and (.preview_sha256|test("^[a-f0-9]{64}$")) and (.issued_at|fromdateiso8601)<=now and (.preview_expires_at|fromdateiso8601)>now and ((.preview_expires_at|fromdateiso8601)-(.issued_at|fromdateiso8601))<=3600\' attested/attested.json preview/preview.json >/dev/null',
+    'gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" | jq -e --arg env "$SCOPE" --arg sha "$GITHUB_SHA" --arg preview "$(jq -er .preview_sha256 preview/preview.json)" \'any(.[]; .state=="approved" and .user.type=="User" and any(.environments[]; .name==$env) and ((.comment|fromjson?) | .target_sha==$sha and .preview_sha256==$preview))\' >/dev/null',
     'ref=$(jq -er .provider_change_ref preview/preview.json)',
     'if [[ "$PROVIDER" == aws ]]; then',
     '  aws cloudformation describe-change-set --change-set-name "$ref" > "$RUNNER_TEMP/current.json"',
@@ -667,6 +680,8 @@ const apply = step(
     '  started=$(date -u +%FT%TZ)',
     '  jq -e --arg now "$started" \'(.preview_expires_at|fromdateiso8601)>($now|fromdateiso8601)\' preview/preview.json >/dev/null',
     '  aws cloudformation execute-change-set --change-set-name "$ref" --client-request-token "forge-$GITHUB_RUN_ID"',
+    '  aws cloudformation wait stack-update-complete --stack-name "$UNIT"',
+    '  test "$(aws cloudformation describe-change-set --change-set-name "$ref" --query ExecutionStatus --output text)" = EXECUTE_COMPLETE',
     'else',
     '  test "$ref" = "sha256:$(sha256sum synth/template.json | cut -d " " -f1)"',
     '  az deployment group what-if --resource-group "$RESOURCE_GROUP" --template-file synth/template.json --validation-level ProviderNoRbac --result-format FullResourcePayloads --no-pretty-print --output json > "$RUNNER_TEMP/current.json"',
@@ -675,13 +690,13 @@ const apply = step(
     '  jq -e --arg now "$started" \'(.preview_expires_at|fromdateiso8601)>($now|fromdateiso8601)\' preview/preview.json >/dev/null',
     '  az deployment group create --resource-group "$RESOURCE_GROUP" --template-file synth/template.json --output none',
     'fi',
-    'jq --arg parent "$(sha256sum preview/preview.json | cut -d " " -f1)" --arg approval "github-environment:$SCOPE:run/$GITHUB_RUN_ID" --arg started "$started" --arg now "$(date -u +%FT%TZ)" \'.+{receipt_kind:"apply",cloud_state:"EXECUTING",applied_at:$started,issued_at:$now,approval_ref:$approval,predecessor_receipt_sha256s:[$parent]}\' preview/preview.json > applied.json',
+    'jq --arg parent "$(sha256sum preview/preview.json | cut -d " " -f1)" --arg approval "github-environment:$SCOPE:run/$GITHUB_RUN_ID" --arg started "$started" --arg now "$(date -u +%FT%TZ)" \'.+{receipt_kind:"apply",cloud_state:"APPLIED",applied_at:$started,issued_at:$now,approval_ref:$approval,predecessor_receipt_sha256s:[$parent]}\' preview/preview.json > applied.json',
   ].join('\n'),
 );
 
 export const renderCloudDeliveryWorkflow = (): string => {
   const inputs = Object.fromEntries(
-    ['stage', 'unit_id', 'environment', 'provider', 'region', 'signer'].map((k) => [k, { type: 'string', required: true }]),
+    ['stage', 'unit_id', 'intent_path', 'environment', 'provider', 'region', 'signer'].map((k) => [k, { type: 'string', required: true }]),
   );
   const jobs: Obj = {};
   for (const stage of ['attest', 'preview', 'apply'] as const) {
@@ -708,6 +723,7 @@ export const renderCloudDeliveryWorkflow = (): string => {
       permissions: trustedPerm,
       env: {
         UNIT: unitInput,
+        INTENT_PATH: expression('inputs.intent_path'),
         SCOPE: expression('inputs.environment'),
         PROVIDER: expression('inputs.provider'),
         SIGNER: expression('inputs.signer'),
@@ -831,7 +847,8 @@ export const validateCloudReceiptChain = (
   const same = (a: unknown, b: unknown) => canonicalizeJcs(a) === canonicalizeJcs(b);
   if (
     synth.receipt_kind !== 'plan' ||
-    synth.cloud_state !== 'LOCAL_VALIDATED' ||
+    synth.cloud_state !== 'SYNTHESIZED' ||
+    !/^[a-f0-9]{64}$/.test(synth.intent_sha256 ?? '') ||
     !same(synth.predecessor_receipt_sha256s, []) ||
     !same({ ...synth, predecessor_receipt_sha256s: [sha256(bodies[0]!)] }, attested)
   )
@@ -841,7 +858,8 @@ export const validateCloudReceiptChain = (
     if (
       !same(r.predecessor_receipt_sha256s, [sha256(bodies[i - 1]!)]) ||
       !same(r.input_artifacts, synth.input_artifacts) ||
-      r.dependency_lock_sha256 !== synth.dependency_lock_sha256 ||
+      r.dependency_lock_sha256 !== synth.dependency_lock_sha256 || r.intent_sha256 !== synth.intent_sha256 ||
+      r.attestation_sha256 !== sha256(bodies[1]!) ||
       Date.parse(r.issued_at) < Date.parse(receipts[i - 1]!.issued_at)
     )
       throw new Error('Broken predecessor or changed inputs.');
@@ -851,7 +869,7 @@ export const validateCloudReceiptChain = (
   if (
     preview.receipt_kind !== 'preview' ||
     preview.cloud_state !== 'PREVIEW_READY' ||
-    preview.has_destructive_replace !== false ||
+    typeof preview.has_destructive_replace !== 'boolean' ||
     !Number.isFinite(exp) ||
     exp <= issued ||
     exp - issued > 3600000 ||
@@ -867,9 +885,9 @@ export const validateCloudReceiptChain = (
   if (
     applied &&
     (applied.receipt_kind !== 'apply' ||
-      applied.cloud_state !== 'EXECUTING' ||
+      applied.cloud_state !== 'APPLIED' ||
       applied.approval_ref !== 'github-environment:' + intent.environment + '-apply:run/' + runId ||
-      applied.has_destructive_replace !== false ||
+      applied.has_destructive_replace !== preview.has_destructive_replace ||
       applied.preview_sha256 !== preview.preview_sha256 ||
       applied.preview_expires_at !== preview.preview_expires_at ||
       applied.provider_change_ref !== preview.provider_change_ref ||
@@ -945,6 +963,17 @@ const fetchChain = async (
         receipt.has_destructive_replace !== opts.preview.has_destructive_replace)
     )
       throw new Error('Requested preview differs from signed evidence.');
+    // CI input_artifacts are relative to the synth artifact, not to the repository.
+    const inputs = join(dirname(latestReceiptPath(root, intent.unit_id)), 'inputs', sha256(bodies[0]!));
+    evidenceDirectory(root, inputs);
+    for (const artifact of receipt.input_artifacts) {
+      if (!['template.json', 'source-manifest'].includes(artifact.path)) throw new Error('Unexpected CI artifact.');
+      const file = join(temp, 'synth', artifact.path);
+      if (!lstatSync(file).isFile()) throw new Error('Missing CI artifact.');
+      const content = readFileSync(file, 'utf8');
+      if (sha256(content) !== artifact.sha256) throw new Error('Modified CI artifact.');
+      writeAtomic(join(inputs, artifact.path), content);
+    }
     // Preserve the exact signed bytes and their predecessor hashes.
     for (const body of bodies) writeReceipt(root, JSON.parse(body), body);
     return { receipt, path: join(dirname(latestReceiptPath(root, intent.unit_id)), receipt.receipt_kind + '-' + sha256(bodies.at(-1)!) + '.json') };
@@ -990,7 +1019,7 @@ export const planAndValidateCloud = async (repoRoot: string, harnessRoot: string
       if (!managedWorkflow) throw new Error('Refusing to replace an unmanaged workflow.');
       candidate = renderCloudWorkflow(
         loaded.intents.map((x) => x.intent),
-        pinned,
+        pinned, new Map(loaded.intents.map(x => [x.intent.unit_id, rel(repoRoot, x.path)])),
       );
       findings.push(...inspectWorkflow(candidate, '.github/workflows/forge-cloud-deploy.yml', pinned));
     } catch (e) {
@@ -1166,6 +1195,8 @@ export interface CloudStageOptions {
   trustedWorkflowCheckout?: string;
   approvalRef?: string;
   approvedBy?: string;
+  observerCommand?: string;
+  observationFile?: string;
   env?: NodeJS.ProcessEnv;
   now?: number;
   /** Lists the Actions run's environment approvals; defaults to the GitHub API through gh. */
@@ -1181,19 +1212,67 @@ const localReceipt = (root: string, harness: string, intent: CloudIntent): Local
   const body = readFileSync(latest, 'utf8');
   let receipt: CloudReceipt;
   try { receipt = JSON.parse(body) as CloudReceipt; } catch { return { problems: [['CLOUD_RECEIPT_INVALID', `${intent.unit_id} has an unreadable receipt.`]] }; }
+  if (!receipt || !['preview', 'apply', 'plan', 'observation'].includes(receipt.receipt_kind)) {
+    return { problems: [['CLOUD_RECEIPT_INVALID', 'Invalid cloud receipt kind.']] };
+  }
   const path = join(dirname(latest), receipt.receipt_kind + '-' + sha256(body) + '.json');
   const problems: Array<[string, string]> = [];
   if (schemaErrors('cloud-receipt.schema.json', receipt, harness).length || receipt.provider !== intent.provider ||
       receipt.unit_id !== intent.unit_id || receipt.environment !== intent.environment) problems.push(['CLOUD_RECEIPT_INVALID', `${intent.unit_id} receipt does not match its intent.`]);
   if (!existsSync(path) || readFileSync(path, 'utf8') !== body) problems.push(['CLOUD_RECEIPT_UNANCHORED', `${intent.unit_id} latest receipt has no immutable copy.`]);
   if (receipt.source_revision !== gitHead(root)) problems.push(['CLOUD_RECEIPT_STALE', `${intent.unit_id} receipt was issued for another revision.`]);
-  for (const artifact of receipt.input_artifacts ?? []) {
-    const file = resolve(root, artifact.path);
-    if (file.startsWith(root + sep) && existsSync(file) && sha256File(file) !== artifact.sha256) {
-      problems.push(['CLOUD_RECEIPT_STALE', `${artifact.path} changed after the receipt.`]);
-    }
-  }
   return { receipt, path, problems };
+};
+
+// Check bytes inside the CI synth bundle and reproduce the trusted job's sorted lock inventory.
+const checkCloudInputs = (root: string, intentFile: string, receipt: CloudReceipt, inputs: string): void => {
+  if (receipt.input_artifacts.length !== 2 || new Set(receipt.input_artifacts.map(a => a.path)).size !== 2 || receipt.intent_sha256 !== sha256File(intentFile)) throw new Error('Changed cloud intent.');
+  for (const artifact of receipt.input_artifacts) {
+    if (!['template.json', 'source-manifest'].includes(artifact.path)) throw new Error('Unexpected CI artifact.');
+    const path = join(inputs, artifact.path);
+    if (realpathSync(path) !== path || !lstatSync(path).isFile() || sha256File(path) !== artifact.sha256)
+      throw new Error('Missing or modified CI artifact: ' + artifact.path);
+  }
+  const files = sourceFiles(root);
+  const locks = files.filter(p => LOCKFILES.some(name => basename(p) === name));
+  const inventory = locks.map(p => sha256File(p) + ' ' + rel(root, p) + '\0').join('');
+  if (!locks.length || sha256(inventory) !== receipt.dependency_lock_sha256) throw new Error('Changed dependency locks.');
+};
+
+const verifyLocalChain = async (root: string, harness: string, intent: CloudIntent, intentFile: string, path: string,
+  revision: string, repository: string, runId: string, signer: string | undefined, now: number, applied = false): Promise<CloudReceipt> => {
+  if (!signer || !PIN.test(signer)) throw new Error('A pinned signer is required.');
+  const dir = dirname(path);
+  const head = readFileSync(path, 'utf8');
+  if (basename(path) !== (applied ? 'apply-' : 'preview-') + sha256(head) + '.json') throw new Error('Modified immutable receipt.');
+  const parent = (body: string, kind: string): string => {
+    const hashes = JSON.parse(body).predecessor_receipt_sha256s;
+    if (!Array.isArray(hashes) || hashes.length !== 1 || !/^[a-f0-9]{64}$/.test(hashes[0])) throw new Error('Missing receipt predecessor.');
+    const bytes = readFileSync(join(dir, kind + '-' + hashes[0] + '.json'), 'utf8');
+    if (sha256(bytes) !== hashes[0]) throw new Error('Modified receipt predecessor.');
+    return bytes;
+  };
+  const previewBody = applied ? parent(head, 'preview') : head;
+  const attested = parent(previewBody, 'plan'), synthesized = parent(attested, 'plan');
+  const bodies = [synthesized, attested, previewBody, ...(applied ? [head] : [])];
+  const verified = validateCloudReceiptChain(bodies, intent, revision, runId, harness, now);
+  const inputs = join(dir, 'inputs', sha256(synthesized));
+  checkCloudInputs(root, intentFile, verified, inputs);
+  // Verify the exact bytes parsed above with the same signature policy as CI import.
+  const temp = mkdtempSync(join(tmpdir(), 'forge-preview-signatures-'));
+  const [workflow, digest] = signer.split('@');
+  try {
+    const subjects = new Map([['attested', attested], ['preview', previewBody]]);
+    if (applied) subjects.set('applied', head);
+    for (const [kind, body] of subjects) {
+      const subject = join(temp, kind + '.json');
+      writeFileSync(subject, body);
+      const result = await runCommand(['gh', 'attestation', 'verify', subject, '--repo', repository, '--signer-workflow', workflow!,
+        '--signer-digest', digest!, '--source-digest', revision, '--deny-self-hosted-runners'], { cwd: temp, timeoutMs: 60_000 });
+      if (result.exitCode || result.timedOut || result.truncated) throw new Error('Invalid ' + kind + ' signature.');
+    }
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+  return verified;
 };
 
 const githubApprovals = async (repository: string, runId: string): Promise<unknown> => {
@@ -1202,11 +1281,55 @@ const githubApprovals = async (repository: string, runId: string): Promise<unkno
   try { return JSON.parse(res.stdout); } catch { return []; }
 };
 
-/**
- * preview and verify import signed CI evidence (--ci-run-id); locally, verify checks the anchored
- * receipts and observe reports their state. apply never runs a provider: it authorizes the
- * previewed change only inside the <env>-apply job with a verified human approval.
- */
+const hasApproval = (raw: unknown, environment: string, approver: string, preview: CloudReceipt): boolean => {
+  if (!Array.isArray(raw)) return false;
+  return raw.some(a => {
+    if (a?.state !== 'approved' || a.user?.login !== approver || a.user?.type !== 'User' ||
+      !Array.isArray(a.environments) || !a.environments.some((e: {name?: string}) => e?.name === environment)) return false;
+    try {
+      const binding = JSON.parse(a.comment);
+      return binding.target_sha === preview.source_revision && binding.preview_sha256 === preview.preview_sha256 &&
+        (!preview.has_destructive_replace || binding.approve_destructive === true);
+    } catch { return false; }
+  });
+};
+
+const providerObservation = async (root: string, intent: CloudIntent, receipt: CloudReceipt | undefined,
+  opts: CloudStageOptions, verify: boolean): Promise<'UNKNOWN' | 'IN_SYNC' | 'DRIFTED' | 'CONTRACT_FAILED'> => {
+  const request = { unit_id: intent.unit_id, environment: intent.environment, provider: intent.provider,
+    source_revision: receipt?.source_revision, preview_sha256: receipt?.preview_sha256, applied_at: receipt?.applied_at };
+  let observation: Obj;
+  try {
+    if (!!opts.observerCommand === !!opts.observationFile) return 'UNKNOWN';
+    if (opts.observerCommand) {
+      const result = await runCommand(tokenize(opts.observerCommand), { cwd: root, input: JSON.stringify(request), timeoutMs: 15_000 });
+      if (result.exitCode || result.timedOut || result.truncated) return 'UNKNOWN';
+      observation = record(JSON.parse(result.stdout));
+    } else {
+      const signed = authenticatedReceipt(root, 'cloud-observer', resolve(root, opts.observationFile!));
+      if (!signed) return 'UNKNOWN';
+      observation = signed.payload;
+    }
+    if (!opts.observerCommand || observation.observed_at !== undefined) {
+      const issued = Date.parse(String(observation.observed_at));
+      const now = opts.now ?? Date.now();
+      if (!Number.isFinite(issued) || issued > now || now - issued > 300_000 ||
+          (verify && issued < Date.parse(receipt!.issued_at))) return 'UNKNOWN';
+    }
+    if (verify && !opts.observerCommand && (observation.preview_sha256 !== receipt!.preview_sha256 ||
+        observation.source_revision !== receipt!.source_revision)) return 'UNKNOWN';
+    const stacks = intent.provider === 'aws' ? ['CREATE_COMPLETE', 'UPDATE_COMPLETE', 'IMPORT_COMPLETE'] : ['Succeeded', 'SUCCEEDED'];
+    if (observation.unit_id !== intent.unit_id || observation.environment !== intent.environment ||
+        !Array.isArray(observation.in_progress_operations) || observation.in_progress_operations.length ||
+        !stacks.includes(String(observation.stack_status))) return 'UNKNOWN';
+    if (observation.drift_status === 'DRIFTED' || observation.resource_health === 'UNHEALTHY') return 'DRIFTED';
+    if (observation.drift_status !== 'IN_SYNC' || observation.resource_health !== 'HEALTHY') return 'UNKNOWN';
+    if (verify && observation.contract_outputs_verified !== true) return 'CONTRACT_FAILED';
+    return 'IN_SYNC';
+  } catch { return 'UNKNOWN'; }
+};
+
+/** Import signed CI evidence, authorize an approved preview, or observe provider state. */
 export const runCloudStage = async (repoRoot: string, harnessRoot: string, stage: CloudStage, opts: CloudStageOptions = {}): Promise<CloudResult> => {
   const started = performance.now();
   repoRoot = realpathSync(repoRoot);
@@ -1216,9 +1339,9 @@ export const runCloudStage = async (repoRoot: string, harnessRoot: string, stage
     ({ receipts, diagnostic: makeDiagnostic(cmd, 'cloud-validate', findings, repoRoot, { status, startedAt: started }) });
   if ((stage === 'preview' || stage === 'verify') && opts.ciRunId) {
     const imported = await planAndValidateCloud(repoRoot, harnessRoot, { mode: 'validate', unit: opts.unit, ciRunId: opts.ciRunId,
-      ciStage: stage === 'preview' ? 'preview' : opts.ciStage ?? 'preview', attesterWorkflow: opts.attesterWorkflow,
+      ciStage: stage === 'preview' ? 'preview' : 'apply', attesterWorkflow: opts.attesterWorkflow,
       ciRepository: opts.ciRepository, trustedWorkflowCheckout: opts.trustedWorkflowCheckout });
-    return { ...imported, diagnostic: { ...imported.diagnostic, command: cmd } };
+    if (stage === 'preview' || imported.diagnostic.exit_code !== 0) return { ...imported, diagnostic: { ...imported.diagnostic, command: cmd } };
   }
   if (stage === 'preview') {
     return done([cf('CLOUD_PREVIEW_REQUIRES_CI', 'Provider previews are created only by the <env>-preview CI job.',
@@ -1227,32 +1350,41 @@ export const runCloudStage = async (repoRoot: string, harnessRoot: string, stage
   const loaded = loadIntents(repoRoot, harnessRoot, opts.unit);
   if (loaded.findings.length) return done(loaded.findings);
   if (!loaded.intents.length) return done([cf('CLOUD_NO_INTENT', 'No matching infra/**/cloud-intent.yaml found.', 'Declare a cloud intent per infra unit.')], 'BLOCKED');
-  const locals = loaded.intents.map(({ intent }) => ({ intent, ...localReceipt(repoRoot, harnessRoot, intent) }));
+  const locals = loaded.intents.map(({ intent, path: intentFile }) => {
+    const evidence: LocalReceipt = stage === 'observe' ? { problems: [] } : localReceipt(repoRoot, harnessRoot, intent);
+    return { intent, intentFile, ...evidence };
+  });
   const receipts = locals.flatMap(l => l.receipt ? [{ unit: l.intent.unit_id, path: l.path!, receipt: l.receipt }] : []);
   if (stage === 'apply') {
     const env = opts.env ?? process.env;
     const reasons: string[] = [];
     if (locals.length !== 1) reasons.push('Select exactly one unit with --unit.');
-    const [{ intent, receipt, problems }] = locals;
+    const [{ intent, intentFile, receipt, path, problems }] = locals;
     const runId = env.GITHUB_RUN_ID ?? '';
     const environment = intent.environment + '-apply';
     const ci = env.GITHUB_ACTIONS === 'true' && /^[1-9][0-9]*$/.test(runId) && env.FORGE_CLOUD_ENVIRONMENT === environment &&
       (!opts.ciRunId || opts.ciRunId === runId);
     if (!ci) reasons.push(`Apply is authorized only inside the ${environment} CI environment.`);
     if (!receipt || problems.length || receipt.receipt_kind !== 'preview' || receipt.cloud_state !== 'PREVIEW_READY' ||
-        receipt.has_destructive_replace !== false || !receipt.provider_change_ref || !(Date.parse(receipt.preview_expires_at ?? '') > now)) {
-      reasons.push('A current, unexpired, non-destructive PREVIEW_READY receipt for this revision is required.');
+        !receipt.provider_change_ref || !(Date.parse(receipt.preview_expires_at ?? '') > now)) {
+      reasons.push('A current, unexpired PREVIEW_READY receipt for this revision is required.');
     }
     const approvalRef = 'github-environment:' + environment + ':run/' + runId;
     const approver = opts.approvedBy?.trim() ?? '';
     if (opts.approvalRef !== approvalRef || !isHumanApprover(approver)) {
       reasons.push(`A human approval of ${environment} for this run is required (--approval-ref ${approvalRef} --approved-by LOGIN).`);
-    } else if (ci) {
-      const repository = opts.ciRepository ?? env.GITHUB_REPOSITORY ?? '';
-      const approvals = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ? await (opts.fetchApprovals ?? githubApprovals)(repository, runId) : [];
-      const approved = Array.isArray(approvals) && approvals.some(a => a?.state === 'approved' && a.user?.login === approver &&
-        a.user?.type !== 'Bot' && Array.isArray(a.environments) && a.environments.some((e: { name?: unknown }) => e?.name === environment));
-      if (!approved) reasons.push(`GitHub records no human approval of ${environment} by ${approver} for run ${runId}.`);
+    } else if (ci && !reasons.length && receipt && path) {
+      try {
+        const repository = env.GITHUB_REPOSITORY ?? '';
+        if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || (opts.ciRepository && opts.ciRepository !== repository) ||
+            (githubRepo(repoRoot) && githubRepo(repoRoot) !== repository) || env.GITHUB_SHA !== receipt.source_revision)
+          throw new Error('Mismatched CI repository or target commit.');
+        const preview = await verifyLocalChain(repoRoot, harnessRoot, intent, intentFile, path, receipt.source_revision, repository,
+          runId, opts.attesterWorkflow ?? env.FORGE_CLOUD_ATTEST_WORKFLOW, now);
+        const approvals = await (opts.fetchApprovals ?? githubApprovals)(repository, runId);
+        if (!hasApproval(approvals, environment, approver, preview)) throw new Error('No human approval binding this commit and preview.');
+        if (Date.parse(preview.preview_expires_at!) <= (opts.now ?? Date.now())) throw new Error('Preview expired during verification.');
+      } catch (error) { reasons.push(String(error)); }
     }
     if (reasons.length) {
       return done([cf('IRREVERSIBLE_BOUNDARY_PAUSE', reasons.join(' '),
@@ -1262,24 +1394,36 @@ export const runCloudStage = async (repoRoot: string, harnessRoot: string, stage
       preview_sha256: receipt!.preview_sha256, approval_ref: approvalRef, approved_by: approver, ci_run_id: runId } };
   }
   const findings: Finding[] = [];
+  const observations: NonNullable<CloudResult['observations']> = [];
   let unknown = false;
-  let missing = false;
-  for (const { intent, receipt, problems } of locals) {
-    if (!receipt) missing = true;
-    for (const [code, message] of problems) {
-      findings.push(cf(code, message, 'Re-run forge cloud plan/validate or import signed CI evidence.', { blocking: stage === 'verify' || !receipt }));
+  for (const { intent, intentFile, receipt, path, problems } of locals) {
+    if (stage === 'verify') {
+      for (const [code, message] of problems) findings.push(cf(code, message, 'Import signed apply evidence.'));
+      if (receipt?.receipt_kind !== 'apply' || receipt.cloud_state !== 'APPLIED') {
+        findings.push(cf('CLOUD_NOT_APPLIED', intent.unit_id + ' has no completed apply receipt.', 'Complete the protected apply job.'));
+        continue;
+      }
+      if (problems.length) continue;
+      try {
+        const env = opts.env ?? process.env;
+        const repository = opts.ciRepository ?? githubRepo(repoRoot) ?? env.GITHUB_REPOSITORY;
+        if (!repository || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) throw new Error('Missing evidence repository.');
+        await verifyLocalChain(repoRoot, harnessRoot, intent, intentFile, path!, receipt.source_revision, repository, receipt.ci_run_id!,
+          opts.attesterWorkflow ?? env.FORGE_CLOUD_ATTEST_WORKFLOW, now, true);
+      } catch (e) {
+        findings.push(cf('CLOUD_RECEIPT_INVALID', String(e), 'Import complete signed evidence for this deployment.'));
+        continue;
+      }
     }
-    if (stage !== 'observe' || !receipt) continue;
-    if (receipt.cloud_state === 'EXECUTING') {
+    const state = await providerObservation(repoRoot, intent, receipt, opts, stage === 'verify');
+    observations.push({ unit_id: intent.unit_id, environment: intent.environment, state: state === 'CONTRACT_FAILED' ? 'IN_SYNC' : state });
+    if (state === 'UNKNOWN') {
       unknown = true;
-      findings.push(cf('CLOUD_STATE_UNKNOWN', `${intent.unit_id} has an apply receipt without an observed outcome.`,
-        'Observe provider stack events or deployment status before any retry.', { blocking: true }));
-    } else if (receipt.cloud_state === 'PREVIEW_READY' && !(Date.parse(receipt.preview_expires_at ?? '') > now)) {
-      findings.push(cf('CLOUD_PREVIEW_EXPIRED', `${intent.unit_id} preview expired.`, 'Create a fresh preview in CI before apply.', { blocking: true }));
-    } else if (receipt.cloud_state === 'FAILED' || receipt.cloud_state === 'BLOCKED') {
-      findings.push(cf('CLOUD_STATE_' + receipt.cloud_state, receipt.failure_reason ?? `${intent.unit_id} is ${receipt.cloud_state}.`,
-        'Resolve the recorded failure, then plan again.', { blocking: true }));
+      findings.push(cf('CLOUD_STATE_UNKNOWN', 'Provider state is unavailable or unsettled for ' + intent.unit_id + '.',
+        'Supply --observer-cmd or a fresh signed --observation-file.'));
+    } else if (state !== 'IN_SYNC') {
+      findings.push(cf('CLOUD_' + state, 'Provider verification failed for ' + intent.unit_id + '.', 'Check resource health, drift, and contract outputs.'));
     }
   }
-  return done(findings, unknown ? 'UNKNOWN' : missing ? 'BLOCKED' : undefined, receipts);
+  return { ...done(findings, unknown ? 'UNKNOWN' : undefined, receipts), observations };
 };

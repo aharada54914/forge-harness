@@ -3,11 +3,11 @@ import { chmodSync, copyFileSync, cpSync, lstatSync, readdirSync, readlinkSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { ForgeError, type WorkflowRun, type WorkflowState } from '../contracts.ts';
-import { git, gitHead, readYamlFile, sha256File, writeAtomic } from '../packs/support.ts';
+import { git, gitHead, readYamlFile, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { requiredGateReceipts } from '../pure/transitions.ts';
 import { computeDependencyDigest, excludedWorktreeInput, computeWorktreeStateDigest } from './worktree-digest.ts';
-import { verifiedCalibrationHash } from './gate-calibration.ts';
+import { verifiedCalibration } from './gate-calibration.ts';
 import { modelFamily } from '../pure/model-family.ts';
 
 type Fields = Record<string, unknown>;
@@ -107,6 +107,24 @@ export function requireIndependentEvaluations(root: string, run: WorkflowRun) {
   }
 }
 
+// Install private copies at their original workspace paths so Node resolves the same packages.
+function copyInstalledDependencies(root: string, cwd: string, prefix = '') {
+  for (const entry of readdirSync(join(root,prefix), {withFileTypes:true})) {
+    const rel = join(prefix,entry.name);
+    if (entry.name === 'node_modules') {
+      if (!entry.isDirectory()) blocked('EXTERNAL_DEPENDENCY_DIRECTORY',rel);
+      const from = join(root,rel), to = join(cwd,rel);
+      if (existsSync(dirname(to)) && !existsSync(to)) {
+        if (realpathSync(dirname(to)) !== resolve(realpathSync(cwd),relative(cwd,dirname(to)))) blocked('EXTERNAL_DEPENDENCY_DIRECTORY',rel);
+        cpSync(from,to,{recursive:true,verbatimSymlinks:true,
+          filter: file => !relative(from,file).split(sep).some(part => part.startsWith('.env') || part === '.cache')});
+      }
+    } else if (entry.isDirectory() && !entry.name.startsWith('.env') && !excludedWorktreeInput(rel,entry.name)) {
+      copyInstalledDependencies(root,cwd,rel);
+    }
+  }
+}
+
 /** The checkout owns its index, refs and object database. Checks cannot write to the source repository. */
 export async function inCheckCheckout<T>(root: string, head: string, files: Set<string>, fn: (cwd: string) => Promise<T>) {
   const temp = mkdtempSync(join(tmpdir(), 'forge-evaluator-'));
@@ -124,15 +142,7 @@ export async function inCheckCheckout<T>(root: string, head: string, files: Set<
       if (!existsSync(dest)) { mkdirSync(dirname(dest), {recursive:true}); writeFileSync(dest,readFileSync(file)); }
       if (sha256File(dest) !== sha256File(file)) blocked('REVIEW_INPUTS_CHANGED', relative(root,file));
     }
-    if (!existsSync(join(cwd,'node_modules')) && existsSync(join(root,'node_modules'))) {
-      const modules = join(root, 'node_modules');
-      if (realpathSync(modules) !== modules) blocked('EXTERNAL_DEPENDENCY_DIRECTORY', modules);
-      cpSync(modules, join(cwd, 'node_modules'), {
-        recursive: true,
-        verbatimSymlinks: true,
-        filter: path => !relative(modules, path).split(sep).some(part => part.startsWith('.env')),
-      });
-    }
+    copyInstalledDependencies(root,cwd);
     return await fn(cwd);
   } finally { rmSync(temp, {recursive:true,force:true}); }
 }
@@ -264,8 +274,13 @@ export function gateEvidence(root: string, run: WorkflowRun, to: WorkflowState) 
     if (receipt.head_sha !== head || receipt.worktree_digest !== digest) blocked('STALE_GATE_EVIDENCE',name);
     if (name === 'verify') {
       cleanHead(root);
-      const calibration = verifiedCalibrationHash(root,resolve(import.meta.dirname,'../..'));
-      if (!calibration || receipt.gate_calibration_verified !== true || calibration !== receipt.gate_calibration_sha256) blocked('UNCALIBRATED_GATE',name);
+      const commands = run.exit_predicate?.check_commands ?? [];
+      const calibration = verifiedCalibration(root,resolve(import.meta.dirname,'../..'),commands);
+      const rows = receipt.checks;
+      if (!calibration || receipt.gate_calibration_verified !== true || calibration.hash !== receipt.gate_calibration_sha256 ||
+          receipt.exit_predicate_sha256 !== jcsSha256(run.exit_predicate ?? null) || !Array.isArray(rows) ||
+          !commands.every(cmd => rows.some(row => row?.name === 'test' && row.exitCode === 0 && row.detail?.exit_code === 0 &&
+            row.detail.command === scrubSecrets(cmd) && row.gate_id === calibration.commands.get(cmd)))) blocked('UNCALIBRATED_GATE',name);
       if (receipt.dependency_digest !== computeDependencyDigest(root)) blocked('STALE_GATE_EVIDENCE',name);
     }
     if (name.startsWith('eval-')) {

@@ -284,8 +284,19 @@ function prepare() {
     "  test('rejects empty lines',rejects);",
     "} else { prices(); rejects(); console.log('revision ' + revision); }",
   ].join('\n')+'\n');
+  const probe = '/usr/bin/true';
+  // The pure regime measures a process exit. Its control replaces the successful probe with a failing process.
+  put('src/probe.mjs', 'export const command = ' + JSON.stringify(probe) + ';\n');
+  put('tests/probe.test.mjs', [
+    "import assert from 'node:assert/strict';",
+    "import test from 'node:test';",
+    "import {spawnSync} from 'node:child_process';",
+    "import {command} from '../src/probe.mjs';",
+    "test('probe process exits successfully', () => assert.equal(spawnSync(command).status, 0));",
+  ].join('\n')+'\n');
   put('.mutations', [
-    {id:'add-instead-of-multiply',path:'src/pricing.mjs',find:'unitCents * quantity',replace:'unitCents + quantity',test:'tests/check-order.test.mjs',title:'prices every unit',expected:'KILLED',gate_id:'pricing'},
+    {id:'rejected-probe',gate_id:'process-exit',check_command:probe,path:'src/probe.mjs',find:probe,replace:'/usr/bin/false',test:'tests/probe.test.mjs',title:'probe process exits successfully',expected:'KILLED'},
+    {id:'add-instead-of-multiply',check_command:realTest,path:'src/pricing.mjs',find:'unitCents * quantity',replace:'unitCents + quantity',test:'tests/check-order.test.mjs',title:'prices every unit',expected:'KILLED',gate_id:'pricing'},
     {id:'accept-empty-line',path:'src/pricing.mjs',find:'quantity < 1',replace:'quantity < 0',test:'tests/check-order.test.mjs',title:'rejects empty lines',expected:'KILLED',gate_id:'pricing'},
     {id:'pricing-syntax-control',path:'src/pricing.mjs',find:"throw new RangeError('Invalid quantity');",replace:"throw new RangeError('Invalid quantity';",test:'tests/check-order.test.mjs',title:'rejects empty lines',expected:'INVALID_MUTANT',gate_id:'pricing'},
   ].map(row => JSON.stringify(row)).join('\n') + '\n');

@@ -337,7 +337,7 @@ function alibiViolation(rel: string, added: string, preexisting: string, ctx: Gu
   const waivers = fullFile ? JSON.parse(readFileCached(path.join(ctx.cwd, '.forge', 'waivers.json')) ?? '[]') : [];
   const finding = pending.find(f => {
     const i = old.findIndex(prior => prior.rule === f.rule && prior.excerpt === f.excerpt);
-    if (i < 0) return !activeWaiver(waivers, rel, f);
+    if (i < 0) return !activeWaiver(waivers, rel, f, Date.now(), ctx.cwd);
     old.splice(i, 1);
     return false;
   });

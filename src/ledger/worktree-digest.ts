@@ -35,68 +35,63 @@ function contentHash(file: string, stat: fs.BigIntStats, cache = fileHashes) {
 const LOCKFILES = ['Cargo.lock', 'Gemfile.lock', 'Pipfile.lock', 'bun.lock', 'bun.lockb', 'composer.lock', 'deno.lock',
   'go.sum', 'npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'poetry.lock', 'uv.lock', 'yarn.lock'];
 
-function dependencyRows(dir: string, prefix: string, rows: string[], modules: string) {
-  let entries: fs.Dirent[];
-  try { entries = fs.readdirSync(dir, {withFileTypes:true}); }
-  catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e; }
-  for (const entry of entries) {
-    if (entry.name === '.cache') continue;
-    if (entry.name.startsWith('.env')) throw new ForgeError('ENV_FILE_PRESENT', EXIT_CODES.BLOCKED, 'Cannot fingerprint an environment file');
-    const file = path.join(dir, entry.name);
-    const rel = prefix + entry.name;
-    if (entry.isDirectory()) { dependencyRows(file, rel + '/', rows, modules); continue; }
-    const stat = fs.lstatSync(file, {bigint:true});
-    if (stat.isSymbolicLink()) {
-      const target = fs.realpathSync(file);
-      const relative = path.relative(modules,target);
-      // Workspace packages inside the ordinary source tree already participate in the worktree digest.
-      const projectPath = path.relative(path.dirname(modules),target);
-      const parts = projectPath.split(path.sep);
-      const external = parts[0] === '..' || path.isAbsolute(projectPath);
-      const workspace = !external && parts.every((name,index) => !excludedWorktreeInput(parts.slice(0,index+1).join('/'),name));
-      if (parts.some(name => name.startsWith('.env')) || !workspace && (parts[0] !== 'node_modules' || relative.split(path.sep).includes('.cache'))) {
-        throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY',EXIT_CODES.BLOCKED,rel);
-      }
-    }
-    if (stat.isFile() || stat.isSymbolicLink()) {
-      rows.push(JSON.stringify([rel, stat.isSymbolicLink() ? 'link' : Number(stat.mode & 0o777n), contentHash(file, stat, dependencyHashes)]));
-    }
+function checkDependencyLink(root: string, file: string, rel: string) {
+  const target = path.relative(root, fs.realpathSync(file));
+  const parts = target.split(path.sep);
+  const modulesAt = parts.indexOf('node_modules');
+  if (parts[0] === '..' || path.isAbsolute(target) || parts.some((part, i) =>
+    part.startsWith('.env') || part !== 'node_modules' && excludedWorktreeInput(parts.slice(0,i+1).join('/'),part) ||
+    part === '.cache' && modulesAt >= 0 && modulesAt < i)) {
+    throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY',EXIT_CODES.BLOCKED,rel);
   }
 }
 
-/** Installed dependencies are ignored by the worktree fingerprint, so proofs bind them separately. */
-export function computeDependencyDigest(repoRoot: string): string {
-  const root = fs.realpathSync(repoRoot);
-  const rows: string[] = [];
-  for (const name of LOCKFILES) {
-    const file = path.join(root, name);
-    const stat = fs.lstatSync(file, {bigint:true, throwIfNoEntry:false});
-    if (stat?.isSymbolicLink()) throw new ForgeError('UNSUPPORTED_DEPENDENCY_LOCKFILE',EXIT_CODES.BLOCKED,name);
-    if (stat?.isFile()) rows.push(JSON.stringify([name, 'lock', contentHash(file, stat, dependencyHashes)]));
-  }
-  const modules = path.join(root,'node_modules');
-  if (fs.lstatSync(modules,{throwIfNoEntry:false})?.isSymbolicLink()) throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY',EXIT_CODES.BLOCKED,modules);
-  dependencyRows(modules, 'node_modules/', rows, modules);
-  return sha256Hex(rows.sort().join('\n'));
-}
-
-function worktreeRows(dir: string, prefix: string, rows: string[]) {
+// Share directory enumeration and lockfile reads when verification needs both digests.
+function scanTree(root: string, dir: string, prefix: string, work?: string[], deps?: string[], insideModules = false) {
   for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
     const name = entry.name;
     const rel = prefix + name;
-    if (excludedWorktreeInput(rel, name)) continue;
-    if (name.startsWith('.env')) throw new ForgeError('ENV_FILE_PRESENT', EXIT_CODES.BLOCKED, 'Cannot fingerprint an environment file');
     const file = path.join(dir, name);
-    if (entry.isDirectory()) worktreeRows(file, rel + '/', rows);
-    else {
-      const stat = fs.lstatSync(file, {bigint:true});
-      if (!stat.isFile() && !stat.isSymbolicLink()) throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY', EXIT_CODES.BLOCKED, rel);
-      rows.push(JSON.stringify([rel, stat.isSymbolicLink() ? 'link' : Number(stat.mode & 0o777n), contentHash(file, stat)]));
+    if (name === 'node_modules') {
+      if (!deps) continue;
+      if (!entry.isDirectory()) throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY',EXIT_CODES.BLOCKED,rel);
+      deps.push(JSON.stringify([rel, 'directory', fs.statSync(file).mode & 0o777]));
+      scanTree(root, file, rel + '/', undefined, deps, true);
+      continue;
     }
+    if (excludedWorktreeInput(rel, name) || insideModules && name === '.cache') continue;
+    if (name.startsWith('.env')) {
+      if (work || insideModules) throw new ForgeError('ENV_FILE_PRESENT', EXIT_CODES.BLOCKED, 'Cannot fingerprint an environment file');
+      continue;
+    }
+    if (entry.isDirectory()) {
+      scanTree(root, file, rel + '/', work, deps, insideModules);
+      continue;
+    }
+    const dependency = deps && (insideModules || LOCKFILES.includes(name));
+    if (!work && !dependency) continue;
+    const stat = fs.lstatSync(file, {bigint:true});
+    if (!stat.isFile() && !stat.isSymbolicLink()) throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY',EXIT_CODES.BLOCKED,rel);
+    if (dependency && stat.isSymbolicLink()) {
+      if (!insideModules) throw new ForgeError('UNSUPPORTED_DEPENDENCY_LOCKFILE',EXIT_CODES.BLOCKED,rel);
+      checkDependencyLink(root,file,rel);
+    }
+    const mode = stat.isSymbolicLink() ? 'link' : Number(stat.mode & 0o777n);
+    const row = JSON.stringify([rel, mode, contentHash(file,stat,dependency ? dependencyHashes : fileHashes)]);
+    work?.push(row);
+    if (dependency) deps!.push(row);
   }
 }
 
-export function worktreeFingerprint(cwd: string) {
+/** Installed dependencies and workspace lockfiles bind the execution environment of a proof. */
+export function computeDependencyDigest(repoRoot: string): string {
+  const rows: string[] = [];
+  const root = fs.realpathSync(repoRoot);
+  scanTree(root, root, '', undefined, rows);
+  return sha256Hex(rows.sort().join('\n'));
+}
+
+export function worktreeFingerprint(cwd: string, includeDependencies = false) {
   const {root,dir,linked,head} = gitWorktree(cwd);
   const indexPath = linked ? execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim() : path.join(dir, 'index');
   const indexHash = () => {
@@ -110,9 +105,11 @@ export function worktreeFingerprint(cwd: string) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const headSha = head(), index = indexHash();
     const rows: string[] = [];
-    worktreeRows(root, '', rows);
+    const deps: string[] | undefined = includeDependencies ? [] : undefined;
+    scanTree(root, root, '', rows, deps);
     if (headSha === head() && index === indexHash()) {
-      return {head:headSha, digest:sha256Hex([headSha,index,...rows.sort()].join('\n'))};
+      return {head:headSha, digest:sha256Hex([headSha,index,...rows.sort()].join('\n')),
+        dependencyDigest:deps && sha256Hex(deps.sort().join('\n'))};
     }
   }
   throw new ForgeError('WORKTREE_INDEX_CHANGED', EXIT_CODES.BLOCKED, 'Git HEAD or index changed during both scans');

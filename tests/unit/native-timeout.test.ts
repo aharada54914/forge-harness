@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -9,13 +12,18 @@ function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-test('the native hook enforces a total deadline and kills a hung hook process group', { skip: process.platform === 'win32' }, t => {
+function buildClient(t: import('node:test').TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'forge-native-timeout-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const binary = join(root, 'forge-fast');
   const build = spawnSync('cc', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-DFORGE_HARNESS_ROOT=' + JSON.stringify(root),
     resolve(import.meta.dirname, '../../native/forge-fast.c'), '-o', binary], { encoding: 'utf8' });
   assert.equal(build.status, 0, build.stderr);
+  return { root, binary };
+}
+
+test('the native hook enforces a total deadline and kills a hung hook process group', { skip: process.platform === 'win32' }, t => {
+  const { root, binary } = buildClient(t);
   mkdirSync(join(root, 'bin'));
   const pidFile = join(root, 'sleep.pid');
   const hung = [
@@ -61,4 +69,40 @@ test('the native hook enforces a total deadline and kills a hung hook process gr
   const quick = spawnSync(binary, ['hook', '--host', 'antigravity'], { cwd: root, input: '{}', encoding: 'utf8', env });
   assert.equal(quick.status, 0);
   assert.equal(quick.stdout, '{"decision":"allow"}\n');
+});
+
+test('a connected daemon that stalls returns a host-specific timeout within the hook budget', { skip: process.platform === 'win32' }, async t => {
+  const { root, binary } = buildClient(t);
+  const dir = '/tmp/forge-uid' + process.getuid!();
+  mkdirSync(dir, { mode: 0o700, recursive: true });
+  const path = join(dir, 'k-' + randomBytes(6).toString('hex') + '.sock');
+  const server = createServer({ allowHalfOpen: true });
+  t.after(() => server.close());
+  server.listen(path);
+  await once(server, 'listening');
+  chmodSync(path, 0o600);
+  mkdirSync(join(root, '.forge/run'), { recursive: true });
+  writeFileSync(join(root, '.forge/run/socket.path'), path, { mode: 0o600 });
+  for (const host of ['antigravity', 'codex']) {
+    const started = performance.now();
+    const connected = once(server, 'connection', { signal: AbortSignal.timeout(3000) });
+    const child = spawn(binary, ['hook', '--host', host], { cwd: root,
+      env: { ...process.env, FORGE_HOOK_TIMEOUT_MS: '150' }, timeout: 3000 });
+    const exited = once(child, 'close');
+    const chunks: Buffer[] = [];
+    child.stdout.on('data', chunk => chunks.push(chunk));
+    child.stdin.end('{}');
+    const [socket] = await connected;
+    try {
+      const [code, signal] = await exited;
+      const elapsed = performance.now() - started;
+      assert.equal(signal, null);
+      assert.equal(code, host === 'antigravity' ? 0 : 2);
+      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), host === 'antigravity'
+        ? { decision: 'deny', reason: 'hook_timeout' } : { permissionDecision: 'deny', reason: 'hook_timeout' });
+      assert.ok(elapsed >= 145 && elapsed < 600, `${host} took ${elapsed} ms`);
+    } finally {
+      socket.destroy();
+    }
+  }
 });

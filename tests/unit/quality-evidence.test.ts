@@ -80,11 +80,19 @@ test('each failed verify counts once and retry requires an executed premise prob
 });
 
 test('delivery requires target ancestry, verified tree and clean checkout', async t => {
-  const root = tempRepo(t);
+  const root = realpathSync(tempRepo(t));
   const git = (...args: string[]) => execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim();
   git('init','-qb','main'); git('config','user.name','Test'); git('config','user.email','test@localhost');
   put(root,'readme','base');
+  put(root,'package.json',JSON.stringify({scripts:{typecheck:'node --check units.test.cjs',test:'node --test units.test.cjs'}}));
+  put(root,'units.test.cjs', "require('node:test')('both branches present', () => { const read = require('node:fs').readFileSync; require('node:assert/strict').equal(read('unrelated','utf8') + read('orders','utf8'), 'other workaccepted'); });");
+
   git('add','.'); git('commit','-qm','base');
+  const forge = (...args: string[]) => spawnSync(process.execPath,[join(import.meta.dirname,'../../bin/forge.mjs'),...args,'--json'],{cwd:root,encoding:'utf8'});
+  const plan = forge('plan','Deliver order pricing','--check','npm test');
+  assert.equal(plan.status,0,plan.stderr + plan.stdout);
+  git('add','.'); git('commit','-qm','Declare change');
+  const run = readState(root,'CHG-001');
   git('switch','-qc','feature');
   const file = put(root,'orders','accepted');
   git('add','.'); git('commit','-qm','verified');
@@ -104,7 +112,19 @@ test('delivery requires target ancestry, verified tree and clean checkout', asyn
   git('reset','-q','--hard','HEAD^');
   git('merge','--no-ff','-qm','deliver','feature');
   const merged = git('rev-parse','HEAD');
-  verifyDeliveryTree(root,merged,'refs/heads/main',verified);
+  const delivery = () => verifyDeliveryTree(root,merged,'refs/heads/main',verified,run);
+  assert.throws(delivery,{code:'GATE_EVIDENCE_REQUIRED'});
+  const smoke = forge('verify','--merged-sha',merged,'--change',run.change_id);
+  assert.equal(smoke.status,0,smoke.stderr + smoke.stdout);
+  const receipt = JSON.parse(smoke.stdout);
+  assert.equal(receipt.merged_sha,merged);
+  assert.equal(receipt.merged_tree_sha,git('rev-parse','HEAD^{tree}'));
+  assert.deepEqual(receipt.checks.map((c:{name:string}) => c.name),['typecheck','unit-smoke']);
+  assert.match(delivery()!,/^[0-9a-f]{64}$/);
+  const receiptFile = join(root,'changes',run.change_id,'evidence/merge-reverify.json');
+  writeFileSync(receiptFile,smoke.stdout.replace(merged,verified));
+  assert.throws(delivery,{code:'GATE_EVIDENCE_INVALID'});
+  writeFileSync(receiptFile,smoke.stdout);
   assert.throws(()=>verifyDeliveryTree(root,merged,'refs/heads/feature',verified),{code:'UNVERIFIED_MERGE'});
   assert.throws(()=>verifyDeliveryTree(root,merged,'refs/heads/missing',verified),{code:'UNVERIFIED_MERGE'});
   await inCheckCheckout(root,verified,new Set(), async cwd => {

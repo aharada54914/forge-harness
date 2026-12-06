@@ -14,7 +14,6 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/time.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -104,7 +103,7 @@ static int fallback_deny(const char *reason) {
 }
 static int fallback_error(void) { return fallback_deny("hook_fallback_error"); }
 
-/* Total wall-clock budget for the cold hook path, from FORGE_HOOK_TIMEOUT_MS (default 5000 ms). */
+/* Total wall-clock budget for daemon and cold hook paths, from FORGE_HOOK_TIMEOUT_MS (default 5000 ms). */
 static long long hook_timeout_ms(void) {
   const char *raw = getenv("FORGE_HOOK_TIMEOUT_MS");
   if (!raw || !*raw) return 5000;
@@ -161,7 +160,29 @@ static void put_json_string(buf_t *b, const char *s, size_t n) {
   put(b, "\"", 1);
 }
 
-static int connect_daemon(const char *cwd) {
+/* Keep non-hook RPCs' ten-second I/O timeout. Hook calls share one absolute deadline. */
+static void deadline_expired(int socket_fd) {
+  if (socket_fd >= 0) close(socket_fd);
+  if (hook_host) exit(fallback_deny("hook_timeout"));
+  fail();
+}
+static void check_deadline(long long deadline, int fd) {
+  if (deadline >= 0 && !remaining_ms(deadline)) deadline_expired(fd);
+}
+static int wait_io(int fd, short events, long long deadline, int socket_fd) {
+  struct pollfd io = {fd, events, 0};
+  for (;;) {
+    int ms = deadline < 0 ? 10000 : remaining_ms(deadline);
+    if (!ms) deadline_expired(socket_fd);
+    int ready = poll(&io, 1, ms);
+    check_deadline(deadline, socket_fd);
+    if (ready < 0 && errno == EINTR) continue;
+    if (!ready) deadline_expired(socket_fd);
+    return ready;
+  }
+}
+
+static int connect_daemon(const char *cwd, long long deadline) {
   char ptr[PATH_MAX], owner_dir[96], sock_path[256];
   int n = snprintf(ptr, sizeof ptr, "%s/.forge/run/socket.path", cwd);
   if (n < 0 || (size_t)n >= sizeof ptr) fail();
@@ -195,10 +216,16 @@ static int connect_daemon(const char *cwd) {
   memcpy(addr.sun_path, sock_path, len + 1);
   int fd = socket(AF_UNIX, SOCK_STREAM, 0);
   if (fd < 0) return -1;
-  struct timeval tv = {10, 0};
-  if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) ||
-      setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv) ||
-      connect(fd, (struct sockaddr *)&addr, sizeof addr)) { close(fd); return -1; }
+  if (fcntl(fd, F_SETFL, O_NONBLOCK) < 0) { close(fd); return -1; }
+  check_deadline(deadline, fd);
+  if (connect(fd, (struct sockaddr *)&addr, sizeof addr) < 0) {
+    if (errno != EINPROGRESS && errno != EINTR) { close(fd); return -1; }
+    int error = 0;
+    socklen_t size = sizeof error;
+    if (wait_io(fd, POLLOUT, deadline, fd) < 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) || error) {
+      close(fd); return -1;
+    }
+  }
 #if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
   uid_t uid;
   gid_t gid;
@@ -223,17 +250,34 @@ static long frame_number(char **cursor, long max) {
   return value;
 }
 
-static int roundtrip(int fd, const buf_t *req) {
-  if (write_all(fd, req->p, req->n) || shutdown(fd, SHUT_WR)) fail();
+static int roundtrip(int fd, const buf_t *req, long long deadline) {
+  for (size_t sent = 0; sent < req->n;) {
+    check_deadline(deadline, fd);
+    ssize_t n = write(fd, req->p + sent, req->n - sent);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      if (wait_io(fd, POLLOUT, deadline, fd) < 0) fail();
+      continue;
+    }
+    if (n <= 0) fail();
+    sent += (size_t)n;
+  }
+  if (shutdown(fd, SHUT_WR)) fail();
   buf_t res = {0};
   char chunk[16384];
   for (;;) {
+    check_deadline(deadline, fd);
     ssize_t r = read(fd, chunk, sizeof chunk);
+    if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      if (wait_io(fd, POLLIN, deadline, fd) < 0) fail();
+      continue;
+    }
     if (r < 0 && errno == EINTR) continue;
     if (r < 0) fail();
     if (!r) break;
     put(&res, chunk, (size_t)r);
   }
+  check_deadline(deadline, fd);
   close(fd);
   if (!res.n) fail();
   char *body = res.p;
@@ -251,7 +295,7 @@ static int roundtrip(int fd, const buf_t *req) {
 
 extern char **environ;
 
-static int supervise_hook(char *script) {
+static int supervise_hook(char *script, long long deadline) {
   int channels[2][2] = {{-1, -1}, {-1, -1}};
   posix_spawn_file_actions_t actions;
   if (posix_spawn_file_actions_init(&actions)) return fallback_error();
@@ -267,9 +311,7 @@ static int supervise_hook(char *script) {
   posix_spawnattr_t attr;
   int attr_ok = !posix_spawnattr_init(&attr);
   ok = ok && attr_ok && !posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP) && !posix_spawnattr_setpgroup(&attr, 0);
-  long long start = monotonic_ns();
-  ok = ok && start >= 0;
-  long long deadline = start + hook_timeout_ms() * 1000000LL;
+  check_deadline(deadline, -1);
   pid_t child = -1;
   ok = ok && !posix_spawnp(&child, "node", &actions, &attr, args, environ);
   if (attr_ok) posix_spawnattr_destroy(&attr);
@@ -309,11 +351,11 @@ static int supervise_hook(char *script) {
   int status = 0;
   pid_t result = 0;
   while (ok) {
+    int wait_ms = remaining_ms(deadline);
+    if (!wait_ms) { ok = 0; timed_out = 1; break; }
     result = waitpid(child, &status, WNOHANG);
     if (result < 0 && errno == EINTR) continue;
     if (result != 0) break;
-    int wait_ms = remaining_ms(deadline);
-    if (!wait_ms) { ok = 0; timed_out = 1; break; }
     poll(NULL, 0, wait_ms < 5 ? wait_ms : 5);
   }
   if (!ok) {
@@ -334,8 +376,10 @@ static int supervise_hook(char *script) {
 }
 
 int main(int argc, char **argv) {
-  signal(SIGPIPE, SIG_IGN);
   int hook = argc > 1 && !strcmp(argv[1], "hook");
+  long long start = hook ? monotonic_ns() : 0;
+  const long long deadline_ns = !hook ? -1 : start < 0 ? 0 : start + hook_timeout_ms() * 1000000LL;
+  signal(SIGPIPE, SIG_IGN);
   int batch = argc > 1 && !strcmp(argv[1], "batch");
   const char *op, *cwd_arg, *payload = NULL;
   if (hook) {
@@ -361,7 +405,8 @@ int main(int argc, char **argv) {
   }
   char cwd[PATH_MAX];
   if (!realpath(cwd_arg, cwd) || chdir(cwd)) fail();
-  int fd = connect_daemon(cwd);
+  int fd = connect_daemon(cwd, deadline_ns);
+  check_deadline(deadline_ns, fd);
   if (fd < 0) {
     const char *root = FORGE_HARNESS_ROOT;
     if (!*root) root = getenv("FORGE_HARNESS_ROOT");
@@ -370,7 +415,7 @@ int main(int argc, char **argv) {
     int n = snprintf(script, sizeof script, "%s/bin/%s", root, hook ? "forge-hook.mjs" : "forge.mjs");
     if (n < 0 || (size_t)n >= sizeof script) fail();
     if (hook) {
-      return supervise_hook(script);
+      return supervise_hook(script, deadline_ns);
     } else if (batch) {
       execlp("node", "node", script, "batch", "--json", (char *)NULL);
     } else {
@@ -398,6 +443,7 @@ int main(int argc, char **argv) {
     buf_t in = {0};
     char chunk[16384];
     for (;;) {
+      if (hook && wait_io(STDIN_FILENO, POLLIN, deadline_ns, fd) < 0) fail();
       ssize_t r = read(STDIN_FILENO, chunk, sizeof chunk);
       if (r < 0 && errno == EINTR) continue;
       if (r < 0) fail();
@@ -412,7 +458,7 @@ int main(int argc, char **argv) {
     put_str(&req, payload);
   }
   put_str(&req, "}\n");
-  int code = roundtrip(fd, &req);
+  int code = roundtrip(fd, &req, deadline_ns);
   free(req.p);
   return code;
 }

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type TS from 'typescript';
 import { isHumanApprover } from '../pure/human-approver.ts';
+import { hasWaiverReview } from './waiver-review.ts';
 
 const load = createRequire(import.meta.url);
 const SOURCE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|kts?|cs|rb|php|swift|c|cc|cpp|cxx|h|hpp|m|mm|scala|vue|svelte|sh|bash|zsh|ps1|psm1|sql|lua|dart|ya?ml|toml)$/i;
@@ -18,7 +19,7 @@ export interface AlibiHit { line: number; rule: string; excerpt: string; snippet
 export const snippetSha256 = (line: string) => createHash('sha256').update(line.trim()).digest('hex');
 
 type CommentSink = (startLine: number, body: string, offset: number) => void;
-type LiteralSink = (from: number, to: number) => void;
+type LiteralSink = (from: number, to: number, wholeLine?: boolean) => void;
 
 function jsSyntax(file: string, text: string, comment: CommentSink, cast: (line: number) => void, literal?: LiteralSink) {
   const ts: typeof TS = load('typescript');
@@ -75,6 +76,8 @@ interface Dialect {
   psBlock?: boolean;
   /** YAML plain scalars: quotes delimit strings only at the start of a value. */
   plainScalars?: boolean;
+  heredocs?: boolean;
+  dollarQuotes?: boolean;
 }
 
 function dialectOf(file: string): Dialect | undefined {
@@ -91,11 +94,11 @@ function dialectOf(file: string): Dialect | undefined {
     case 'vue': case 'svelte': return { family: 'c', quoteStrings: true, backtick: true };
     case 'py': return { family: 'hash', hashAnywhere: true, triple: true };
     case 'rb': return { family: 'hash', hashAnywhere: true };
-    case 'sh': case 'bash': case 'zsh': return { family: 'hash', backtick: true };
+    case 'sh': case 'bash': case 'zsh': return { family: 'hash', backtick: true, heredocs: true };
     case 'ps1': case 'psm1': return { family: 'hash', psBlock: true };
     case 'toml': return { family: 'hash', triple: true };
     case 'yaml': case 'yml': return { family: 'hash', plainScalars: true };
-    case 'sql': return { family: 'sql', nested: true };
+    case 'sql': return { family: 'sql', nested: true, dollarQuotes: true };
     case 'lua': return { family: 'sql' };
     default: return undefined;
   }
@@ -114,12 +117,13 @@ export function lexComments(text: string, dialect: Dialect, comment: CommentSink
   const starts = (s: string, k: number) => text.startsWith(s, k);
   let i = 0;
   let line = 1;
+  let lineStart = 0;
   const moveTo = (to: number) => {
     const end = Math.min(to, n);
     while (i < end) {
       const c = at(i);
-      if (c === 13 && at(i + 1) === 10) { i += 2; line++; continue; }
-      if (isNewline(c)) line++;
+      if (c === 13 && at(i + 1) === 10) { i += 2; line++; lineStart = i; continue; }
+      if (isNewline(c)) { line++; lineStart = i + 1; }
       i++;
     }
   };
@@ -156,13 +160,42 @@ export function lexComments(text: string, dialect: Dialect, comment: CommentSink
     moveTo(end);
     comment(first, text.slice(from, end), from);
   };
-  const str = (end: number) => {
-    literal?.(i, Math.min(end, n));
+  const str = (end: number, wholeLine = false) => {
+    literal?.(i, Math.min(end, n), wholeLine);
     moveTo(end);
   };
   const word = (k: number) => k > 0 && /[\w$]/.test(text[k - 1]);
+  const heredocs: Array<{delimiter: string; stripTabs: boolean}> = [];
+  let readingHeredoc = false;
+  let arithmeticDepth = 0;
+  const shellHeader = /<<(-?)[ \t]*(?:'([^'\r\n]*)'|"([^"\r\n]*)"|\\?([\w.-]+))(?=$|[\s;|&<>()])/y;
+  const dollarTag = /\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/uy;
+  let scalarIndent: {parent: number; content: number | undefined} | undefined;
+  const nextLine = (end: number) => Math.min(n, end + (starts('\r\n', end) ? 2 : 1));
   while (i < n) {
     const c = text[i];
+    if (readingHeredoc) {
+      const {delimiter, stripTabs} = heredocs[0];
+      const end = lineEnd(i);
+      const row = text.slice(i, end);
+      if ((stripTabs ? row.replace(/^\t+/, '') : row) === delimiter) {
+        heredocs.shift();
+        readingHeredoc = heredocs.length > 0;
+      }
+      str(nextLine(end), true);
+      continue;
+    }
+    if (i === lineStart && scalarIndent) {
+      const end = lineEnd(i);
+      const row = text.slice(i, end);
+      const indent = row.length - row.trimStart().length;
+      if (!row.trim() || indent >= (scalarIndent.content ?? scalarIndent.parent + 1)) {
+        if (row.trim()) scalarIndent.content ??= indent;
+        str(nextLine(end), true);
+        continue;
+      }
+      scalarIndent = undefined;
+    }
     const boundary = i === 0 || /\s/.test(text[i - 1]) || /[;(|&]/.test(text[i - 1]);
     if (dialect.family === 'c') {
       if (starts('//', i)) { emit(lineEnd(i)); continue; }
@@ -199,11 +232,48 @@ export function lexComments(text: string, dialect: Dialect, comment: CommentSink
         }
       }
     } else if (dialect.family === 'sql') {
+      if (dialect.dollarQuotes && c === '$' && !word(i)) {
+        dollarTag.lastIndex = i;
+        const tag = dollarTag.exec(text)?.[0];
+        if (tag) {
+          const close = text.indexOf(tag, i + tag.length);
+          str(close < 0 ? n : close + tag.length);
+          continue;
+        }
+      }
       if (starts('--', i)) { emit(lineEnd(i)); continue; }
       if (starts('/*', i)) { emit(blockEnd(i, '/*', '*/', !!dialect.nested)); continue; }
       // Standard SQL doubles the quote character inside literals and quoted identifiers.
       if (c === "'" || c === '"') { str(quotedEnd(i, c, false, true)); continue; }
     } else {
+      if (dialect.heredocs && c === '\\') { moveTo(i + 2); continue; }
+      if (heredocs.length && isNewline(at(i))) readingHeredoc = true;
+      if (dialect.heredocs && !arithmeticDepth && starts('((', i) && (boundary || text[i - 1] === '$')) {
+        arithmeticDepth = 2;
+        moveTo(i + 2);
+        continue;
+      }
+      if (arithmeticDepth && c === '(') arithmeticDepth++;
+      if (arithmeticDepth && c === ')') arithmeticDepth--;
+      if (dialect.heredocs && !arithmeticDepth && starts('<<', i) && text[i - 1] !== '<') {
+        shellHeader.lastIndex = i;
+        const header = shellHeader.exec(text);
+        if (header) {
+          heredocs.push({delimiter: header[2] ?? header[3] ?? header[4], stripTabs: header[1] === '-'});
+          moveTo(shellHeader.lastIndex);
+          continue;
+        }
+      }
+      if (dialect.plainScalars && (c === '|' || c === '>')) {
+        const prefix = text.slice(lineStart, i);
+        const header = /^[|>]([+-]?[1-9]?|[1-9][+-]?)[ \t]*(?:#.*)?$/.exec(text.slice(i, lineEnd(i)));
+        if (header && /(?:^\s*|:\s+|(?:^|\s)-\s+)(?:[!&]\S+\s+)*$/.test(prefix)) {
+          const sequence = /^ *(?:- +)*/.exec(prefix)![0];
+          const parent = sequence === prefix && prefix.includes('-') ? prefix.lastIndexOf('-') : sequence.length;
+          const explicit = /[1-9]/.exec(header[1]);
+          scalarIndent = {parent, content: explicit ? parent + Number(explicit[0]) : undefined};
+        }
+      }
       if (dialect.psBlock && starts('<#', i)) { emit(blockEnd(i, '<#', '#>', false)); continue; }
       if (c === '#' && (dialect.hashAnywhere || boundary)) { emit(lineEnd(i)); continue; }
       if (dialect.triple && (starts('"""', i) || starts("'''", i))) {
@@ -240,7 +310,7 @@ function commentsOf(file: string, text: string, comment: CommentSink, cast: (lin
 export function executableCode(file: string, text: string): string {
   const spans: Array<[number, number]> = [];
   commentsOf(file, text, (_line, body, offset) => spans.push([offset, offset + body.length]), () => undefined,
-    (from, to) => spans.push([from + 1, Math.max(from + 1, to - 1)]));
+    (from, to, wholeLine) => spans.push(wholeLine ? [from, to] : [from + 1, Math.max(from + 1, to - 1)]));
   let out = '';
   let cursor = 0;
   for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) {
@@ -284,10 +354,19 @@ export function scanAntiAlibi(file: string, text: string): AlibiHit[] {
 const WAIVER_TRACKING_ID = /^(CHG-\d{3,}|#\d+|[A-Z][A-Z0-9]+-\d+)$/;
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
 
+function waiverSubject(entry: unknown) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return;
+  const {approval, ...fields} = entry as Record<string, unknown>;
+  const waiver = fields.waiver ?? fields;
+  if (!waiver || typeof waiver !== 'object' || Array.isArray(waiver)) return;
+  return {waiver: waiver as Record<string, unknown>, approval};
+}
+
 /** Lists every reason an entry cannot act as a waiver. An empty list means a well-formed, current waiver. */
-export function waiverErrors(entry: unknown, now = Date.now()): string[] {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return ['waiver must be an object'];
-  const e = entry as Record<string, unknown>;
+export function waiverErrors(entry: unknown, now = Date.now(), repoRoot = process.cwd()): string[] {
+  const subject = waiverSubject(entry);
+  if (!subject) return ['waiver must be an object'];
+  const {waiver: e, approval} = subject;
   const errors: string[] = [];
   const text = (key: string) => typeof e[key] === 'string' && (e[key] as string).trim() !== '';
   for (const key of ['waiver_id', 'path', 'rule']) if (!text(key)) errors.push(key + ' is required');
@@ -301,12 +380,16 @@ export function waiverErrors(entry: unknown, now = Date.now()): string[] {
   if (!Number.isFinite(expires) || expires <= now) errors.push('expires_at must be a future ISO-8601 instant');
   if (typeof e.snippet_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(e.snippet_sha256)) errors.push('snippet_sha256 must be a SHA-256 digest');
   if (e.line !== undefined && (!Number.isSafeInteger(e.line) || (e.line as number) < 1)) errors.push('line must be a positive integer');
+  if (!errors.length && !hasWaiverReview(repoRoot, e, approval)) errors.push('waiver requires a bound PR review by a CODEOWNER');
   return errors;
 }
 
-export function activeWaiver(entries: unknown, file: string, hit: AlibiHit, now = Date.now()): boolean {
+export function activeWaiver(entries: unknown, file: string, hit: AlibiHit, now = Date.now(), repoRoot = process.cwd()): boolean {
   const waivers = Array.isArray(entries) ? entries : entries && typeof entries === 'object' && 'waivers' in entries ? entries.waivers : null;
   if (!Array.isArray(waivers)) throw new TypeError('Expected a waivers array in .forge/waivers.json');
-  return waivers.some(e => waiverErrors(e, now).length === 0 && e.path === file && e.rule === hit.rule &&
-    e.snippet_sha256 === hit.snippet_sha256 && (e.line === undefined || e.line === hit.line));
+  return waivers.some(entry => {
+    const e = waiverSubject(entry)?.waiver;
+    return e?.path === file && e.rule === hit.rule && e.snippet_sha256 === hit.snippet_sha256 &&
+      (e.line === undefined || e.line === hit.line) && waiverErrors(entry, now, repoRoot).length === 0;
+  });
 }

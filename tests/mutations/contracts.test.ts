@@ -12,6 +12,12 @@ import type { WorkflowRun } from '../../src/contracts.ts';
 
 const fixtures = join(import.meta.dirname, 'fixtures');
 
+test('the project typecheck accepts the declared execution mode', () => {
+  const cwd = resolve(import.meta.dirname, '../..');
+  const result = spawnSync('npm', ['run', 'typecheck'], {cwd, encoding:'utf8', timeout:60_000});
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
 test('a governed run requires verified approval', () => {
   const run = { execution_mode: 'governed', risk_tier: 'tier-1' } as WorkflowRun;
   assert.deepEqual(isAuthorizedToProceed(run, 'SPEC_APPROVED').ok, false);

@@ -16,7 +16,7 @@ import {
 import { parseYaml, toYaml } from '../packs/yaml.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
-import { gateEvidence, cleanHead, readQualityReceipt, requireIndependentEvaluations, saveReconcilePrepare } from '../ledger/quality-evidence.ts';
+import { gateEvidence, cleanHead, inCheckCheckout, saveQualityReceipt, readQualityReceipt, requireIndependentEvaluations, saveReconcilePrepare } from '../ledger/quality-evidence.ts';
 import { modelFamily } from '../pure/model-family.ts';
 import { classifyRestack, evaluateTransition, recordPremiseCheck, validateExitPredicate, validateWorkflowRunShape, type TransitionOptions } from '../pure/transitions.ts';
 import { runIsolationPreflight } from '../security/hook-guard.ts';
@@ -308,7 +308,32 @@ function observedMerge(root: string, checkedSha: string, target: string) {
   return history.out.split('\n').map(line => line.split(' ')).find(([, , second]) => second === checkedSha)?.[0];
 }
 
-export function verifyDeliveryTree(root: string, merged: string, target: string, verified: string) {
+// Use the entire project unit suite when it does not declare a separate unit-test script.
+export async function reverifyMergedTree(root: string, run: WorkflowRun, merged: string) {
+  if (!/^[a-f0-9]{40}$/.test(merged)) throw new ForgeError('INVALID_MERGED_SHA',2,'Expected a full merge commit SHA.');
+  const tree = git(root,['rev-parse','--verify',merged+'^{tree}']);
+  const parents = git(root,['rev-list','--parents','-n','1',merged]);
+  if (!tree.ok || !parents.ok || parents.out.split(' ').length !== 3) {
+    throw new ForgeError('UNVERIFIED_MERGE',2,'Expected a two-parent merge commit.');
+  }
+  saveQualityReceipt(root,run,'merge-reverify',{status:'BLOCKED',exitCode:2,merged_sha:merged,merged_tree_sha:tree.out});
+  const checks = await inCheckCheckout(root,merged,new Set(),async cwd => {
+    const scripts = JSON.parse(fs.readFileSync(auditLocal(cwd,'package.json'),'utf8')).scripts ?? {};
+    const smoke = scripts['test:unit'] ? ['npm','run','test:unit'] : scripts.test ? ['npm','test'] : ['node','--test'];
+    const results = [];
+    for (const [name, argv] of [['typecheck',['npm','run','typecheck']], ['unit-smoke',smoke]] as const) {
+      const result = await runSandboxedCommand(argv,{cwd,readOnlyWorktree:true,requireOsSandbox:true,isolatedInputs:true});
+      if (result.exitCode || result.timedOut || /^(?:#|ℹ) tests 0\s*$/m.test(result.stdout)) {
+        throw new ForgeError('MERGE_REVERIFY_FAILED',1,name + ' failed on ' + merged + ': ' + scrubSecrets(result.stderr || result.stdout).slice(-1024));
+      }
+      results.push({name,command:argv.join(' '),exit_code:0,output_sha256:jcsSha256([result.stdout,result.stderr])});
+    }
+    return results;
+  });
+  return saveQualityReceipt(root,run,'merge-reverify',{status:'PASS',exitCode:0,merged_sha:merged,merged_tree_sha:tree.out,checks});
+}
+
+export function verifyDeliveryTree(root: string, merged: string, target: string, verified: string, run?: WorkflowRun) {
   const reject = () => { throw new ForgeError('UNVERIFIED_MERGE',2,'Target ancestry or verified tree does not match the observed delivery.'); };
   if (!/^[a-f0-9]{40}$/.test(merged) || !/^[a-f0-9]{40}$/.test(verified) || merged === verified ||
       !git(root,['show-ref','--verify','--quiet',target]).ok ||
@@ -320,6 +345,7 @@ export function verifyDeliveryTree(root: string, merged: string, target: string,
   const checkedTree = git(root,['rev-parse',verified+'^{tree}']);
   const mergedTree = git(root,['rev-parse',merged+'^{tree}']);
   if (!checkedTree.ok || !mergedTree.ok) reject();
+  cleanHead(root);
   if (checkedTree.out !== mergedTree.out) {
     if (parents.length !== 2 || parents[1] !== verified) reject();
     const upstream = parents[0];
@@ -333,8 +359,17 @@ export function verifyDeliveryTree(root: string, merged: string, target: string,
     };
     if (classifyRestack({touchedPaths:paths(verified),upstreamDeltaPaths:paths(upstream),mergeTreeClean:true,
         oldPatchId:'',newPatchId:'',contractOverlap:false}) !== 'case-1-disjoint') reject();
+    if (!run) throw new ForgeError('GATE_EVIDENCE_REQUIRED',2,'merge-reverify');
+    const receipt = readQualityReceipt(root,run,'merge-reverify');
+    const checks = receipt.checks;
+    if (receipt.merged_sha !== merged || receipt.merged_tree_sha !== mergedTree.out || receipt.exitCode !== 0 ||
+        !Array.isArray(checks) || checks.length !== 2 || checks[0]?.name !== 'typecheck' || checks[0].command !== 'npm run typecheck' ||
+        checks[1]?.name !== 'unit-smoke' || !['npm run test:unit','npm test','node --test'].includes(checks[1].command) ||
+        checks.some(row => row.exit_code !== 0 || !/^[a-f0-9]{64}$/.test(row.output_sha256))) {
+      throw new ForgeError('GATE_EVIDENCE_INVALID',2,'Merge smoke evidence does not match the delivered commit and tree.');
+    }
+    return sha256Hex(JSON.stringify(receipt)+'\n');
   }
-  cleanHead(root);
 }
 
 export function proveDelivery(root: string, run: WorkflowRun, merged: string, target: string) {
@@ -351,12 +386,12 @@ export function proveDelivery(root: string, run: WorkflowRun, merged: string, ta
   if (readyProof.gate_receipts?.verify !== sha256Hex(JSON.stringify(verified) + '\n')) {
     throw new ForgeError('STALE_GATE_EVIDENCE', 2, 'Verification differs from the shipping decision');
   }
-  verifyDeliveryTree(root, merged, target, verified.head_sha);
+  const mergeSmoke = verifyDeliveryTree(root, merged, target, verified.head_sha, run);
   requireIndependentEvaluations(root, run);
   const audit = validateDeliveryAudit(root, run);
   return {
     target, merged, verified_head: verified.head_sha, merge_tree_sha: git(root, ['rev-parse', merged + '^{tree}']).out,
-    verify_sha256: readyProof.gate_receipts.verify, trail_audit: audit,
+    verify_sha256: readyProof.gate_receipts.verify, ...(mergeSmoke && {merge_reverify_sha256:mergeSmoke}), trail_audit: audit,
   };
 }
 

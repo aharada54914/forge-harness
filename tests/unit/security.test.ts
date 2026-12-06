@@ -1,14 +1,23 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { runSandboxedCommand } from '../../src/packs/support.ts';
 import { planAndValidateCloud } from '../../src/packs/cloud.ts';
 import { runIsolationPreflight, scanAntiAlibi } from '../../src/security/hook-guard.ts';
-import { activeWaiver, snippetSha256, waiverErrors } from '../../src/security/anti-alibi.ts';
-import { harness, put, schema, tempRepo } from './fixtures.ts';
+import { activeWaiver, executableCode, snippetSha256, waiverErrors } from '../../src/security/anti-alibi.ts';
+import { jcsSha256 } from '../../src/pure/jcs.ts';
+import { harness, put, reviewSigner, schema, tempRepo } from './fixtures.ts';
+
+function signWaiver(t: TestContext, root: string, waiver: {approved_by: string}, teams: string[] = []) {
+  const role = 'github-pr-review';
+  const review = {role, mechanism: role, pr_number: 42, review_id: 712, approver: waiver.approved_by,
+    approver_teams: teams, approved_commit_sha: 'a'.repeat(40), waivers_sha256: jcsSha256(waiver), verified: true};
+  reviewSigner(t, root)(review);
+  return JSON.parse(readFileSync(join(root, 'changes/CHG-001/reviews', role + '.json'), 'utf8'));
+}
 
 test('kernel sandbox permits a native write inside the worktree and denies a sibling write', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sandbox-contract-'));
@@ -143,7 +152,7 @@ test('scanner recognizes real casts, template expressions, directives and code b
       [9,'ALIBI_COMMENT'],[10,'COMMENTED_OUT_CODE'],[11,'COMMENTED_OUT_CODE'],[12,'COMMENTED_OUT_CODE']]);
 });
 
-test('diff scanner keeps lexical context and honors only unexpired path, rule and line matches', () => {
+test('diff scanner keeps lexical context and honors only unexpired path, rule and line matches', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'scan-contract-'));
   const cli = resolve(import.meta.dirname, '../../bin/forge.mjs');
   const file = join(cwd, 's.ts');
@@ -161,10 +170,13 @@ test('diff scanner keeps lexical context and honors only unexpired path, rule an
     assert.deepEqual(run(), [5, 6]);
     mkdirSync(join(cwd, '.forge'), {recursive:true});
     const waiver = {waiver_id:'W-1', path:'s.ts', line:5, rule:'ALIBI_SUPPRESSION', reason:'Generated binding lacks types upstream',
-      tracking_id:'CHG-002', approved_by:'Dana Reviewer', approved_at:'2026-01-01T00:00:00Z', expires_at:'2099-01-01T00:00:00Z',
+      tracking_id:'CHG-002', approved_by:'dana', approved_at:'2026-01-01T00:00:00Z', expires_at:'2099-01-01T00:00:00Z',
       snippet_sha256:snippetSha256('const n = value as any;')};
     writeFileSync(join(cwd, '.forge/waivers.json'), JSON.stringify([waiver,
       {...waiver,line:6,snippet_sha256:snippetSha256('// @ts-ignore'),expires_at:'2000-01-01'}]));
+    put(cwd, 'CODEOWNERS', '/.forge/waivers.json @dana\n');
+    assert.deepEqual(run(), [5, 6]);
+    put(cwd, '.forge/approvals/W-1.json', signWaiver(t, cwd, waiver));
     assert.deepEqual(run(), [6]);
   } finally { rmSync(cwd, {recursive:true,force:true}); }
 });
@@ -184,13 +196,55 @@ test('lexical scanners keep strings, raw strings and nested blocks out of commen
   assert.deepEqual(rules('job.py', 'x = 1' + separator + '# workaround\n'), [[2, 'ALIBI_COMMENT']]);
 });
 
-test('waivers require human provenance, tracking, a current window and the exact source line', () => {
+test('PostgreSQL dollar strings and nested comments preserve subsequent comment positions', () => {
+  const sql = ['SELECT $$ -- hack $$, $body$ /* hack */', '$other$ -- workaround', '$body$; -- hack',
+    '/* outer /* inner */', '   workaround */', 'SELECT 1; -- workaround'].join('\r\n');
+  assert.deepEqual(scanAntiAlibi('job.sql', sql).map(h => h.line), [3, 5, 6]);
+  assert.doesNotMatch(executableCode('job.sql', sql), /hack|workaround/);
+});
+
+test('shell heredoc bodies are literals, including quoted terminators and tab stripping', () => {
+  const sh = ['cat <<A <<-"B" # hack', '# hack', 'A', '\t# workaround', '\tB', "cat <<'END'",
+    'test("data") # hack', 'END', 'echo "# hack" # workaround'].join('\n');
+  for (const file of ['run.sh', 'run.bash', 'run.zsh']) {
+    assert.deepEqual(scanAntiAlibi(file, sh).map(h => h.line), [1, 9]);
+    assert.doesNotMatch(executableCode(file, sh), /test\(/);
+    assert.deepEqual(scanAntiAlibi(file, 'echo $((1 << 2))\n# workaround').map(h => h.line), [2]);
+    assert.deepEqual(scanAntiAlibi(file, ['cat <<A \\', '  # workaround', '# hack', 'A', '# hack'].join('\n'))
+      .map(h => h.line), [2, 5]);
+  }
+});
+
+test('YAML literal and folded scalars end on dedent, preserving real header and sibling comments', () => {
+  for (const header of ['|', '|+', '|-', '>', '>+', '>-']) {
+    const yaml = ['outer:', '  body: ' + header + ' # workaround', '    # hack', '',
+      '      # hack', '  # workaround', '  sibling: info # hack'].join('\n');
+    assert.deepEqual(scanAntiAlibi('job.yaml', yaml).map(h => h.line), [2, 6, 7]);
+    assert.doesNotMatch(executableCode('job.yml', yaml), /hack|workaround/);
+  }
+});
+
+test('waivers require human provenance, tracking, a current window and the exact source line', t => {
+  const cwd = tempRepo(t);
   const now = Date.parse('2026-06-01T00:00:00Z');
   const hit = scanAntiAlibi('s.ts', 'const n = value as any;\n')[0];
   const valid = {waiver_id:'W-7', path:'s.ts', rule:hit.rule, reason:'Upstream SDK publishes no types', tracking_id:'ORD-12',
-    approved_by:'Dana Reviewer', approved_at:'2026-05-01T00:00:00Z', expires_at:'2026-07-01T00:00:00Z', snippet_sha256:hit.snippet_sha256};
-  assert.deepEqual(waiverErrors(valid, now), []);
-  assert.equal(activeWaiver([valid], 's.ts', hit, now), true);
+    approved_by:'dana', approved_at:'2026-05-01T00:00:00Z', expires_at:'2026-07-01T00:00:00Z', snippet_sha256:hit.snippet_sha256};
+  const approval = signWaiver(t, cwd, valid, ['@example/security']);
+  const active = (entry: unknown) => activeWaiver([entry], 's.ts', hit, now, cwd);
+  assert.equal(active({waiver: valid, approval}), false, 'no CODEOWNERS');
+  put(cwd, 'CODEOWNERS', '/.forge/waivers.json @dana\n');
+  put(cwd, '.github/CODEOWNERS', '* @example/security\n/.forge/waivers.json @elsewhere\n');
+  assert.equal(active({...valid, approval}), false, 'last matching rule and preferred file');
+  put(cwd, '.github/CODEOWNERS', '/.forge/ @example/security\n');
+  assert.equal(active(valid), false, 'name alone');
+  assert.equal(active({...valid, approval: {...approval, signature: ''}}), false, 'unauthenticated attestation');
+  assert.equal(active({...valid, reason: 'An entirely different exception', approval}), false, 'unsigned edit');
+  assert.equal(active({...valid, approval: {...approval, review_id: 1}}), false, 'altered review');
+  assert.equal(active({waiver: valid, approval}), true, 'inline attestation');
+  put(cwd, '.forge/approvals/W-7.json', approval);
+  assert.deepEqual(waiverErrors(valid, now, cwd), []);
+  assert.equal(active(valid), true, 'external receipt');
   const rejected: Array<[string, Record<string, unknown>]> = [
     ['expired', {expires_at:'2026-05-15T00:00:00Z'}],
     ['agent approval', {approved_by:'claude'}],
@@ -205,8 +259,8 @@ test('waivers require human provenance, tracking, a current window and the exact
   ];
   for (const [label, patch] of rejected) {
     const entry = {...valid, ...patch};
-    assert.equal(activeWaiver([entry], 's.ts', hit, now), false, label);
-    if (label !== 'changed source') assert.notDeepEqual(waiverErrors(entry, now), [], label);
+    assert.equal(active(entry), false, label);
+    if (label !== 'changed source') assert.notDeepEqual(waiverErrors(entry, now, cwd), [], label);
   }
-  assert.equal(activeWaiver([{...valid, path:'other.ts'}], 's.ts', hit, now), false);
+  assert.equal(active({...valid, path:'other.ts'}), false);
 });
