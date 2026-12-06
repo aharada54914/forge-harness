@@ -202,7 +202,7 @@ flowchart TD
 | コード / 診断 | 何が起きたか | 回復後に実行するコマンド |
 | --- | --- | --- |
 | `HOOK_BYPASS_DETECTED` | 有効な PreToolUse が存在しない、または登録やランチャーが期待と異なる | ホストの無効化設定や信頼状態を直し、`forge manifest sync` → `forge doctor --isolation-preflight` |
-| `ISOLATION_BOUNDARY_UNAVAILABLE` / `SANDBOX_UNAVAILABLE` | OS の拒否プローブまたは sandbox の起動に失敗 | Seatbelt / 利用可能な bwrap のある環境で `forge doctor --isolation-preflight` |
+| `ISOLATION_BOUNDARY_UNAVAILABLE` / `SANDBOX_UNAVAILABLE` | OS の拒否プローブまたは sandbox の起動に失敗。Linux ではマウント済みマスクの同一性不一致も含む | Seatbelt、または `--bind-fd` / `--ro-bind-fd` 対応の bwrap（bubblewrap 0.10.0 以降またはバックポート版）と非特権ユーザー名前空間、seccomp のある Linux で `forge doctor --isolation-preflight` |
 | `UNISOLATED_LIVE_CREDENTIALS` | プロセス環境・対象の環境ファイルに実資格情報がある、追跡済み環境ファイルがある、または安全性を確認できない | クリーンな隔離環境で `forge doctor --isolation-preflight` |
 | `MUTATION_CATALOG_REQUIRED` / `UNCALIBRATED_GATE` | カタログがない、指紋が古い、または受入コマンドに校正済みゲートがない | 対象の `.mutations` を整備し `forge gate-calibration` → `forge verify --change ID` |
 | `AUTONOMY_GRANT_STALE` | 現在の HEAD と実行を許可した版が違う | `BLOCKED` を確認し `forge unblock ID --reverify` |

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { stagePeerRuntime } from '../../src/daemon/peer-credentials.ts';
 import { runSandboxedCommand, seatbeltActive } from '../../src/packs/support.ts';
 import { planAndValidateCloud } from '../../src/packs/cloud.ts';
 import { runIsolationPreflight, scanAntiAlibi } from '../../src/security/hook-guard.ts';
@@ -107,6 +108,63 @@ test('nested sandboxes retain outer file masks, denied writes and disabled IP lo
   const result = await runSandboxedCommand([process.execPath, 'nested.mjs'], {cwd:root, allowedReadDirs:[harness],
     readOnlyWorktree:true, isolatedInputs:true, denyLoopback:true});
   assert.equal(result.exitCode,0,result.stderr);
+});
+
+test('Linux mask checker refuses an unexpected mounted inode before running the command', {skip:process.platform !== 'linux'}, async t => {
+  const peer = stagePeerRuntime()!;
+  t.after(() => peer.close());
+  const dir = tempRepo(t), marker = join(dir, 'ran'), mask = put(dir, 'mask', '');
+  const st = statSync(mask, {bigint:true});
+  const check = (...specs: string[]) => spawnSync(join(peer.dir, 'forge-peercred-check'),
+    [...specs.flatMap(spec => ['--verify-mask', spec]), '--', '/usr/bin/touch', marker], {encoding:'utf8'});
+  symlinkSync(dir, join(dir, 'alias'));
+  for (const spec of [`${st.dev}:${st.ino + 1n}:f:${mask}`, `${st.dev}:${st.ino}:d:${mask}`, `${st.dev}:${st.ino}:f:${join(dir, 'alias/mask')}`]) {
+    const refused = check(spec);
+    assert.equal(refused.status, 95, spec);
+    assert.equal(refused.stderr, 'FORGE_MASK_IDENTITY_MISMATCH\n');
+    assert.equal(existsSync(marker), false);
+  }
+  if (process.getuid!() !== 0) {
+    const sealed = join(dir, 'sealed');
+    put(sealed, 'inner', '');
+    const seal = statSync(sealed, {bigint:true});
+    chmodSync(sealed, 0);
+    try {
+      assert.equal(check(`0:0:f:${join(sealed, 'inner')}`).status, 95);
+      assert.equal(check(`${seal.dev}:${seal.ino}:d:${sealed}`, `0:0:f:${join(sealed, 'inner')}`).status, 0);
+    } finally { chmodSync(sealed, 0o700); }
+    rmSync(marker);
+  }
+  const accepted = check(`${st.dev}:${st.ino}:f:${mask}`);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(existsSync(marker), true);
+  if (existsSync('/usr/bin/bwrap')) {
+    const forged = ['/bin/sh', '-c', 'echo FORGE_MASK_IDENTITY_MISMATCH >&2; exit 95'];
+    await assert.rejects(runSandboxedCommand(forged, {cwd:dir, requireOsSandbox:true}), {code:'SANDBOX_UNAVAILABLE', exitCode:2});
+  }
+});
+
+test('Linux isolation preflight refuses bwrap without descriptor binds', {
+  skip:process.platform !== 'linux' || !existsSync('/usr/bin/bwrap') || process.env.FORGE_OS_SANDBOX_ACTIVE === '1',
+}, t => {
+  const cwd = tempRepo(t);
+  const mock = put(tempRepo(t), 'old-bwrap.mjs', [
+    "import cp from 'node:child_process'; import {syncBuiltinESMExports} from 'node:module';",
+    "const spawn = cp.spawnSync; cp.spawnSync = (exe,args,opts) => {",
+    "  const option = process.env.OLD_BWRAP && exe === '/usr/bin/bwrap' && args.find(arg => arg.endsWith('-fd'));",
+    "  return option ? {status:1,stdout:'',stderr:'bwrap: Unknown option ' + option} : spawn(exe,args,opts); };",
+    "syncBuiltinESMExports();",
+  ].join('\n'));
+  const probe = 'import {runIsolationPreflight} from ' + JSON.stringify(join(harness, 'src/security/hook-guard.ts')) +
+    '; console.log(JSON.stringify(runIsolationPreflight(process.cwd(), {}, true).issues));';
+  const unavailable = (old: boolean) => {
+    const child = spawnSync(process.execPath, ['--import', mock, '--input-type=module', '-e', probe],
+      {cwd, encoding:'utf8', env:{PATH:process.env.PATH, HOME:process.env.HOME, ...(old ? {OLD_BWRAP:'1'} : {})}});
+    assert.equal(child.status, 0, child.stderr);
+    return JSON.parse(child.stdout).includes('ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed');
+  };
+  assert.equal(unavailable(false), false);
+  assert.equal(unavailable(true), true);
 });
 
 test('cloud validation isolates the project synth executable and preserves its verified output', async t => {

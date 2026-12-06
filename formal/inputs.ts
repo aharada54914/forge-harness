@@ -1,4 +1,4 @@
-import {closeSync,existsSync,mkdirSync,mkdtempSync,readFileSync,symlinkSync,statSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
+import {closeSync,existsSync,fstatSync,mkdirSync,mkdtempSync,readFileSync,symlinkSync,statSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
 import {dirname,join,relative,sep} from 'node:path';
 import {computeInputContentDigests,seatbeltInputMask} from '../src/ledger/worktree-digest.ts';
 import {inVerificationCopy} from '../src/ledger/quality-evidence.ts';
@@ -63,15 +63,18 @@ export async function inputs() {
       // except for directories explicitly mounted back into the namespace.
       const broker=join(tmp.root,'broker'), socket=join(broker,'sock');
       const hidden=join(tmp.root,'hidden'), missing=join(root,'missing');
-      const source=join(masks,'file');
-      for (const [target,expected] of [['/etc/hosts','bound'],[hidden,'hidden'],[missing,'refused'],[join(root,'link-relative'),'refused']]) {
+      const file=join(masks,'file'), dir=join(masks,'dir');
+      for (const [target,expected,source] of [['/etc/hosts','bound',file],[hidden,'hidden',file],[missing,'refused',file],
+        [join(root,'link-relative'),'refused',file],[join(root,'sub'),'refused',file],[join(root,'tracked'),'refused',dir]]) {
         const parent={denied:[],linux:{reads:['/'], files:[], protectedRoots:[], isolated:false, masks:new Map([[target,source]])}};
         const context={directory:broker,firstSocket:socket,socket,ancestors:[parent]};
-        const childMasks=mkdtempSync(join(tmp.root,'child-masks-')), fds:number[]=[];
+        const childMasks=mkdtempSync(join(tmp.root,'child-masks-')), fds:number[]=[], checks:string[]=[];
         let actual;
         try {
-          const args:string[]=sandboxPrefix(root,root,{cwd:root},context,[],undefined,childMasks,fds);
-          actual=args.some((arg,i)=>arg==='--ro-bind' && args[i+1]===source && args[i+2]===target)?'bound':'hidden';
+          const args:string[]=sandboxPrefix(root,root,{cwd:root},context,[],undefined,childMasks,fds,checks);
+          const pinned=(fd:string)=>fstatSync(fds[Number(fd)-3]!).ino===statSync(source).ino;
+          const bound=args.some((arg,i)=>arg==='--ro-bind-fd' && pinned(args[i+1]!) && args[i+2]===target);
+          actual=bound && checks.some(check=>check.endsWith(':'+target))?'bound':'hidden';
         } catch(error) {
           if ((error as {code?:string}).code!=='SANDBOX_UNAVAILABLE') throw error;
           actual='refused';

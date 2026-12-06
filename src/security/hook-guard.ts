@@ -8,6 +8,7 @@ import { parseYaml } from '../packs/yaml.ts';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { parseEnv } from 'node:util';
+import { validBrokerSocket } from '../packs/seatbelt-broker.ts';
 import { safeEnv, seatbeltActive } from '../packs/support.ts';
 import * as path from 'node:path';
 import type { HookEvalResult, HostId } from '../contracts.ts';
@@ -1325,17 +1326,27 @@ function kernelBoundaryAvailable(cwd: string, env: NodeJS.ProcessEnv): boolean {
       return broker !== undefined ? brokerSeatbeltBoundary(outer, target, secret, env, broker)
         : inheritedSeatbeltBoundary(cwd, secret);
     }
+    const linux = process.platform === 'linux';
+    if (linux && (env.FORGE_OS_SANDBOX_ACTIVE ?? process.env.FORGE_OS_SANDBOX_ACTIVE) === '1') {
+      const broker = env.FORGE_SANDBOX_BROKER_SOCK ?? process.env.FORGE_SANDBOX_BROKER_SOCK;
+      return broker !== undefined && validBrokerSocket(broker);
+    }
     const blocked = path.join(target,'probe'), control = path.join(outer,'control');
+    // Linux sandboxes bind by descriptor, so the probe requires the same bwrap options.
     const prefix = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec','-p',
       '(version 1)(allow default)(deny file-write* (literal ' + JSON.stringify(blocked) + '))'] :
-      process.platform === 'linux' ? ['/usr/bin/bwrap','--unshare-all','--die-with-parent','--ro-bind','/','/',
-        '--bind',outer,outer,'--ro-bind',target,target,'--'] : [];
+      linux ? ['/usr/bin/bwrap','--unshare-all','--die-with-parent','--ro-bind','/','/',
+        '--bind-fd','3',outer,'--ro-bind-fd','4',target,'--'] : [];
     if (!prefix.length) return false;
-    const result = spawnSync(prefix[0],[...prefix.slice(1),'/bin/sh','-c',
-      '/usr/bin/touch "$1" && /usr/bin/touch "$2"', 'probe',control,blocked],
-      {env:{LC_ALL:'C'},encoding:'utf8',timeout:5000});
-    return result.status === 1 && fs.existsSync(control) && !fs.existsSync(blocked) &&
-      /Operation not permitted|Read-only file system|Permission denied/i.test(result.stderr);
+    const fds: number[] = [];
+    try {
+      if (linux) for (const dir of [outer, target]) fds.push(fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY));
+      const result = spawnSync(prefix[0],[...prefix.slice(1),'/bin/sh','-c',
+        '/usr/bin/touch "$1" && /usr/bin/touch "$2"', 'probe',control,blocked],
+        {env:{LC_ALL:'C'},encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe',...fds]});
+      return result.status === 1 && fs.existsSync(control) && !fs.existsSync(blocked) &&
+        /Operation not permitted|Read-only file system|Permission denied/i.test(result.stderr);
+    } finally { fds.forEach(fd => fs.closeSync(fd)); }
   } finally { fs.rmSync(outer,{recursive:true,force:true}); }
 }
 

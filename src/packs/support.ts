@@ -488,7 +488,8 @@ function openLinuxPath(file: string): number {
   } catch (error) { closeSync(fd); throw error; }
 }
 
-function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, context?: BrokerContext, scopes?: SandboxScope[], peer?: PeerRuntime, maskRoot?: string, fds: number[] = []): string[] | null {
+function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, context?: BrokerContext, scopes?: SandboxScope[], peer?: PeerRuntime, maskRoot?: string,
+  fds: number[] = [], maskChecks: string[] = []): string[] | null {
   const projectReads = [realpathSync(opts.cwd), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
     ...(opts.allowedReadDirs ?? []).map(p => realpathSync(p))];
   const readFiles = (opts.allowedReadFiles ?? []).map(path => realpathSync(path));
@@ -632,7 +633,14 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
       } catch { throw unavailable('Cannot reapply an inherited input mask.'); }
       masks.set(path, source);
     }
-    for (const [path, source] of masks) args.push('--ro-bind', source, path);
+    // The checker confirms each pinned inode at its no-follow path after bwrap drops capabilities.
+    for (const [path, source] of masks) {
+      const fd = openLinuxPath(source);
+      fds.push(fd);
+      const st = fstatSync(fd, {bigint:true});
+      args.push('--ro-bind-fd', String(fds.length + 2), path);
+      maskChecks.push('--verify-mask', [st.dev, st.ino, st.isDirectory() ? 'd' : 'f', path].join(':'));
+    }
     scopes?.push({writes, denied:[...denied, ...(opts.readOnlyWorktree ? [projectReads[0]] : [])],
       localhost:!opts.denyLoopback && opts.allowLocalhost !== false, readLimit:'', masks:[],
       linux:{reads:[...reads,...writes], files:readFiles, protectedRoots, masks, isolated}});
@@ -741,15 +749,18 @@ async function launchWithMounts(argv: readonly string[], opts: SandboxOptions, t
     env.HOME = evaluatorHome(opts);
     for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
   }
-  const scopes: SandboxScope[] = [];
-  const prefix = sandboxPrefix(writeDir, temp, opts, context, scopes, peer, maskRoot, mountFds);
+  if (linux && !peer) throw unavailable('Missing the native mount checker.');
+  const scopes: SandboxScope[] = [], maskChecks: string[] = [];
+  const prefix = sandboxPrefix(writeDir, temp, opts, context, scopes, peer, maskRoot, mountFds, maskChecks);
+  const checker = (socketPolicy: boolean) => linux ?
+    [join(peer!.dir, 'forge-peercred-check'), ...maskChecks, ...(socketPolicy ? ['--unix-only'] : []), '--'] : [];
   if (prefix?.[0] === '/usr/bin/sandbox-exec' || linux) {
     env.FORGE_OS_SANDBOX_ACTIVE = '1';
     if (opts.readOnlyWorktree) env.FORGE_OS_SANDBOX_PROTECTED_ROOT = realpathSync(opts.cwd);
   }
   const probeBackend = () => {
     if (!prefix) return;
-    const probe = spawnSync(prefix[0], [...prefix.slice(1), '/usr/bin/true'], {
+    const probe = spawnSync(prefix[0], [...prefix.slice(1), ...checker(false), '/usr/bin/true'], {
       cwd: ancestors.length ? '/' : opts.cwd, env, timeout: 5000, encoding: 'utf8', stdio:['ignore','pipe','pipe',...mountFds],
     });
     if (probe.status !== 0) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Kernel sandbox preflight failed. ' + (probe.stderr || probe.error?.message || probe.signal));
@@ -801,9 +812,11 @@ async function launchWithMounts(argv: readonly string[], opts: SandboxOptions, t
     if (!probeOnFailure) probeBackend();
     // Resolve the working directory and command only after the kernel installs the profile.
     const launched = ancestors.length ? ['/bin/sh','-c','cd "$1" && shift && exec /usr/bin/env -- "$@"','forge',opts.cwd,...command] : command;
-    const socketPolicy = unixOnly ? [join(peer!.dir, 'forge-peercred-check'), '--unix-only'] : [];
-    const result = await runCommand([...(prefix ?? []), ...socketPolicy, ...launched], {cwd:ancestors.length ? '/' : opts.cwd,
+    const result = await runCommand([...(prefix ?? []), ...checker(unixOnly), ...launched], {cwd:ancestors.length ? '/' : opts.cwd,
       input:opts.input, timeoutMs:opts.timeoutMs, env, signal, mountFds});
+    if (linux && result.exitCode === 95 && result.stderr.includes('FORGE_MASK_IDENTITY_MISMATCH')) {
+      throw unavailable('Mounted mask identity mismatch.');
+    }
     if (probeOnFailure && result.exitCode !== 0) probeBackend();
     return { ...result, argv: [...argv] };
   } finally {

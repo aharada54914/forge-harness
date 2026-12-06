@@ -79,7 +79,9 @@ flowchart TD
 初回のパッケージ取得、ホストの信頼承認、独立レビューの所要時間は環境によります。
 
 **1. ハーネスのチェックアウトで CLI を用意します。**
-対応する Node は 24 系の 24.22.3 以降、26 系の 26.13.1 以降、または 28 以降です。以下は POSIX シェルの例です。
+対応する Node は 24 系の 24.22.3 以降、26 系の 26.13.1 以降、または 28 以降です。
+Linux のカーネル隔離には、`--bind-fd` / `--ro-bind-fd` を備えた bubblewrap 0.10.0 以降（Ubuntu 24.04 の 0.9.0-1ubuntu0.1 以降など、両オプションをバックポートした配布版を含む）、非特権ユーザー名前空間、seccomp が必要です。
+以下は POSIX シェルの例です。
 
 ```sh
 npm ci
@@ -366,7 +368,7 @@ forge doctor --isolation-preflight --json
 
 Windows ネイティブでは Node ランチャーと DACL 付き named pipe を使います。
 生成した PowerShell ランチャーは `exit $LASTEXITCODE` で拒否コードを親へ返します。
-Unix の隔離バックエンドに相当する Windows ネイティブの自律実行プローブは未実装です。隔離を必須とする作業は、使用可能な `bwrap` を備えた Linux 環境（WSL2 を含む）で診断して実行します。
+Unix の隔離バックエンドに相当する Windows ネイティブの自律実行プローブは未実装です。隔離を必須とする作業は、`--bind-fd` / `--ro-bind-fd` に対応した `bwrap`（bubblewrap 0.10.0 以降またはバックポート版）と非特権ユーザー名前空間、seccomp を備えた Linux 環境（WSL2 を含む）で診断して実行します。
 
 </details>
 

@@ -12,7 +12,7 @@
 static int forge_seatbelt_active(void) {
     void *lib = dlopen("/usr/lib/libsandbox.1.dylib", RTLD_LAZY | RTLD_LOCAL);
     if (!lib) return -1;
-    int (*check)(pid_t, const char *, int) = dlsym(lib, "sandbox_check");
+    int (*check)(pid_t, const char *, int, ...) = dlsym(lib, "sandbox_check");
     int result = check ? check(getpid(), NULL, 0) : -1;
     dlclose(lib);
     return result == 0 || result == 1 ? result : -1;
