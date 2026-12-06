@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, cpSync, lstatSync, readdirSync, symlinkSync, e
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { ForgeError, type WorkflowRun, type WorkflowState } from '../contracts.ts';
-import { git, gitHead, readYamlFile, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
+import { cmpCodeUnit, git, gitHead, readYamlFile, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { requiredGateReceipts } from '../pure/transitions.ts';
 import { withVerificationMetadata, computeDependencyDigest, excludedWorktreeInput, toPosix, inputSymlinkTarget, computeWorktreeStateDigest } from './worktree-digest.ts';
@@ -33,10 +33,12 @@ export function reviewInputs(root: string, run: WorkflowRun, phase: string) {
     files.add(file);
   }
   if (existsSync(join(root, 'domain/domain.yaml'))) files.add(local(root, 'domain/domain.yaml'));
+  const inputs = [...files]
+    .map(file => [toPosix(relative(root, file)), sha256File(file)] as const)
+    .sort((a, b) => cmpCodeUnit(a[0], b[0]));
   const digest = jcsSha256({run_id:run.run_id, phase, head:gitHead(root),
-    tree: git(root, ['rev-parse', 'HEAD^{tree}']).out,
-    files:[...files].sort().map(file => [toPosix(relative(root, file)), sha256File(file)])});
-  return {digest, files};
+    tree: git(root, ['rev-parse', 'HEAD^{tree}']).out, files:inputs});
+  return {digest, files:new Set(inputs.map(([path]) => resolve(root, path)))};
 }
 
 export function reviewerRoles(run: WorkflowRun, phase: string) {

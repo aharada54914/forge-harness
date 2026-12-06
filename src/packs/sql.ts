@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { jcsSha256 } from '../pure/jcs.ts';
 import { computeDomainContentSha256, type DomainGraph } from './ddd.ts';
-import { finding, git, gitHead, makeDiagnostic, nowIso, readText, rel, sha256, sha256File, schemaErrors, runCommand, runSandboxedCommand, safeEnv, scrubReceipt, tokenize, walk, writeAtomic, type Diagnostic, type Finding } from './support.ts';
+import { cmpCodeUnit, finding, git, gitHead, makeDiagnostic, nowIso, readText, rel, sha256, sha256File, schemaErrors, runCommand, runSandboxedCommand, safeEnv, scrubReceipt, tokenize, walk, writeAtomic, type Diagnostic, type Finding } from './support.ts';
 import { parseYaml } from './yaml.ts';
 
 export type MutationCategory = 'role' | 'constraint' | 'rls' | 'pii' | 'execution-limits';
@@ -336,7 +336,10 @@ export const validateSqlContract = (contractPath: string, migrationsDir: string 
   try {
     if (isAbsolute(c.migration_owner.source_dir) || rel(repoRoot, migDir).startsWith('..') || (existsSync(migDir) && !realpathSync(migDir).startsWith(realpathSync(repoRoot) + sep)))
       throw new Error('migration directory must be inside the repository');
-    migrations = existsSync(migDir) && statSync(migDir).isDirectory() ? walk(migDir, n => n.toLowerCase().endsWith('.sql')).sort() : [];
+    if (existsSync(migDir) && statSync(migDir).isDirectory()) {
+      migrations = walk(migDir, n => n.toLowerCase().endsWith('.sql'))
+        .sort((a, b) => cmpCodeUnit(rel(migDir, a), rel(migDir, b)));
+    }
     if (!migrations.length)
       findings.push(sf('SQL_NO_MIGRATIONS', `No SQL migration or query files found under ${rel(repoRoot, migDir)}.`, 'Add the owned SQL files.'));
     baseline = baselineFiles(repoRoot, c.migration_owner.source_dir, opts.baselineRef);

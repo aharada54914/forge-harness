@@ -70,6 +70,7 @@ export const nowIso = (): string => new Date().toISOString().replace(/\.\d{3}Z$/
 export const sha256 = (input: string | Uint8Array): string => createHash('sha256').update(input).digest('hex');
 export const sha256File = (path: string): string => sha256(readFileSync(path));
 export { toPosix };
+export const cmpCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export const rel = (root: string, p: string): string => toPosix(relative(root, p)) || '.';
 export const randomId = (bytes = 6): string => randomBytes(bytes).toString('hex');
 export const clip = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
@@ -171,7 +172,7 @@ export const walk = (root: string, accept: (relPath: string) => boolean, skip: R
     let entries: Dirent[];
     try { entries = readdirSync(dir, { withFileTypes: true }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
-    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    entries.sort((a, b) => cmpCodeUnit(a.name, b.name));
     for (const ent of entries) {
       if (skip.has(ent.name) || ent.name.startsWith('.env')) continue;
       const p = join(dir, ent.name);
