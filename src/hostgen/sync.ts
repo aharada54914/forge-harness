@@ -541,13 +541,22 @@ export function verifyHookRegistration(targetRoot: string, host: HostKey): void 
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, FORGE_HARNESS_ROOT: harness },
   });
   const allowed = probe(JSON.stringify({ tool_name: 'Read', tool_input: {} }));
-  const denied = probe('{}');
+  // Ask the real launcher to evaluate a protected edit, using each host's wire format.
+  const args = {file_path:'AGENTS.md',content:'probe'};
+  const blocked = host === 'antigravity' ? {toolCall:{name:'write_to_file',args:{TargetFile:'AGENTS.md',CodeContent:'probe'}}} :
+    host === 'copilot' ? {toolName:'create',toolArgs:{path:'AGENTS.md',file_text:'probe'}} :
+    {tool_name:'Write',tool_input:args};
+  const denied = probe(JSON.stringify(blocked));
   if (allowed.status !== 0 || denied.status !== (host === 'antigravity' ? 0 : 2))
     throw new Error('hook startup probe failed');
   const verdict = mapping(JSON.parse(denied.stdout));
   const decision = host === 'claude-code' ? mapping(verdict.hookSpecificOutput).permissionDecision :
     host === 'antigravity' ? verdict.decision : verdict.permissionDecision;
-  if (decision !== 'deny' || (host === 'antigravity' && mapping(JSON.parse(allowed.stdout)).decision !== 'allow'))
+  const reason = host === 'claude-code' ? mapping(verdict.hookSpecificOutput).permissionDecisionReason :
+    host === 'copilot' ? verdict.permissionDecisionReason : verdict.reason;
+  if (typeof reason !== 'string' || !reason.startsWith('CONTROL_PLANE_TAMPERING:') ||
+      host === 'claude-code' && mapping(verdict.hookSpecificOutput).hookEventName !== 'PreToolUse' ||
+      decision !== 'deny' || (host === 'antigravity' && mapping(JSON.parse(allowed.stdout)).decision !== 'allow'))
     throw new Error('invalid hook startup decision');
 
 }

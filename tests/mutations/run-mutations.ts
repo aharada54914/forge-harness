@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
-import { acceptanceCommand, calibrationPath, calibrationReceipt, mutationResults, mutationCatalog, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
+import { acceptanceCommand, calibrationPath, calibrationEnvironment, calibrationReceipt, mutationResults, mutationCatalog, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
 import { copyWorkingInputs } from '../../src/ledger/quality-evidence.ts';
 import { computeInputContentDigests, worktreeFingerprint } from '../../src/ledger/worktree-digest.ts';
 import { runSandboxedCommand, tokenize } from '../../src/packs/support.ts';
@@ -104,9 +104,12 @@ async function plant(m: Mutant): Promise<Omit<MutationTrial, 'id' | 'baseline_ou
 
 try {
   // Only the private copy is changed. Each child imports new module instances, including for the baseline.
-  const persist = values['write-receipt'] || values.out;
-  if (values['write-receipt'] && !values.out) mkdirSync(join(project,'.forge/evidence'), {recursive:true});
+  const localSuite = !values.root && process.env.npm_lifecycle_event === 'test' &&
+    !process.env.FORGE_OS_SANDBOX_PROTECTED_ROOT && existsSync(join(project,'.git','HEAD'));
+  const persist = values['write-receipt'] || values.out || localSuite;
+  if (persist && !values.out) mkdirSync(join(project,'.forge/evidence'), {recursive:true});
   const original = persist ? worktreeFingerprint(project,true) : undefined;
+  const environment = original && calibrationEnvironment(project,harness,original);
   copyWorkingInputs(project,cwd);
   const inputs = computeInputContentDigests(cwd);
   assert.deepEqual(inputs,computeInputContentDigests(project),'private calibration inputs differ from project');
@@ -131,7 +134,9 @@ try {
   if (original) {
     const final = worktreeFingerprint(project,true);
     assert.deepEqual(final,original,'project revision changed during calibration');
-    receipt = calibrationReceipt(project,results,harness,final);
+    const runtime = calibrationEnvironment(project,harness,final);
+    assert.deepEqual(runtime,environment,'Harness runtime changed during calibration');
+    receipt = calibrationReceipt(project,results,harness,final,runtime);
     const requested = values.out ? resolve(values.out) : join(project, '.forge/evidence/gate-calibration.json');
     mkdirSync(dirname(requested), { recursive: true });
     const file = join(realpathSync(dirname(requested)), basename(requested));

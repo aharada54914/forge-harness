@@ -1,0 +1,11 @@
+stateDiagram-v2
+    [*] --> Input
+    Input --> Included : source bytes are a verification input
+    Input --> Masked : generated or private metadata
+    Input --> Rejected : symlink leaves input root
+    Included --> [*]
+    note right of Masked
+    Linux binds mode-000 masks for excluded paths and /dev/null for .env files.
+    end note
+    Masked --> [*]
+    Rejected --> [*]

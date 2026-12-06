@@ -32,8 +32,12 @@ function ownersOfWaivers(root: string, review: JsonObject, target: string): stri
   const ancestor = (older: string, newer: string) => run('merge-base', '--is-ancestor', older, newer).ok;
   if (![base, approved].every(sha => run('cat-file', '-t', sha).out === 'commit' && ancestor(sha, 'HEAD')) ||
       !ancestor(base, approved)) return [];
-  const branch = run('show-ref', '--verify', '--hash', 'refs/heads/' + target);
-  if (branch.ok && ancestor(branch.out, 'HEAD') && !ancestor(base, branch.out)) return [];
+  if (!/^[A-Za-z0-9._/-]+$/.test(target) || target.includes('..') ||
+      !run('check-ref-format', 'refs/heads/' + target).ok) return [];
+  const refs = ['refs/remotes/origin/' + target, 'refs/heads/' + target];
+  const tips = refs.map(ref => run('show-ref', '--verify', '--hash', ref)).filter(ref => ref.ok);
+  if (!tips.length || !tips.every(tip => ancestor(base, tip.out) &&
+      run('merge-base', tip.out, approved).out === base)) return [];
 
   for (const path of ownerPaths) {
     const file = join(root, path);

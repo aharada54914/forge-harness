@@ -1,0 +1,12 @@
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Held : reserve fresh lease token and select next slot
+    Held --> Idle : release without commit
+    Held --> Staged : prepare epoch
+    Staged --> Linked : publish immutable slot
+    Staged --> Expired : crash before publish
+    Linked --> Expired : crash after publish
+    Held --> Expired : lease expires
+    Expired --> Idle : publish eviction tombstone
+    Linked --> Idle : replace projection
+    Idle --> Idle : recover latest commit

@@ -6,6 +6,9 @@ import { activeWaiver, executableCode, isScannableSource, scanAntiAlibi } from '
 export { scanAntiAlibi } from './anti-alibi.ts';
 import { parseYaml } from '../packs/yaml.ts';
 import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { parseEnv } from 'node:util';
+import { seatbeltActive } from '../packs/support.ts';
 import * as path from 'node:path';
 import type { HookEvalResult, HostId } from '../contracts.ts';
 
@@ -1063,7 +1066,18 @@ function asciiJson(value: unknown): string {
 }
 
 function denyResult(host: HostId, detected: HostId, v: Violation): HookEvalResult {
-  const reason = `${v.code}: ${v.detail}. ${v.remediation}`.slice(0, 1000);
+  const detail = `${v.code}: ${v.detail}. ${v.remediation}`;
+  let reason = detail.slice(0, 1000);
+  if (host === 'antigravity') {
+    let remaining = 512 - asciiJson({ decision: 'deny', reason: '' }).length - 1;
+    reason = '';
+    for (const character of detail) {
+      const bytes = asciiJson(character).length - 2;
+      if (bytes > remaining) break;
+      reason += character;
+      remaining -= bytes;
+    }
+  }
   const base = { allowed: false, reason, code: v.code, detectedHost: detected, stderr: `${reason}\n` };
   switch (host) {
     case 'antigravity':
@@ -1253,9 +1267,59 @@ const CREDENTIAL_CHECKS: ReadonlyArray<[string, (v: string) => boolean]> = [
   ['AWS_PROFILE', (v) => v.trim() !== '' && v.trim() !== 'forge-ro'],
 ];
 
+function kernelBoundaryAvailable(): boolean {
+  const outer = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(),'forge-boundary-')));
+  try {
+    if (process.platform === 'darwin' && seatbeltActive()) return true;
+    const target = path.join(outer,'protected');
+    fs.mkdirSync(target);
+    const blocked = path.join(target,'probe'), control = path.join(outer,'control');
+    const prefix = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec','-p',
+      '(version 1)(allow default)(deny file-write* (literal ' + JSON.stringify(blocked) + '))'] :
+      process.platform === 'linux' ? ['/usr/bin/bwrap','--unshare-all','--die-with-parent','--ro-bind','/','/',
+        '--bind',outer,outer,'--ro-bind',target,target,'--'] : [];
+    if (!prefix.length) return false;
+    const result = spawnSync(prefix[0],[...prefix.slice(1),'/bin/sh','-c',
+      '/usr/bin/touch "$1" && /usr/bin/touch "$2"', 'probe',control,blocked],
+      {env:{LC_ALL:'C'},encoding:'utf8',timeout:5000});
+    return result.status === 1 && fs.existsSync(control) && !fs.existsSync(blocked) &&
+      /Operation not permitted|Read-only file system|Permission denied/i.test(result.stderr);
+  } finally { fs.rmSync(outer,{recursive:true,force:true}); }
+}
+
+function inspectEnvironmentFiles(cwd: string, issues: string[]) {
+  function scan(dir: string) {
+    for (const entry of fs.readdirSync(dir,{withFileTypes:true})) {
+      if (entry.name === '.git') continue;
+      const file = path.join(dir,entry.name);
+      const rel = path.relative(cwd,file);
+      if (entry.isDirectory()) { scan(file); continue; }
+      if (!entry.name.startsWith('.env')) continue;
+      if (!entry.isFile()) {
+        issues.push('UNISOLATED_LIVE_CREDENTIALS: cannot inspect environment file ' + rel);
+        continue;
+      }
+      let fd: number | undefined;
+      try {
+        fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        const stat = fs.fstatSync(fd);
+        if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error();
+        const vars = parseEnv(fs.readFileSync(fd,'utf8'));
+        for (const [name,live] of CREDENTIAL_CHECKS) {
+          const value = vars[name];
+          if (value !== undefined && live(value)) issues.push('UNISOLATED_LIVE_CREDENTIALS: ' + name + ' in ' + rel);
+        }
+      } catch { issues.push('UNISOLATED_LIVE_CREDENTIALS: cannot inspect environment file ' + rel); }
+      finally { if (fd !== undefined) fs.closeSync(fd); }
+    }
+  }
+  scan(cwd);
+}
+
 export function runIsolationPreflight(
   cwd: string,
   env: NodeJS.ProcessEnv = process.env,
+  autonomous = false,
 ): { ok: boolean; code?: string; issues: string[] } {
   const issues: string[] = [];
 
@@ -1282,9 +1346,11 @@ export function runIsolationPreflight(
   } else if (fs.existsSync(path.join(cwd, '.git')) || tracked.error) {
     issues.push('ISOLATION_CHECK_INCOMPLETE: cannot inspect the Git index');
   }
-  if (issues.some(i => i.includes('in process environment'))) {
-    for (const file of fs.readdirSync(cwd).filter(name => name.startsWith('.env')))
-      issues.push('UNISOLATED_LIVE_CREDENTIALS: environment file present with active credentials: ' + file);
+  try { inspectEnvironmentFiles(cwd,issues); }
+  catch { issues.push('ISOLATION_CHECK_INCOMPLETE: cannot enumerate worktree environment files'); }
+  if (autonomous || active.has('antigravity') || active.has('copilot')) {
+    try { if (!kernelBoundaryAvailable()) throw new Error(); }
+    catch { issues.push('ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed'); }
   }
 
   return { ok: issues.length === 0, code: issues[0]?.split(':')[0], issues };

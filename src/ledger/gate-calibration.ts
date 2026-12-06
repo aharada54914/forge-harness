@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { regularFileDigest, worktreeFingerprint } from './worktree-digest.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
@@ -41,9 +41,6 @@ const gateSources: Record<string, string[]> = {
   'host-registration': ['src/hostgen/sync.ts', 'src/overdrive/engine.ts'],
   'overdrive-evidence': ['src/packs/support.ts', 'src/packs/cloud.ts', 'src/ledger/worktree-digest.ts', 'src/ledger/git-head.ts', 'src/ledger/quality-evidence.ts', 'src/overdrive/engine.ts', 'src/cli.ts', 'src/pure/transitions.ts'],
 };
-const RUNNER_FILES = ['tests/mutations/run-mutations.ts', 'src/ledger/gate-calibration.ts',
-  'src/packs/support.ts', 'src/packs/seatbelt-broker.ts', 'src/daemon/socket-directory.ts',
-  'src/daemon/peer-credentials.ts', 'src/ledger/quality-evidence.ts', 'src/ledger/worktree-digest.ts'];
 const PROJECT_FILE = /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/;
 const CONTROL_PLANE = /^(?:changes|node_modules)\//;
 
@@ -73,7 +70,7 @@ function projectFile(root: string, path: string) {
 }
 
 /** Both writer and consumer derive expected gate membership from the project's own catalog. */
-export function mutationResults(root: string, trials: MutationTrial[], harness = HARNESS, harnessProfile = realpathSync(root) === realpathSync(harness)) {
+export function mutationResults(root: string, trials: MutationTrial[], harness = HARNESS, harnessProfile = realpathSync.native(root) === realpathSync.native(harness)) {
   const hashes = new Map<string,string>();
   const hashFile = (file: string) => {
     if (!hashes.has(file)) {
@@ -121,42 +118,55 @@ export function mutationResults(root: string, trials: MutationTrial[], harness =
   if (total < (harnessProfile ? 10 : 1) || killed !== total || !trials.some(t => t.classification === 'INVALID_MUTANT')) {
     throw new Error('Incomplete calibration controls');
   }
-  const runner = [['.mutations', hashFile(projectFile(root, '.mutations'))],
-    ...RUNNER_FILES.map(path => ['harness:' + path, regularFileDigest(projectFile(harness,path))])];
   return { source_command: 'gate-calibration', status: 'PASS', killed, total_valid_mutants: total,
-    runner_sha256: jcsSha256(runner), gates, trials };
+    gates, trials };
 }
 
 type Snapshot = ReturnType<typeof worktreeFingerprint>;
 
-export function calibrationReceipt(root: string, trials: MutationTrial[], harness = HARNESS, snapshot = worktreeFingerprint(root,true)) {
-  if (!snapshot.dependencyDigest) throw new Error('Missing dependency fingerprint');
-  return {...mutationResults(root,trials,harness), worktree_digest:snapshot.digest, dependency_digest:snapshot.dependencyDigest};
+function nativeArtifacts(harness: string) {
+  const dir = join(harness,'.forge/bin');
+  const stat = lstatSync(dir,{throwIfNoEntry:false});
+  if (!stat) return jcsSha256(null);
+  if (!stat.isDirectory() || realpathSync.native(dir) !== dir) throw new Error('Invalid native artifact directory');
+  return jcsSha256(readdirSync(dir).sort().map(name => [name, regularFileDigest(join(dir,name))]));
+}
+
+export function calibrationEnvironment(root: string, harness: string, snapshot: Snapshot) {
+  harness = realpathSync.native(harness);
+  const runtime = realpathSync.native(root) === harness ? snapshot : worktreeFingerprint(harness,true);
+  if (!snapshot.dependencyDigest || !runtime.dependencyDigest) throw new Error('Missing dependency fingerprint');
+  return {mutations_sha256:regularFileDigest(projectFile(root,'.mutations')),
+    worktree_digest:snapshot.digest, dependency_digest:snapshot.dependencyDigest,
+    harness_worktree_digest:runtime.digest, harness_dependency_digest:runtime.dependencyDigest,
+    harness_bin_digest:nativeArtifacts(harness), node_version:process.version, platform:process.platform, arch:process.arch};
+}
+
+export function calibrationReceipt(root: string, trials: MutationTrial[], harness = HARNESS, snapshot = worktreeFingerprint(root,true),
+    environment = calibrationEnvironment(root,harness,snapshot)) {
+  return {...mutationResults(root,trials,harness), ...environment, runner_sha256:jcsSha256(environment)};
 }
 
 type GateCalibration = {hash:string; commands:ReadonlyMap<string,string>};
-let validated: {root:string; harness:string; worktree:string; dependencies:string; runner:string; result:GateCalibration} | undefined;
+let validated: {key:string; result:GateCalibration} | undefined;
 
 /** Every accepted command has a unique gate with at least one measured semantic kill. */
 export function verifiedCalibration(project: string, harness: string, requiredCommands: Iterable<string> = [], current?: Snapshot): GateCalibration | undefined {
   try {
-    const root = realpathSync(project);
+    const root = realpathSync.native(project);
     const name = '.forge/evidence/gate-calibration.json';
-    const file = realpathSync(join(root, name));
+    const file = realpathSync.native(join(root, name));
     if (relative(root, file) !== relative(root, join(root, name))) return;
     const bytes = readFileSync(file);
     const hash = sha256Hex(bytes);
     const snapshot = current ?? worktreeFingerprint(root,true);
-    const dependencies = snapshot.dependencyDigest;
-    if (!dependencies) return;
-    // A foreign project's digest does not include the installed Harness runner.
-    const runner = root === realpathSync(harness) ? snapshot.digest :
-      jcsSha256(RUNNER_FILES.map(path => regularFileDigest(projectFile(harness,path))));
-    if (validated?.root !== root || validated.harness !== harness || validated.result.hash !== hash ||
-        validated.worktree !== snapshot.digest || validated.dependencies !== dependencies || validated.runner !== runner) {
+    harness = realpathSync.native(harness);
+    const environment = calibrationEnvironment(root,harness,snapshot);
+    const key = jcsSha256([root,harness,hash,environment]);
+    if (validated?.key !== key) {
       const receipt = JSON.parse(bytes.toString('utf8'));
-      if (receipt.worktree_digest !== snapshot.digest || receipt.dependency_digest !== dependencies) return;
-      const expected = calibrationReceipt(root,receipt.trials,harness,snapshot);
+      if (receipt.runner_sha256 !== jcsSha256(environment)) return;
+      const expected = calibrationReceipt(root,receipt.trials,harness,snapshot,environment);
       if (jcsSha256(receipt) !== jcsSha256(expected)) return;
       const commands = new Map<string,string>();
       for (const gate of expected.gates) {
@@ -164,7 +174,7 @@ export function verifiedCalibration(project: string, harness: string, requiredCo
           commands.set(command,gate.gate_id);
         }
       }
-      validated = {root,harness,worktree:snapshot.digest,dependencies,runner,result:{hash,commands}};
+      validated = {key,result:{hash,commands}};
     }
     for (const command of requiredCommands) if (!validated.result.commands.has(command)) return;
     return validated.result;

@@ -50,7 +50,7 @@ test('loopback authenticates once and serves exactly four read endpoints', async
   assert.equal((await login()).status,401);
   const session = cookie.split(';')[0];
   assert.match(await (await get('/',session)).text(),/role="tablist"/);
-  const status = await (await get('/api/status',session)).json();
+  const status = await (await get('/api/status',session)).json() as ReturnType<typeof buildDashboardSnapshot>;
   assert.equal(status.schema,'forge-dashboard/v1');
   assert.equal(status.error,null);
   assert.equal(await (await get('/assets/tokens.css',session)).text(), tokensCss);

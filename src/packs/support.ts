@@ -7,7 +7,7 @@ import { excludedWorktreeInput, seatbeltInputMask } from '../ledger/worktree-dig
 // shell-free process execution with process-tree reaping.
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, createPublicKey, verify } from 'node:crypto';
-import { type Dirent, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { type Dirent, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { homedir, tmpdir, userInfo } from 'node:os';
@@ -418,17 +418,21 @@ function evaluatorHome(opts: SandboxOptions) {
 }
 
 // Enumerate names only. The empty read-only mounts hide underlying data even from native children.
-function linuxInputMasks(roots: string[], emptyDirectory: string, protectedRoot?: string): string[] {
+function linuxInputMasks(roots: string[], maskRoot: string, protectedRoot?: string): string[] {
+  const fileMask = join(maskRoot, 'file'), dirMask = join(maskRoot, 'dir');
+  writeFileSync(fileMask, '', {flag:'wx',mode:0});
+  mkdirSync(dirMask, {mode:0});
   const args: string[] = [];
   const seen = new Set<string>();
   const visit = (dir: string): void => {
-    if (seen.has(dir)) return;
+    if (dir === maskRoot || seen.has(dir)) return;
     seen.add(dir);
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.name.startsWith('.env') || protectedRoot && within(protectedRoot, path) && excludedWorktreeInput(relative(protectedRoot,path))) {
         if (entry.isSymbolicLink()) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Cannot safely mask a protected symlink.');
-        args.push('--ro-bind', entry.isDirectory() ? emptyDirectory : '/dev/null', path);
+        const source = entry.isDirectory() ? dirMask : entry.name.startsWith('.env') ? '/dev/null' : fileMask;
+        args.push('--ro-bind', source, path);
       } else if (entry.isDirectory()) visit(path);
     }
   };
@@ -458,7 +462,7 @@ const subpath = (p: string) => '(subpath ' + JSON.stringify(p) + ')';
 const literal = (p: string) => '(literal ' + JSON.stringify(p) + ')';
 const within = (dir: string, path: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
-function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, context?: BrokerContext, scopes?: SeatbeltScope[], peer?: PeerRuntime): string[] | null {
+function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, context?: BrokerContext, scopes?: SeatbeltScope[], peer?: PeerRuntime, maskRoot?: string): string[] | null {
   const projectReads = [realpathSync(opts.cwd), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
     ...(opts.allowedReadDirs ?? []).map(p => realpathSync(p))];
   const readFiles = (opts.allowedReadFiles ?? []).map(path => realpathSync(path));
@@ -478,7 +482,7 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
     const denied = [...new Set([...(peer ? [dirname(peer.dir)] : []), ...(opts.readOnlyWorktree || home ? [realpathSync(opts.cwd)] : []),
       ...(opts.denyWriteDirs ?? []).map(p => realpathSync(p))])];
     const ancestors = context?.ancestors ?? [];
-    const masks = opts.readOnlyWorktree ? [seatbeltInputMask(realpathSync(opts.cwd))] : [];
+    const masks = opts.readOnlyWorktree || opts.isolatedInputs ? [seatbeltInputMask(realpathSync(opts.cwd))] : [];
     const scope = {
       writes: [writeDir, temp], denied, masks,
       readLimit: '(require-any ' + [literal('/'), ...read.map(subpath), ...readFiles.map(literal)].join(' ') + ')',
@@ -537,8 +541,9 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
       for (const file of ['/etc/resolv.conf', '/etc/hosts', '/etc/ssl', '/etc/ca-certificates'].filter(existsSync)) args.push('--ro-bind', file, file);
     }
     for (const dir of opts.denyWriteDirs ?? []) if (existsSync(dir)) args.push('--ro-bind', realpathSync(dir), realpathSync(dir));
-    const emptyDirectory = mkdtempSync(join(temp, 'mask-'));
-    args.push(...linuxInputMasks([...projectReads, writeDir], emptyDirectory, opts.readOnlyWorktree ? projectReads[0] : undefined));
+    if (!maskRoot) throw unavailable('Missing input mask directory.');
+    args.push(...linuxInputMasks([...projectReads, writeDir], maskRoot, opts.readOnlyWorktree || opts.isolatedInputs ? projectReads[0] : undefined));
+    args.push('--cap-drop', 'ALL');
     for (const dir of privateRoots) args.push('--remount-ro', dir);
     if (opts.isolatedInputs) args.push('--remount-ro', '/');
     args.push('--chdir', realpathSync(opts.cwd), '--');
@@ -574,6 +579,8 @@ export async function runSandboxedCommand(argv: readonly string[], opts: Sandbox
   }
   const base = darwin && !active ? '/private/tmp' : tmpdir();
   const temp = realpathSync(mkdtempSync(join(base, 'fg-')));
+  const maskRoot = process.platform === 'linux' && existsSync('/usr/bin/bwrap')
+    ? realpathSync(mkdtempSync(join(base, 'fg-masks-'))) : undefined;
   try {
     if (darwin) mkdirSync(join(temp, 's'), {mode:0o700});
     if (active) {
@@ -588,9 +595,16 @@ export async function runSandboxedCommand(argv: readonly string[], opts: Sandbox
       context = {directory,firstSocket:socket,socket,ancestors:[]};
     }
     const peer = stagePeerRuntime();
-    try { return await launchSandbox(argv, opts, temp, peer, context); }
+    try { return await launchSandbox(argv, opts, temp, peer, context, undefined, undefined, maskRoot); }
     finally { peer?.close(); }
-  } finally { rmSync(temp, {recursive:true,force:true}); }
+  } finally {
+    if (maskRoot) {
+      const dir = join(maskRoot, 'dir');
+      if (existsSync(dir)) rmdirSync(dir);
+      rmSync(maskRoot, {recursive:true,force:true});
+    }
+    rmSync(temp, {recursive:true,force:true});
+  }
 }
 
 const commandEnv = ['GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME',
@@ -598,7 +612,7 @@ const commandEnv = ['GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'GIT_AUTHOR_NA
   'FORGE_CHANGE_ID', 'FORGE_EVAL_PHASE', 'FORGE_AUTHOR_MODEL_FAMILY'];
 
 async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp: string, peer: PeerRuntime | undefined, context?: BrokerContext,
-  callerPath?: string, signal?: AbortSignal): Promise<CmdResult> {
+  callerPath?: string, signal?: AbortSignal, maskRoot?: string): Promise<CmdResult> {
   const writeDir = opts.readOnlyWorktree ? temp : realpathSync(opts.allowedWriteDir ?? opts.cwd);
   if (opts.readOnlyWorktree && within(realpathSync(opts.cwd), temp)) throw unavailable('Scratch must be outside the worktree.');
   const ancestors = context?.ancestors ?? [];
@@ -617,7 +631,7 @@ async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp
     for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
   }
   const scopes: SeatbeltScope[] = [];
-  const prefix = sandboxPrefix(writeDir, temp, opts, context, scopes, peer);
+  const prefix = sandboxPrefix(writeDir, temp, opts, context, scopes, peer, maskRoot);
   if (prefix?.[0] === '/usr/bin/sandbox-exec') {
     env.FORGE_OS_SANDBOX_ACTIVE = '1';
     if (opts.readOnlyWorktree) env.FORGE_OS_SANDBOX_PROTECTED_ROOT = realpathSync(opts.cwd);

@@ -33,7 +33,7 @@ function readHead(dir: string): string {
 }
 
 export function gitWorktree(cwd: string) {
-  let root = fs.realpathSync(cwd);
+  let root = fs.realpathSync.native(cwd);
   while (!fs.existsSync(path.join(root, '.git'))) {
     const parent = path.dirname(root);
     if (parent === root) throw new ForgeError('NOT_A_GIT_WORKTREE', EXIT_CODES.BLOCKED, cwd + ' is not inside a Git worktree');

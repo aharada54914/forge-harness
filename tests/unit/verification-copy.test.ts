@@ -6,9 +6,10 @@ import test from 'node:test';
 import { inVerificationCopy } from '../../src/ledger/quality-evidence.ts';
 import { worktreeFingerprint } from '../../src/ledger/worktree-digest.ts';
 import { runSandboxedCommand } from '../../src/packs/support.ts';
-import { harness, put, tempRepo } from './fixtures.ts';
+import { calibrationHarness, put, tempRepo } from './fixtures.ts';
 
 test('linked worktree verification refuses an acceptance check that changes its private dependency copy', { skip: process.platform === 'win32' }, t => {
+  const harness = calibrationHarness(t);
   const main = tempRepo(t);
   const linked = tempRepo(t);
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd,
@@ -38,7 +39,7 @@ test('load the installed formatter', () => {
   const path = ${JSON.stringify(dep)};
   const mode = readFileSync(path, 'utf8');
   if (mode === 'rewrite') {
-    if (existsSync('.git/HEAD')) writeFileSync(path, 'modified in the verification copy');
+    try { writeFileSync(path, 'modified in the verification copy'); } catch (e) { assert.ok(['EPERM','EACCES','EROFS','ERR_ACCESS_DENIED'].includes(e.code)); }
   } else assert.equal(mode, 'stable');
 });
 `);
@@ -97,6 +98,8 @@ test('verification copies relocate absolute workspace links and enforce the fing
   assert.deepEqual(worktreeFingerprint(root,true), snapshot);
   await inVerificationCopy(root, head, async cwd => {
     const copy = realpathSync(cwd);
+    assert.equal(existsSync(join(copy,'.git')),false);
+    assert.equal(existsSync(join(copy,'.git/HEAD')),false);
     assert.deepEqual(worktreeFingerprint(copy,true), snapshot);
     assert.equal(readlinkSync(join(copy,'node_modules/@scope/pkg')), '../../packages/pkg');
     assert.equal(realpathSync(join(copy,'node_modules/@scope/pkg')), join(copy,'packages/pkg'));

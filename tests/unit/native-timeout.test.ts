@@ -112,6 +112,35 @@ test('a connected daemon that stalls returns a host-specific timeout within the 
   }
 });
 
+test('Antigravity daemon replies must contain one bounded verdict before stdout delivery', {skip:process.platform === 'win32'}, async t => {
+  const {root,binary} = buildClient(t);
+  const dir = socketDirectory();
+  mkdirSync(dir,{mode:0o700,recursive:true});
+  const path = join(dir,'k-' + randomBytes(6).toString('hex') + '.sock');
+  let reply = '';
+  const server = createServer({allowHalfOpen:true}, socket => {
+    socket.resume();
+    socket.on('end', () => socket.end('0\n' + Buffer.byteLength(reply) + '\n0\n' + reply));
+  });
+  server.listen(path);
+  await once(server,'listening');
+  t.after(() => server.close());
+  chmodSync(path,0o600);
+  mkdirSync(join(root,'.forge/run'),{recursive:true});
+  writeFileSync(join(root,'.forge/run/socket.path'),path,{mode:0o600});
+  const allow = '{"decision":"allow"}';
+  for (reply of [allow, '{}', allow + '{}', JSON.stringify({decision:'deny',reason:'x'.repeat(65536)})]) {
+    const child = spawn(binary,['hook','--host','antigravity'],{cwd:root,timeout:3000});
+    const exit = once(child,'close');
+    const output: Buffer[] = [];
+    child.stdout.on('data',chunk => output.push(chunk));
+    child.stdin.end('{}');
+    assert.equal((await exit)[0],0);
+    assert.deepEqual(JSON.parse(Buffer.concat(output).toString()), reply === allow ? {decision:'allow'} :
+      {decision:'deny',reason:'hook_fallback_error'});
+  }
+});
+
 test('a full stdout pipe cannot extend the hook deadline', {skip: process.platform === 'win32'}, t => {
   const { root, binary } = buildClient(t);
   mkdirSync(join(root, 'bin'));

@@ -1,0 +1,7 @@
+stateDiagram-v2
+    [*] --> Parent
+    Parent --> Child : intersect allowed access
+    Child --> Child : inherit all earlier restrictions
+    Parent --> Closed : finish or model CLI session
+    Child --> Closed : finish
+    Closed --> [*]

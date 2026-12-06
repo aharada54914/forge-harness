@@ -34,7 +34,7 @@ test('Verified-Locked binds signed independent reviews and JCS content', t => {
   }
   const lock = lockDomain(repo, harness, {overdrive:true});
   assert.equal(lock.status,'Verified-Locked', JSON.stringify(lock.diagnostic.findings));
-  const locked = parseYaml(readFileSync(file, 'utf8'));
+  const locked = parseYaml(readFileSync(file, 'utf8')) as {meta:{lock_proof:{content_sha256:string}}; contexts:{responsibility:string}[]};
   assert.equal(locked.meta.lock_proof.content_sha256, hash);
   assert.equal(validateDomain(repo,harness).effectiveStatus, 'Verified-Locked');
   locked.contexts[0].responsibility = 'Changed accepted behavior';
@@ -105,7 +105,7 @@ test('expand rejects destructive SQL and requires applicable mutations', t => {
 test('cloud workflow binds synth, attest, preview and apply jobs and executes the previewed change set', () => {
   const intents = schema('cloud-intent').examples;
   const pin = 'forge/example/.github/workflows/delivery.yml@' + 'a'.repeat(40);
-  const workflow = parseYaml(renderCloudWorkflow(intents,pin));
+  const workflow = parseYaml(renderCloudWorkflow(intents,pin)) as {jobs:Record<string, {permissions:unknown; needs:string; with:{environment:string}; uses:string}>};
   assert.equal(Object.keys(workflow.jobs).length,8);
   for (const intent of intents) {
     const unit = intent.unit_id;
@@ -117,7 +117,7 @@ test('cloud workflow binds synth, attest, preview and apply jobs and executes th
       assert.equal(job.uses,pin);
     }
   }
-  const delivery = parseYaml(renderCloudDeliveryWorkflow());
+  const delivery = parseYaml(renderCloudDeliveryWorkflow()) as {jobs:{apply:{steps:{run?:string}[]}}};
   const steps = delivery.jobs.apply.steps.map((step:{run?:string}) => step.run ?? '').join('\n');
   assert.match(steps,/aws cloudformation execute-change-set --change-set-name "\$ref"/);
   assert.match(steps,/EXECUTE_COMPLETE[\s\S]*describe-stacks[^\n]*Stacks\[0\]\.StackId[\s\S]*describe-stack-resources[^\n]*PhysicalResourceId/);

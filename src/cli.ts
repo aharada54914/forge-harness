@@ -12,7 +12,7 @@ import { ForgeError, HOST_IDS, type HostId, type RiskTier, type WorkflowRun } fr
 import { buildNativeFastClient, ensureDaemonRunning, MAX_FRAME_BYTES, queryDaemonOrFallback, runKernelBatch, type DaemonRequest, type DaemonResponse } from './daemon/kernel-daemon.ts';
 import { DaemonCheckCache } from './daemon/check-cache.ts';
 import { activeHookLauncher, syncHostAdapters, installPluginToHosts } from './hostgen/sync.ts';
-import { readState, verifyCommittedProjection, withChangeLock, writeStateAtomic } from './ledger/epoch-store.ts';
+import { publishAtCurrentEpoch, readState, verifyCommittedProjection, withChangeLock, writeStateAtomic } from './ledger/epoch-store.ts';
 import { recordGateFailure } from './pure/transitions.ts';
 import { jcsSha256 } from './pure/jcs.ts';
 import { validateAgainstSchemaFile } from './pure/schema-validator.ts';
@@ -57,7 +57,7 @@ const HELP = [
   'domain statechart SPEC [--mutations FILE] [--view FILE] [--name NAME]',
   'sql validate|verify|observe|handoff [--contract FILE] [--migrations DIR] [--baseline-ref REF]',
   'sql verify [--verifier CMD]            Run the isolated target-engine verifier',
-  'sql observe [--db FILE | --observer-cmd CMD | --observation-file FILE]           Observe the database state read-only before any retry',
+  'sql observe [--db FILE | --observer-cmd CMD | --observation-file FILE] [--since ISO]  Observe the database state read-only before any retry',
   'cloud plan|validate [--unit NAME] [--write-workflow]',
   'cloud preview|verify [--unit NAME] [--ci-run-id ID] [--stage preview|apply]  Import or check signed receipts',
   'cloud observe|verify [--unit NAME] [--observer-cmd CMD | --observation-file FILE]  Observe provider health and drift',
@@ -351,7 +351,7 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
       if (cached) {
         checks.push(...cached.rows);
       } else {
-        const runChecks = async (cwd: string, objectDirs: string[], readOnlyWorktree: boolean) => {
+        const runChecks = async (cwd: string, readOnlyWorktree: boolean) => {
           const checkCopy = () => {
             if (!readOnlyWorktree && !sameInputs(cwd)) {
               throw new ForgeError('VERIFY_INCOMPLETE',2,'Verification copy differs from the fingerprinted worktree or dependencies.');
@@ -359,7 +359,7 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
           };
           for (const command of commands) {
             checkCopy();
-            const res = await runSandboxedCommand(tokenize(command),{cwd,allowedReadDirs:objectDirs,requireOsSandbox:true,isolatedInputs:true,readOnlyWorktree});
+            const res = await runSandboxedCommand(tokenize(command),{cwd,requireOsSandbox:true,isolatedInputs:true,readOnlyWorktree});
             checkCopy();
             const empty = /^(?:#|ℹ) tests 0\s*$/m.test(res.stdout);
             const passed = !res.exitCode && !res.timedOut && !empty && (!run?.exit_predicate?.metric_target ||
@@ -369,9 +369,9 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
           }
         };
         if (process.platform === 'darwin' && lstatSync(join(root,'.git')).isDirectory()) {
-          await runChecks(root, [], true);
+          await runChecks(root, true);
         } else {
-          await inVerificationCopy(root, head, (cwd, dirs) => runChecks(cwd, dirs, false));
+          await inVerificationCopy(root, head, cwd => runChecks(cwd, false));
         }
       }
       if ((!cached || checks.some(row => row.name === 'cloud')) && !sameInputs(root)) throw new ForgeError('VERIFY_INCOMPLETE',2,'Inputs changed during verification.');
@@ -394,6 +394,9 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
       return prior.receipt;
     }
     if (!checked) return save();
+    if (!gateId && !checked.last_failed_gate_id) {
+      return publishAtCurrentEpoch(root, checked.change_id, checked.fencing_token, save);
+    }
     return withChangeLock(root, checked.change_id, () => {
       const current = readState(root, checked.change_id);
       if (current.fencing_token !== checked.fencing_token) throw new ForgeError('WORKFLOW_CHANGED',2,'Verification was superseded by another workflow update.');
@@ -621,14 +624,14 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       return send(validation.diagnostic);
     }
     case 'sql': {
-      const a = argumentsFor(rest, { strings: ['contract', 'migrations', 'baseline-ref', ...(sub === 'verify' ? ['verifier'] : sub === 'observe' ? ['observer', 'observer-cmd', 'db', 'observation-file'] : [])] });
+      const a = argumentsFor(rest, { strings: ['contract', 'migrations', 'baseline-ref', ...(sub === 'verify' ? ['verifier'] : sub === 'observe' ? ['observer', 'observer-cmd', 'db', 'observation-file', 'since'] : [])] });
       const contract = resolve(root, a.get('contract') ?? 'db/sql-contract.yaml');
       const migrations = a.get('migrations') && resolve(root, a.need('migrations'));
       const sql = await import('./packs/sql.ts');
       const opts = { baselineRef: a.get('baseline-ref') };
       if (sub === 'validate') return send(sql.validateSqlContract(contract, migrations, HARNESS, opts).diagnostic);
       if (sub === 'handoff') return send(sql.generateSqlHandoff(contract, migrations, HARNESS, opts));
-      if (sub === 'observe') return send(await sql.observeSqlState(contract, migrations, HARNESS, { ...opts, observerCommand: a.get('observer-cmd') ?? a.get('observer'), db: a.get('db'), observationFile: a.get('observation-file') }));
+      if (sub === 'observe') return send(await sql.observeSqlState(contract, migrations, HARNESS, { ...opts, observerCommand: a.get('observer-cmd') ?? a.get('observer'), db: a.get('db'), minObservedAt: a.get('since'), observationFile: a.get('observation-file') }));
       if (sub !== 'verify') usage('Expected sql validate, verify, observe or handoff');
       return send(await sql.verifySqlMigrations(contract, migrations, HARNESS, { ...opts, verifierCommand: a.get('verifier') }));
     }

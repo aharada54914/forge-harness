@@ -27,7 +27,7 @@ test('connected UNIX sockets authenticate both ends and destroy unauthenticated 
   assert.throws(() => assertSocketPeerUid(invalid), {code:'DAEMON_SOCKET_UNTRUSTED'});
   assert.ok(invalid.destroyed);
   const expected = process.getuid!() + 1;
-  t.mock.method(process, 'getuid', () => expected);
+  t.mock.method(process as NodeJS.Process & {getuid():number}, 'getuid', () => expected);
   assert.throws(() => assertSocketPeerUid(client), {code:'DAEMON_SOCKET_UNTRUSTED'});
   assert.ok(client.destroyed);
 });

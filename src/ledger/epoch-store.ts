@@ -19,6 +19,9 @@ import { ALLOWED_WORKFLOW_TRANSITIONS, evaluateTransition, isAuthorizedToProceed
  *  - Lease lock: mkdir `changes/CHG-NNN/state.lock/` + owner.json, 5 s heartbeat, ttl 30 s.
  *  - Fencing: every commit claims slot `.epochs/epoch-<20 digits>.json` with a single fs.linkSync of a
  *    fully written + fdatasync'ed staging file. No O_EXCL+write fallback exists.
+ *  - Lease tokens: `.epochs/token.seq` is a high-water mark, so every acquisition gets a fencing token above
+ *    every earlier lease and every slot, even when an earlier lease released without committing. Committed
+ *    slots stay contiguous; `next_epoch` names the only slot the lease may claim.
  *  - state.json is a projection of the hash-chained commit slots, repaired only under a fenced lock.
  */
 
@@ -37,6 +40,7 @@ interface OwnerRecord {
   host_id: string;
   nonce: string;
   fencing_token: number;
+  next_epoch: number;
   lease_expires_at: string;
 }
 
@@ -46,6 +50,7 @@ interface CommitSlot {
   owner_nonce: string;
   base_fencing_token: number;
   prev_state_sha256: string;
+  prev_epoch_sha256?: string | null;
   state: Record<string, unknown>;
   runtime?: RuntimeFields;
   prev_runtime_sha256?: string;
@@ -56,6 +61,7 @@ interface EvictedSlot {
   fencing_token: number;
   evicted_nonce: string;
   evicted_by_nonce: string;
+  prev_epoch_sha256?: string | null;
   timestamp: string;
 }
 
@@ -188,6 +194,10 @@ export function assertAtomicHardlinkSupport(dir: string): void {
 /** Publishes a complete, immutable slot with one link(2). Returns false when the slot already exists. */
 function publishSlot(p: LedgerPaths, token: number, record: SlotRecord): boolean {
   assertAtomicHardlinkSupport(p.stagingDir);
+  // Record the upgrade boundary before publishing the first hash-linked slot.
+  if (!fs.existsSync(path.join(p.epochsDir, 'linked-from'))) {
+    atomicReplace(path.join(p.epochsDir, 'linked-from'), String(token));
+  }
   const tmp = path.join(p.stagingDir, `tmp-${randomUUID()}.json`);
   writeAndSync(tmp, canonicalizeJcs(record), fs.fdatasyncSync);
   try {
@@ -323,6 +333,7 @@ const TOMBSTONE_SCHEMA = {
   required: ['kind', 'fencing_token', 'evicted_nonce', 'evicted_by_nonce', 'timestamp'],
   properties: {
     kind: { const: 'evicted' },
+    prev_epoch_sha256: { anyOf: [{type:'null'}, {type:'string',pattern:'^[a-f0-9]{64}$'}] },
     fencing_token: { type: 'integer', minimum: 1 },
     evicted_nonce: { type: 'string', pattern: '^[A-Za-z0-9_-]+$' },
     evicted_by_nonce: { type: 'string', pattern: '^[A-Za-z0-9_-]+$' },
@@ -339,9 +350,21 @@ function loadLedger(p: LedgerPaths) {
   const slots = listSlots(p);
   const evicted = new Set<string>();
   let latest: CommitSlot | undefined;
+  let previous: SlotRecord | undefined;
+  // Slots written before prev_epoch_sha256 existed form a legacy prefix; once linked, every later commit links.
+  const boundary = path.join(p.epochsDir, 'linked-from');
+  const firstLinked = fs.existsSync(boundary) ? Number(fs.readFileSync(boundary, 'utf8')) : undefined;
+  if (firstLinked !== undefined && (!Number.isSafeInteger(firstLinked) || firstLinked < 1)) invalid('invalid epoch link boundary');
+  let linked = false;
   for (const [index, token] of slots.entries()) {
     if (token !== index + 1) invalid(`missing epoch before slot ${token}`);
     const rec = readJson(slotPath(p, token)) as SlotRecord;
+    const prior = previous;
+    previous = rec;
+    if (linked || (firstLinked !== undefined && token >= firstLinked) || (rec && 'prev_epoch_sha256' in rec)) {
+      if (rec?.prev_epoch_sha256 !== (prior ? jcsSha256(prior) : null)) invalid(`invalid predecessor at epoch ${token}`);
+      linked = true;
+    }
     if (rec?.kind === 'evicted') {
       validateTombstone(rec, token);
       if (evicted.has(rec.evicted_nonce)) invalid('duplicate eviction');
@@ -358,7 +381,7 @@ function loadLedger(p: LedgerPaths) {
     decode(rec);
     latest = rec;
   }
-  return { latest, maxSlot: slots.length };
+  return { latest, previous, maxSlot: slots.length };
 }
 
 function assertAppendOnly(prev: Record<string, unknown>, next: Record<string, unknown>): void {
@@ -423,10 +446,10 @@ function serialized<T>(p: LedgerPaths, fn: () => T): T {
   } finally { db.close(); }
 }
 
-function assertLease(p: LedgerPaths, lock: LockHandle, token?: number): void {
+function assertLease(p: LedgerPaths, lock: LockHandle, slot?: number): void {
   const owner = readOwner(p);
   if (!owner || owner.nonce !== lock.nonce || !(Date.parse(owner.lease_expires_at) > Date.now()) ||
-      (token !== undefined && owner.fencing_token !== token)) {
+      (slot !== undefined && owner.next_epoch !== slot)) {
     throw new ForgeError('FENCED_LOCK_LOST', EXIT_CODES.BLOCKED, 'lease expired or owner/generation changed');
   }
 }
@@ -498,12 +521,14 @@ function verifyNewTransition(p: LedgerPaths, next: WorkflowRun, previous?: Commi
   }
 }
 
-function commit(p: LedgerPaths, lock: LockHandle, proposed: WorkflowRun, token: number, prev?: CommitSlot): WorkflowRun {
+function commit(p: LedgerPaths, lock: LockHandle, proposed: WorkflowRun, token: number,
+  predecessor: SlotRecord | undefined, prev?: CommitSlot): WorkflowRun {
   const { state, runtime } = encode({ ...proposed, fencing_token: token });
   if (prev) assertAppendOnly(prev.state, state);
   const slot: CommitSlot = {
     kind: 'commit', fencing_token: token, base_fencing_token: prev?.fencing_token ?? 0,
     prev_state_sha256: prev ? jcsSha256(prev.state) : GENESIS_SHA256,
+    prev_epoch_sha256: predecessor ? jcsSha256(predecessor) : null,
     ...(prev?.runtime ? { prev_runtime_sha256: jcsSha256(prev.runtime) } : {}),
     owner_nonce: lock.nonce, state, runtime,
   };
@@ -513,14 +538,14 @@ function commit(p: LedgerPaths, lock: LockHandle, proposed: WorkflowRun, token: 
   if (!publishSlot(p, token, slot)) invalid(`slot ${token} already occupied`);
   atomicReplace(p.statePath, canonicalizeJcs(state));
   const owner = readOwner(p)!;
-  atomicReplace(p.ownerPath, JSON.stringify({ ...owner, fencing_token: token + 1 }));
+  atomicReplace(p.ownerPath, JSON.stringify({ ...owner, next_epoch: token + 1 }));
   return result;
 }
 
 export function initChangeLedger(repoRoot: string, initial: WorkflowRun): WorkflowRun {
   const p = ledgerPaths(repoRoot, initial.change_id);
   return withChangeLock(repoRoot, initial.change_id, lock => serialized(p, () => {
-    const { maxSlot, latest } = loadLedger(p);
+    const { maxSlot, latest, previous } = loadLedger(p);
     if (latest && !fs.existsSync(p.statePath) && latest.base_fencing_token === 0 &&
         jcsSha256(encode({ ...initial, fencing_token: latest.fencing_token }).state) === jcsSha256(latest.state)) {
       assertLease(p, lock, maxSlot + 1);
@@ -528,18 +553,18 @@ export function initChangeLedger(repoRoot: string, initial: WorkflowRun): Workfl
       return decode(latest);
     }
     if (latest || fs.existsSync(p.statePath)) throw new ForgeError('LEDGER_EXISTS', EXIT_CODES.FAIL, 'ledger already exists');
-    return commit(p, lock, initial, maxSlot + 1);
+    return commit(p, lock, initial, maxSlot + 1, previous);
   }));
 }
 
 export function writeStateAtomic(repoRoot: string, changeId: string, mutator: (current: WorkflowRun) => WorkflowRun): WorkflowRun {
   const p = ledgerPaths(repoRoot, changeId);
   return withChangeLock(repoRoot, changeId, lock => {
-    const { maxSlot, latest } = loadLedger(p);
+    const { maxSlot, latest, previous } = loadLedger(p);
     const base = requireCommit(p, latest);
     const next = mutator(decode(base));
     if (next.change_id !== changeId) invalid('change_id changed');
-    return serialized(p, () => commit(p, lock, next, maxSlot + 1, base));
+    return serialized(p, () => commit(p, lock, next, maxSlot + 1, previous, base));
   });
 }
 
@@ -561,6 +586,24 @@ export function withChangeLock<T>(repoRoot: string, changeId: string, fn: (lock:
     lock.release();
     throw e;
   }
+}
+
+// Publish a synchronous receipt without changing ledger state. The SQLite mutex also
+// serializes lease acquisitions and epoch commits, so the epoch cannot advance during publication.
+export function publishAtCurrentEpoch<T>(root: string, id: string, epoch: number, publish: () => T): T {
+  const paths = ledgerPaths(root, id);
+  const checked = () => {
+    if (readState(root, id).fencing_token !== epoch) {
+      throw new ForgeError('WORKFLOW_CHANGED', 2, 'Verification was superseded by another workflow update.');
+    }
+    return publish();
+  };
+  const idle = serialized(paths, () => fs.existsSync(paths.lockDir) ? undefined : {value: checked()});
+  if (idle) return idle.value;
+  return withChangeLock(root, id, lock => serialized(paths, () => {
+    assertLease(paths, lock);
+    return checked();
+  }));
 }
 
 function readOwner(p: LedgerPaths): OwnerRecord | undefined {
@@ -611,12 +654,38 @@ function observedToken(p: LedgerPaths): number {
   return slots.at(-1) ?? 0;
 }
 
+function tokenSeqPath(p: LedgerPaths): string {
+  return path.join(p.epochsDir, 'token.seq');
+}
+
+function readTokenSeq(p: LedgerPaths): number {
+  let text: string;
+  try {
+    text = fs.readFileSync(tokenSeqPath(p), 'utf8');
+  } catch (e) {
+    if (errCode(e) === 'ENOENT') return 0;
+    throw e;
+  }
+  const value = Number(text);
+  if (!/^[0-9]+$/.test(text) || !Number.isSafeInteger(value)) invalid('malformed lease token sequence');
+  return value;
+}
+
+/** Durably reserves the next lease token before the lease exists. Call only under `serialized`. */
+function reserveLeaseToken(p: LedgerPaths): number {
+  const token = Math.max(readTokenSeq(p), observedToken(p)) + 1;
+  if (!Number.isSafeInteger(token)) invalid('lease token sequence exhausted');
+  atomicReplace(tokenSeqPath(p), String(token));
+  return token;
+}
+
 /** Recovery holder claims the next slot as a tombstone so the evicted owner can never commit again. */
 function writeEvictionTombstone(p: LedgerPaths, evictedNonce: string, byNonce: string): void {
   for (let m = observedToken(p); ; m++) {
     const tombstone: EvictedSlot = {
       kind: 'evicted',
       fencing_token: m + 1,
+      prev_epoch_sha256: m ? jcsSha256(readJson(slotPath(p, m))) : null,
       timestamp: new Date().toISOString(),
       evicted_nonce: evictedNonce,
       evicted_by_nonce: byNonce,
@@ -680,7 +749,7 @@ export function acquireLock(repoRoot: string, changeId: string, ttlMs: number = 
   const lease = (): OwnerRecord => ({
     pid: process.pid,
     start_time: new Date(PROCESS_START_MS).toISOString(),
-    host_id: os.hostname(), nonce, fencing_token: observedToken(p) + 1,
+    host_id: os.hostname(), nonce, fencing_token: reserveLeaseToken(p), next_epoch: observedToken(p) + 1,
     lease_expires_at: new Date(Date.now() + ttlMs).toISOString(),
   });
   let delay = 10;
