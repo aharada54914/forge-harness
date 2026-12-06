@@ -88,6 +88,16 @@ export function stagePeerRuntime(): PeerRuntime | undefined {
   } catch (error) { rmSync(dir, {recursive:true,force:true}); throw error; }
 }
 
+export function nativeSeatbeltStatus(): number {
+  const dir = runtimeDirectory();
+  if (!process.permission) {
+    if (dir === install && !existsSync(join(dir, addon))) ensurePeerCredentialBinaries();
+    return load(nativeFile(dir, addon)).seatbeltActive();
+  }
+  const probe = spawnSync(nativeFile(dir, checker), ['--seatbelt'], {stdio:'ignore', timeout:2000});
+  return probe.status === 0 ? 1 : probe.status === 1 ? 0 : -1;
+}
+
 let peerUid: ((fd: number) => number) | undefined;
 
 /** Authenticate this connection before consuming or sending its first frame. */

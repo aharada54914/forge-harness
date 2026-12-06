@@ -212,7 +212,7 @@ function targetPath(raw: string, ctx: GuardContext): string {
     if (segment === '..') { current = path.dirname(current); continue; }
     current = path.join(current, segment);
     const entry = fs.lstatSync(current, { throwIfNoEntry: false });
-    if (entry?.isSymbolicLink()) current = fs.realpathSync.native(current);
+    if (entry && (process.platform === 'win32' || entry.isSymbolicLink())) current = fs.realpathSync.native(current);
   }
   return current;
 }
@@ -860,10 +860,12 @@ function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation 
     throw new Error('Unbalanced command quotes');
   // A leading `cd DIR &&` scopes the rest of the command (it runs only if the change succeeded), so
   // relative paths resolve from DIR. A `;` separator would run the rest from the original directory.
-  const leadingCd = /^\s*(?:cd|chdir|set-location|pushd|push-location)\s+("[^"$`]+"|'[^']+'|[^\s;&|"'$`~%*?]+)\s*&&\s*(\S[\s\S]*)$/i.exec(command);
+  const leadingCd = /^\s*(?:cd|chdir|set-location|pushd|push-location)\s+("[^"$`]+"|'[^']+'|(?!~)[^\s;&|"'$`%*?]+)\s*&&\s*(\S[\s\S]*)$/i.exec(command);
   if (leadingCd) {
     if (depth >= MAX_DECODE_DEPTH) throw new Error('Excessive nested commands');
     const dir = fs.realpathSync.native(targetPath(leadingCd[1].replace(/^["']|["']$/g, ''), ctx));
+    const rel = path.relative(fs.realpathSync.native(ctx.cwd), dir);
+    if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('Working directory outside project');
     if (!fs.statSync(dir).isDirectory()) throw new Error('Invalid working directory');
     return checkCommand(leadingCd[2], { ...ctx, toolCwd: dir }, depth + 1);
   }

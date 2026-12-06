@@ -7,6 +7,18 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <dlfcn.h>
+static int forge_seatbelt_active(void) {
+    void *lib = dlopen("/usr/lib/libsandbox.1.dylib", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) return -1;
+    int (*check)(pid_t, const char *, int) = dlsym(lib, "sandbox_check");
+    int result = check ? check(getpid(), NULL, 0) : -1;
+    dlclose(lib);
+    return result == 0 || result == 1 ? result : -1;
+}
+#endif
+
 /* A connected AF_UNIX socket is required even on systems where other descriptors
    can report an anonymous or invalid peer. Never convert an error to uid 0. */
 static int64_t forge_peer_uid(int fd) {

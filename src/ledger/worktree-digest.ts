@@ -161,7 +161,7 @@ export function computeDependencyDigest(repoRoot: string): string {
 const verificationMetadata = new Map<string,string>();
 export async function withVerificationMetadata<T>(cwd: string, dir: string, fn: (cwd: string) => Promise<T>) {
   const root = fs.realpathSync.native(cwd);
-  verificationMetadata.set(root,dir);
+  verificationMetadata.set(root,fs.realpathSync.native(dir));
   try { return await fn(root); } finally { verificationMetadata.delete(root); }
 }
 
@@ -177,7 +177,7 @@ export function worktreeFingerprint(cwd: string, includeDependencies = false) {
     root:copy, dir:privateDir, linked:false,
     head:() => execFileSync('git',['--git-dir',privateDir,'--work-tree',copy,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),
   } : gitWorktree(copy);
-  const indexPath = linked ? execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim() : path.join(dir, 'index');
+  const indexPath = linked ? path.resolve(execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim()) : path.join(dir, 'index');
   const indexHash = () => {
     const stat = fs.lstatSync(indexPath, {bigint:true, throwIfNoEntry:false});
     if (!stat) return 'absent';

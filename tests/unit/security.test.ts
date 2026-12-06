@@ -83,7 +83,9 @@ test('Seatbelt shuts down a background daemon before removing its scratch', {ski
   assert.equal(existsSync(join(cwd,'.forge/run/socket.path')),false);
 });
 
-test('nested Seatbelt retains outer file masks, denied writes and disabled IP loopback', {skip:process.platform !== 'darwin'}, async t => {
+test('nested sandboxes retain outer file masks, denied writes and disabled IP loopback', {
+  skip:process.platform !== 'darwin' && !(process.platform === 'linux' && existsSync('/usr/bin/bwrap')),
+}, async t => {
   const root = tempRepo(t);
   put(root, '.forge/cache/private', 'synthetic runtime input');
   put(root, 'nested.mjs', [
