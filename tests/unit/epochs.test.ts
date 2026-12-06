@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { acquireLock, initChangeLedger, readState, repairProjectionUnderLock, writeStateAtomic } from '../../src/ledger/epoch-store.ts';
+import { acquireLock, initChangeLedger, publishAtCurrentEpoch, readState, repairProjectionUnderLock, writeStateAtomic } from '../../src/ledger/epoch-store.ts';
 import { date, runFixture, sha, tempRepo } from './fixtures.ts';
 
 const ledger = new URL('../../src/ledger/epoch-store.ts', import.meta.url).href;
@@ -75,6 +75,36 @@ for (const stage of ['before link','after link']) {
     assert.equal(writeStateAtomic(root,id,r => r).fencing_token,expected+2);
   });
 }
+test('receipt publication checks the epoch without consuming an idle lease token', t => {
+  const {root} = setup(t);
+  const sequence = join(root, 'changes', id, '.epochs', 'token.seq');
+  const before = readFileSync(sequence, 'utf8');
+  assert.equal(publishAtCurrentEpoch(root, id, 1, () => 'saved'), 'saved');
+  assert.equal(readFileSync(sequence, 'utf8'), before);
+  const lock = acquireLock(root, id);
+  try {
+    writeStateAtomic(root, id, run => run);
+    assert.throws(() => publishAtCurrentEpoch(root, id, 1, () => assert.fail()), {code:'WORKFLOW_CHANGED'});
+    assert.equal(publishAtCurrentEpoch(root, id, 2, () => 'saved'), 'saved');
+  } finally { lock.release(); }
+});
+
+test('new ledgers require the genesis link and existing ledgers upgrade at the next publication', t => {
+  const {root, slot} = setup(t);
+  const genesis = JSON.parse(readFileSync(slot(1), 'utf8'));
+  assert.equal(genesis.prev_epoch_sha256, null);
+  delete genesis.prev_epoch_sha256;
+  writeFileSync(slot(1), JSON.stringify(genesis));
+  assert.throws(() => readState(root,id), {code:'EPOCH_CHAIN_BROKEN'});
+  unlinkSync(join(root, 'changes', id, '.epochs', 'linked-from'));
+  assert.equal(readState(root,id).fencing_token, 1);
+  writeStateAtomic(root,id,r => r);
+  const next = JSON.parse(readFileSync(slot(2), 'utf8'));
+  assert.equal(typeof next.prev_epoch_sha256, 'string');
+  writeFileSync(slot(1), JSON.stringify({...genesis, owner_nonce:'different-owner'}));
+  assert.throws(() => readState(root,id), {code:'EPOCH_CHAIN_BROKEN'});
+});
+
 test('chain validation rejects previous hash tampering and a non-contiguous fencing token', t => {
   const {root, slot} = setup(t);
   writeStateAtomic(root,id,r => r);

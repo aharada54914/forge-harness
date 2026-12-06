@@ -98,8 +98,8 @@ process.stdin.on('data', chunk => input += chunk).on('end', () => {
   const telemetry = mode === 'history-only' ? {applied} : {active_queries: [], open_transactions: [], blocking_locks: [],
     invalid_indexes: [], partial_ddl_detected: false, applied_migrations: applied, schema_objects: [{name: 'invoices', type: 'table'}]};
   console.log(JSON.stringify({input_sha256: request.input_sha256, database_id: request.database_id, migrations_sha256: request.migrations_sha256,
-    engine: request.engine, lock_timeout_ms: request.lock_timeout_ms, statement_timeout_ms: request.statement_timeout_ms,
-    observed_at: new Date(Date.now() - (mode === 'replay' ? 30_000 : 0)).toISOString(), ...telemetry}));
+    engine: request.engine, execution_limits: request.execution_limits,
+    observed_at: new Date(Date.now() + (mode === 'replay' ? -30_000 : mode === 'future' ? 500 : 0)).toISOString(), ...telemetry}));
 });
 `);
   git('add', '-A'); git('commit', '-qm', 'Invoices');
@@ -118,21 +118,23 @@ process.stdin.on('data', chunk => input += chunk).on('end', () => {
   assert.ok(drift.diagnostic.findings.some((f: {code: string}) => f.code === 'SQL_STATE_DRIFT'));
   assert.equal(observe('garbled', 3).observation.db_state, 'UNKNOWN');
   assert.equal(observe('history-only', 3).observation.db_state, 'UNKNOWN');
+  assert.equal(observe('future', 3).observation.db_state, 'UNKNOWN');
   assert.ok(observe('replay', 3).diagnostic.findings.some((f: {code: string}) => f.code === 'SQL_STATE_UNKNOWN'));
   assert.equal(forge(['sql', 'observe', '--observer-cmd', 'node observer.mjs synced'], 0).observation.db_state, 'IN_SYNC');
 
   const migrations = ['db/migrations/001.sql', 'db/migrations/002.sql'].map(path =>
     ({path, sha256:createHash('sha256').update(readFileSync(join(root,path))).digest('hex')}));
-  const {statement_timeout_ms, lock_timeout_ms} = contract.execution_limits;
-  const input_sha256 = jcsSha256({schema:'forge-sql-observe/v1', statement_timeout_ms, lock_timeout_ms, engine:contract.engine, database_id:contract.database_id,
+  const execution_limits = contract.execution_limits;
+  const input_sha256 = jcsSha256({schema:'forge-sql-observe/v1', execution_limits, engine:contract.engine, database_id:contract.database_id,
     migrations, migrations_sha256:jcsSha256(migrations)});
-  const snapshot = {input_sha256, statement_timeout_ms, lock_timeout_ms, engine:contract.engine, database_id: contract.database_id, migrations_sha256:jcsSha256(migrations),
+  const snapshot = {input_sha256, execution_limits, engine:contract.engine, database_id: contract.database_id, migrations_sha256:jcsSha256(migrations),
     observed_at:new Date().toISOString(), active_queries: [], open_transactions: [], blocking_locks: [], invalid_indexes: [],
     schema_objects: [{name: 'invoices', type: 'table'}], applied_migrations: ['db/migrations/001.sql'], partial_ddl_detected: false};
   for (const hazard of [...Object.keys(snapshot).map(key => ({[key]:undefined})), {database_id:'another-db'},
     {engine:'postgresql'}, {engine:{...contract.engine, family:'mysql'}}, {engine:{family:'postgresql'}},
     {engine:{...contract.engine, version:'0.1'}}, {engine:{...contract.engine, collation:'other'}},
-    {lock_timeout_ms:lock_timeout_ms+1}, {statement_timeout_ms:statement_timeout_ms+1},
+    ...Object.keys(execution_limits).flatMap(key => [
+      {execution_limits:{...execution_limits,[key]:undefined}}, {execution_limits:{...execution_limits,[key]:'wrong'}}]),
     {observed_at:new Date(Date.now()-310_000).toISOString()}, {observed_at:new Date(Date.now()+60_000).toISOString()},
     {input_sha256:'0'.repeat(64)}, {migrations_sha256:'0'.repeat(64)}, {observed_at:'2025-02-30T00:00:00Z'}, {partial_ddl_detected: true}, {blocking_locks: ['waiting']}, {invalid_indexes: ['invalid']}]) {
     put(root, 'telemetry.json', {...snapshot, ...hazard});
@@ -168,6 +170,8 @@ console.log(JSON.stringify({...request, environment: mode === 'wrong' ? 'prod' :
   ...(mode === 'no-preview' && {preview_sha256:undefined}),
   ...(mode === 'wrong-source' && {source_revision:'0'.repeat(40)}),
   ...(mode === 'wrong-resource' && {provider_resource_id:'other'}),
+  ...(mode === 'extra-resource' && {provider_resource_ids:[...request.provider_resource_ids,'extra']}),
+  ...(mode === 'duplicate-resource' && {provider_resource_ids:[...request.provider_resource_ids, request.provider_resource_ids[0]]}),
   ...(mode === 'partial-resource-set' && {provider_resource_ids:request.provider_resource_ids.slice(1)}),
   ...(mode === 'no-resource-set' && {provider_resource_ids:undefined}),
   stack_status: 'UPDATE_COMPLETE', in_progress_operations: mode === 'busy' ? ['updating'] : [],
@@ -176,7 +180,7 @@ console.log(JSON.stringify({...request, environment: mode === 'wrong' ? 'prod' :
   const head = git('rev-parse', 'HEAD');
   const sha = (body: string | Buffer) => createHash('sha256').update(body).digest('hex');
   const directory = '.forge/evidence/cloud/' + intent.unit_id + '/';
-  const record = (receipt: { receipt_kind: string }) => {
+  const record = (receipt: { receipt_kind: string; [field:string]: unknown }) => {
     const body = JSON.stringify(receipt) + '\n';
     put(root, directory + receipt.receipt_kind + '-' + sha(body) + '.json', body);
     put(root, directory + 'latest.json', body);
@@ -267,6 +271,8 @@ process.exit(JSON.parse(fs.readFileSync(${JSON.stringify(signatures)})).includes
     provider_resource_ids:['physical-db-a','physical-bucket-b'], completed_at:new Date(Date.now()-15_000).toISOString(),
     predecessor_receipt_sha256s:[previewDigest], applied_at:new Date(Date.now()-30_000).toISOString(), issued_at:new Date(Date.now()-10_000).toISOString()};
   for (const invalid of [{provider_resource_id:preview.provider_change_ref}, {provider_resource_ids:[]}, {provider_resource_ids:[' ']},
+    {provider_resource_ids:[...applied.provider_resource_ids,preview.provider_change_ref]},
+    {provider_resource_ids:[...applied.provider_resource_ids,applied.provider_resource_ids[0]]},
     {completed_at:new Date(Date.parse(applied.applied_at)-1).toISOString()}, {completed_at:undefined}]) {
     allow(attestedHash,previewDigest,record({...applied,...invalid}));
     assert.equal(observe('steady',3).diagnostic.status,'UNKNOWN');
@@ -277,7 +283,7 @@ process.exit(JSON.parse(fs.readFileSync(${JSON.stringify(signatures)})).includes
   assert.equal(observe('steady',3).diagnostic.status,'UNKNOWN');
   allow(attestedHash,previewDigest,appliedHash);
   assert.equal(observe('steady',0).observations[0].state,'IN_SYNC');
-  for (const mode of ['no-preview','stale','future','during-deploy','wrong-source','wrong-resource','partial-resource-set','no-resource-set','busy','wrong']) {
+  for (const mode of ['no-preview','stale','future','during-deploy','wrong-source','wrong-resource','partial-resource-set','extra-resource','duplicate-resource','no-resource-set','busy','wrong']) {
     assert.equal(observe(mode,3).diagnostic.status,'UNKNOWN');
     assert.equal(observe(mode,1,'verify').diagnostic.status,'FAIL');
   }

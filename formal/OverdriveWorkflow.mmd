@@ -1,0 +1,15 @@
+stateDiagram-v2
+    [*] --> Scoping
+    Scoping --> Approved : spec review
+    Approved --> Implementing
+    Implementing --> Checking
+    Checking --> Gate
+    Gate --> Ready
+    Ready --> Delivered : evidence current and door clear
+    Ready --> Ready : irreversible operation pauses at READY_TO_SHIP
+    Checking --> Blocked : evidence or authority requires recovery
+    Blocked --> Checking : unblock and reverify
+    [*] --> Expedited : tier 2 hotfix lane
+    Expedited --> Reconciled : reconcile and verify
+    Delivered --> [*]
+    Reconciled --> [*]

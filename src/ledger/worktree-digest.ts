@@ -81,7 +81,19 @@ function fingerprintTarget(root: string, rel: string, result: Rows) {
   } else throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY', EXIT_CODES.BLOCKED, rel);
 }
 
-function scanTree(root: string, dir: string, prefix: string, work?: Rows, deps?: Rows, insideModules = false) {
+type ObservedInputs = Map<string, {stat: FileStamp; target?: string}>;
+
+function unchangedInputs(inputs: ObservedInputs) {
+  for (const [file, {stat,target}] of inputs) {
+    const now = fs.lstatSync(file,{bigint:true,throwIfNoEntry:false});
+    if (!now || now.dev !== stat.dev || now.ino !== stat.ino || now.mode !== stat.mode ||
+        now.size !== stat.size || now.ctimeNs !== stat.ctimeNs || now.mtimeNs !== stat.mtimeNs ||
+        target !== undefined && fs.realpathSync.native(file) !== target) return false;
+  }
+  return true;
+}
+
+function scanTree(root: string, dir: string, prefix: string, work?: Rows, deps?: Rows, insideModules = false, observed?: ObservedInputs) {
   for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
     const rel = prefix + entry.name;
     if (excludedWorktreeInput(rel)) continue;
@@ -94,23 +106,27 @@ function scanTree(root: string, dir: string, prefix: string, work?: Rows, deps?:
       throw new ForgeError('EXTERNAL_DEPENDENCY_DIRECTORY', EXIT_CODES.BLOCKED, rel);
     }
     if (entry.isDirectory()) {
+      const stat = fs.lstatSync(file,{bigint:true});
+      observed?.set(file,{stat});
       if (workRows || depRows) {
-        const row = JSON.stringify([rel, 'directory', fs.lstatSync(file).mode & 0o777]);
+        const row = JSON.stringify([rel, 'directory', Number(stat.mode & 0o777n)]);
         workRows?.entries.push(row);
         depRows?.entries.push(row);
       }
-      scanTree(root, file, rel + '/', workRows, deps, modules);
+      scanTree(root, file, rel + '/', workRows, deps, modules, observed);
       continue;
     }
     if (!workRows && !depRows) continue;
     let row: string;
     if (entry.isSymbolicLink()) {
       const target = inputSymlinkTarget(root, rel);
+      observed?.set(file,{stat:fs.lstatSync(file,{bigint:true}),target:path.join(root,target)});
       row = JSON.stringify([rel, 'link', target]);
       if (workRows) fingerprintTarget(root, target, workRows);
       if (depRows) fingerprintTarget(root, target, depRows);
     } else if (entry.isFile()) {
       const stat = fs.lstatSync(file, {bigint:true});
+      observed?.set(file,{stat});
       row = JSON.stringify([rel, Number(stat.mode & 0o777n), contentHash(file, stat, depRows ? dependencyHashes : fileHashes)]);
     } else throw new ForgeError('UNSUPPORTED_WORKTREE_ENTRY', EXIT_CODES.BLOCKED, rel);
     workRows?.entries.push(row);
@@ -122,7 +138,7 @@ const hashRows = (result: Rows) => sha256Hex(result.entries.sort().join('\n'));
 
 /** Includes the exact project files available to a mutation trial, excluding Git metadata. */
 export function computeInputContentDigests(repoRoot: string) {
-  const root = fs.realpathSync(repoRoot);
+  const root = fs.realpathSync.native(repoRoot);
   const work = rows(), deps = rows();
   scanTree(root, root, '', work, deps);
   return {worktree:hashRows(work), dependencies:hashRows(deps)};
@@ -131,13 +147,31 @@ export function computeInputContentDigests(repoRoot: string) {
 /** Installed dependencies and workspace lockfiles bind the execution environment of a proof. */
 export function computeDependencyDigest(repoRoot: string): string {
   const deps = rows();
-  const root = fs.realpathSync(repoRoot);
+  const root = fs.realpathSync.native(repoRoot);
   scanTree(root, root, '', undefined, deps);
   return hashRows(deps);
 }
 
+// Only the parent verifier can associate a private checkout with its sibling Git directory.
+const verificationMetadata = new Map<string,string>();
+export async function withVerificationMetadata<T>(cwd: string, dir: string, fn: (cwd: string) => Promise<T>) {
+  const root = fs.realpathSync.native(cwd);
+  verificationMetadata.set(root,dir);
+  try { return await fn(root); } finally { verificationMetadata.delete(root); }
+}
+
+// Keep only the current project and installation. Recheck every file and directory
+// synchronously, including directory membership and the resolution of symbolic links.
+type Fingerprint = {head:string; digest:string; dependencyDigest:string | undefined};
+const snapshots = new Map<string,{index:string; result:Fingerprint; inputs:ObservedInputs}>();
+
 export function worktreeFingerprint(cwd: string, includeDependencies = false) {
-  const {root,dir,linked,head} = gitWorktree(cwd);
+  const copy = fs.realpathSync.native(cwd);
+  const privateDir = verificationMetadata.get(copy);
+  const {root,dir,linked,head} = privateDir ? {
+    root:copy, dir:privateDir, linked:false,
+    head:() => execFileSync('git',['--git-dir',privateDir,'--work-tree',copy,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),
+  } : gitWorktree(copy);
   const indexPath = linked ? execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim() : path.join(dir, 'index');
   const indexHash = () => {
     const stat = fs.lstatSync(indexPath, {bigint:true, throwIfNoEntry:false});
@@ -149,11 +183,20 @@ export function worktreeFingerprint(cwd: string, includeDependencies = false) {
   };
   for (let attempt = 0; attempt < 2; attempt++) {
     const headSha = head(), index = indexHash();
+    const prior = includeDependencies && snapshots.get(root);
+    if (prior && prior.result.head === headSha && prior.index === index && unchangedInputs(prior.inputs) &&
+        headSha === head() && index === indexHash()) return {...prior.result};
     const work = rows(), deps = includeDependencies ? rows() : undefined;
-    scanTree(root, root, '', work, deps);
-    if (headSha === head() && index === indexHash()) {
-      return {head:headSha, digest:sha256Hex([headSha,index,...work.entries.sort()].join('\n')),
+    const observed: ObservedInputs | undefined = includeDependencies ? new Map([[root,{stat:fs.lstatSync(root,{bigint:true})}]]) : undefined;
+    scanTree(root, root, '', work, deps, false, observed);
+    if (headSha === head() && index === indexHash() && (!observed || unchangedInputs(observed))) {
+      const result = {head:headSha, digest:sha256Hex([headSha,index,...work.entries.sort()].join('\n')),
         dependencyDigest:deps && hashRows(deps)};
+      if (observed) {
+        if (!snapshots.has(root) && snapshots.size >= 2) snapshots.delete(snapshots.keys().next().value!);
+        snapshots.set(root,{index,result,inputs:observed});
+      }
+      return {...result};
     }
   }
   throw new ForgeError('WORKTREE_INDEX_CHANGED', EXIT_CODES.BLOCKED, 'Git HEAD or index changed during both scans');

@@ -84,7 +84,7 @@ function requireHead(root: string) {
 }
 
 function requireIsolation(root: string) {
-  const result = runIsolationPreflight(root);
+  const result = runIsolationPreflight(root,process.env,true);
   if (!result.ok) throw new ForgeError(result.code ?? 'ISOLATION_FAILED', 2, result.issues.join('\n'));
 }
 

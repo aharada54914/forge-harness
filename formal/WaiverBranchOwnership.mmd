@@ -1,0 +1,7 @@
+stateDiagram-v2
+    [*] --> Review
+    Review --> Denied : claimed base differs from merge base
+    Review --> Denied : reviewer absent from base CODEOWNERS
+    Review --> Approved : signed base designates reviewer
+    Approved --> [*]
+    Denied --> [*]

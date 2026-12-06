@@ -1,11 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { GUARDED_TOOLS, verifyHookRegistration } from '../hostgen/sync.ts';
 import { activeWaiver, executableCode, isScannableSource, scanAntiAlibi } from './anti-alibi.ts';
 export { scanAntiAlibi } from './anti-alibi.ts';
 import { parseYaml } from '../packs/yaml.ts';
 import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { parseEnv } from 'node:util';
+import { safeEnv, seatbeltActive } from '../packs/support.ts';
 import * as path from 'node:path';
 import type { HookEvalResult, HostId } from '../contracts.ts';
 
@@ -1063,7 +1066,18 @@ function asciiJson(value: unknown): string {
 }
 
 function denyResult(host: HostId, detected: HostId, v: Violation): HookEvalResult {
-  const reason = `${v.code}: ${v.detail}. ${v.remediation}`.slice(0, 1000);
+  const detail = `${v.code}: ${v.detail}. ${v.remediation}`;
+  let reason = detail.slice(0, 1000);
+  if (host === 'antigravity') {
+    let remaining = 512 - asciiJson({ decision: 'deny', reason: '' }).length - 1;
+    reason = '';
+    for (const character of detail) {
+      const bytes = asciiJson(character).length - 2;
+      if (bytes > remaining) break;
+      reason += character;
+      remaining -= bytes;
+    }
+  }
   const base = { allowed: false, reason, code: v.code, detectedHost: detected, stderr: `${reason}\n` };
   switch (host) {
     case 'antigravity':
@@ -1253,9 +1267,109 @@ const CREDENTIAL_CHECKS: ReadonlyArray<[string, (v: string) => boolean]> = [
   ['AWS_PROFILE', (v) => v.trim() !== '' && v.trim() !== 'forge-ro'],
 ];
 
+function kernelDenied(error: unknown, write = false): boolean {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  return code === 'EACCES' || code === 'EPERM' || (write && code === 'EROFS');
+}
+
+function writeDenied(file: string): boolean {
+  let fd: number;
+  try { fd = fs.openSync(file, 'wx', 0o600); }
+  catch (error) { return kernelDenied(error, true); }
+  try { fs.closeSync(fd); }
+  finally { fs.unlinkSync(file); }
+  return false;
+}
+
+function inheritedSeatbeltBoundary(cwd: string, secret: string): boolean {
+  const hooks = path.join(cwd, '.forge', 'hooks');
+  const parent = fs.statSync(hooks, {throwIfNoEntry:false})?.isDirectory() ? hooks : cwd;
+  if (!writeDenied(path.join(parent, '.seatbelt-probe-' + randomUUID()))) return false;
+  try { fs.readFileSync(secret); return false; }
+  catch (error) { if (!kernelDenied(error)) return false; }
+  return writeDenied(path.join('/private/tmp', 'forge-unscoped-probe-' + randomUUID()));
+}
+
+function brokerSeatbeltBoundary(outer: string, target: string, secret: string, env: NodeJS.ProcessEnv, broker: string): boolean {
+  const control = path.join(outer, 'control'), blocked = path.join(target, 'probe');
+  const script = [
+    'const {runSandboxedCommand} = await import(process.argv[1]);',
+    'const [cwd, target, control, blocked, secret] = process.argv.slice(2);',
+    'const run = argv => runSandboxedCommand(argv, {cwd, denyWriteDirs:[target], requireOsSandbox:true, timeoutMs:5000});',
+    'const allowed = await run(["/usr/bin/touch", control]);',
+    'const write = await run(["/usr/bin/touch", blocked]);',
+    'const read = await run(["/usr/bin/wc", "-c", secret]);',
+    'const denied = r => !r.timedOut && r.exitCode === 1 && /Operation not permitted|Permission denied/i.test(r.stderr);',
+    'process.exitCode = !allowed.timedOut && allowed.exitCode === 0 && denied(write) && denied(read) ? 0 : 1;',
+  ].join('\n');
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script,
+    new URL('../packs/support.ts', import.meta.url).href, outer, target, control, blocked, secret], {
+    cwd:outer, env:{...safeEnv(outer), LC_ALL:'C', FORGE_SANDBOX_BROKER_SOCK:broker,
+      FORGE_OS_SANDBOX_ACTIVE:env.FORGE_OS_SANDBOX_ACTIVE ?? process.env.FORGE_OS_SANDBOX_ACTIVE,
+      FORGE_PEER_RUNTIME:env.FORGE_PEER_RUNTIME ?? process.env.FORGE_PEER_RUNTIME}, timeout:20000, stdio:'ignore',
+  });
+  return child.status === 0 && fs.existsSync(control) && !fs.existsSync(blocked);
+}
+
+function kernelBoundaryAvailable(cwd: string, env: NodeJS.ProcessEnv): boolean {
+  const outer = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(),'forge-boundary-')));
+  try {
+    const target = path.join(outer,'protected');
+    fs.mkdirSync(target);
+    if (process.platform === 'darwin' && seatbeltActive()) {
+      const secret = path.join(outer, '.env.seatbelt-probe');
+      fs.writeFileSync(secret, 'synthetic', {flag:'wx', mode:0o600});
+      const broker = env.FORGE_SANDBOX_BROKER_SOCK ?? process.env.FORGE_SANDBOX_BROKER_SOCK;
+      return broker !== undefined ? brokerSeatbeltBoundary(outer, target, secret, env, broker)
+        : inheritedSeatbeltBoundary(cwd, secret);
+    }
+    const blocked = path.join(target,'probe'), control = path.join(outer,'control');
+    const prefix = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec','-p',
+      '(version 1)(allow default)(deny file-write* (literal ' + JSON.stringify(blocked) + '))'] :
+      process.platform === 'linux' ? ['/usr/bin/bwrap','--unshare-all','--die-with-parent','--ro-bind','/','/',
+        '--bind',outer,outer,'--ro-bind',target,target,'--'] : [];
+    if (!prefix.length) return false;
+    const result = spawnSync(prefix[0],[...prefix.slice(1),'/bin/sh','-c',
+      '/usr/bin/touch "$1" && /usr/bin/touch "$2"', 'probe',control,blocked],
+      {env:{LC_ALL:'C'},encoding:'utf8',timeout:5000});
+    return result.status === 1 && fs.existsSync(control) && !fs.existsSync(blocked) &&
+      /Operation not permitted|Read-only file system|Permission denied/i.test(result.stderr);
+  } finally { fs.rmSync(outer,{recursive:true,force:true}); }
+}
+
+function inspectEnvironmentFiles(cwd: string, issues: string[]) {
+  function scan(dir: string) {
+    for (const entry of fs.readdirSync(dir,{withFileTypes:true})) {
+      if (entry.name === '.git') continue;
+      const file = path.join(dir,entry.name);
+      const rel = path.relative(cwd,file);
+      if (entry.isDirectory()) { scan(file); continue; }
+      if (!entry.name.startsWith('.env')) continue;
+      if (!entry.isFile()) {
+        issues.push('UNISOLATED_LIVE_CREDENTIALS: cannot inspect environment file ' + rel);
+        continue;
+      }
+      let fd: number | undefined;
+      try {
+        fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        const stat = fs.fstatSync(fd);
+        if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error();
+        const vars = parseEnv(fs.readFileSync(fd,'utf8'));
+        for (const [name,live] of CREDENTIAL_CHECKS) {
+          const value = vars[name];
+          if (value !== undefined && live(value)) issues.push('UNISOLATED_LIVE_CREDENTIALS: ' + name + ' in ' + rel);
+        }
+      } catch { issues.push('UNISOLATED_LIVE_CREDENTIALS: cannot inspect environment file ' + rel); }
+      finally { if (fd !== undefined) fs.closeSync(fd); }
+    }
+  }
+  scan(cwd);
+}
+
 export function runIsolationPreflight(
   cwd: string,
   env: NodeJS.ProcessEnv = process.env,
+  autonomous = false,
 ): { ok: boolean; code?: string; issues: string[] } {
   const issues: string[] = [];
 
@@ -1282,9 +1396,11 @@ export function runIsolationPreflight(
   } else if (fs.existsSync(path.join(cwd, '.git')) || tracked.error) {
     issues.push('ISOLATION_CHECK_INCOMPLETE: cannot inspect the Git index');
   }
-  if (issues.some(i => i.includes('in process environment'))) {
-    for (const file of fs.readdirSync(cwd).filter(name => name.startsWith('.env')))
-      issues.push('UNISOLATED_LIVE_CREDENTIALS: environment file present with active credentials: ' + file);
+  try { inspectEnvironmentFiles(cwd,issues); }
+  catch { issues.push('ISOLATION_CHECK_INCOMPLETE: cannot enumerate worktree environment files'); }
+  if (autonomous || active.has('antigravity') || active.has('copilot')) {
+    try { if (!kernelBoundaryAvailable(cwd, env)) throw new Error(); }
+    catch { issues.push('ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed'); }
   }
 
   return { ok: issues.length === 0, code: issues[0]?.split(':')[0], issues };

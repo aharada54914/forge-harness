@@ -4,9 +4,9 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSy
 import { join } from 'node:path';
 import test from 'node:test';
 import { runSandboxedCommand } from '../../src/packs/support.ts';
-import { verifiedCalibration } from '../../src/ledger/gate-calibration.ts';
+import { calibrationReceipt, verifiedCalibration } from '../../src/ledger/gate-calibration.ts';
 import { computeDependencyDigest } from '../../src/ledger/worktree-digest.ts';
-import { put, tempRepo } from './fixtures.ts';
+import { calibrationHarness, put, tempRepo } from './fixtures.ts';
 
 const harness = join(import.meta.dirname, '../..');
 const pricing = "export function lineCents(unitCents, quantity) {\n  if (!Number.isSafeInteger(quantity) || quantity < 1) throw new RangeError('Invalid quantity');\n  return unitCents * quantity;\n}\n";
@@ -19,6 +19,7 @@ const catalog = [
 ];
 
 test('verify needs the project catalog calibration and invalidates calibration when execution inputs change', {skip: process.platform !== 'darwin'}, t => {
+  const harness = calibrationHarness(t);
   const root = tempRepo(t);
   const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', ...args]);
   const forge = (args: string[], expected = 0) => {
@@ -68,7 +69,17 @@ test('verify needs the project catalog calibration and invalidates calibration w
     assert.equal(verifiedCalibration(root,harness,[uncalibrated]), undefined, uncalibrated);
   }
   assert.equal(verifiedCalibration(root,harness,['node --test tests/pricing.test.mjs'])?.commands.get('node --test tests/pricing.test.mjs'), 'pricing');
-  const fresh = verify();
+  for (const input of ['src/pure/jcs.ts','.forge/bin/fixture-artifact']) {
+    const file = join(harness,input);
+    const original = existsSync(file) ? readFileSync(file) : undefined;
+    mkdirSync(join(harness,'.forge/bin'),{recursive:true});
+    assert.equal(verify().status,'PASS');
+    appendFileSync(file,'\n// changed runtime\n');
+    assert.equal(verify(2).code,'UNCALIBRATED_GATE');
+    if (original) writeFileSync(file,original);
+    else rmSync(file);
+  }
+  const fresh = forge(['verify','--change','CHG-001','--force']);
   assert.equal(fresh.checks.find((c: {name: string}) => c.name === 'test').gate_id,'pricing');
   assert.equal(fresh.status, 'PASS');
   assert.equal(fresh.cached_test_execution, false);
@@ -133,6 +144,7 @@ test('in-place Seatbelt reads exactly fingerprinted cache and linked workspace i
 
 test('native acceptance commands kill their own semantic mutants and reject unrelated errors', {skip: process.platform !== 'darwin' && !existsSync('/usr/bin/bwrap')}, t => {
   const root = tempRepo(t);
+  const harness = calibrationHarness(t);
   const python = 'python3 check.py';
   const shell = 'sh check.sh';
   put(root, 'total.sql', 'SELECT 3 * 5;\n');
@@ -205,4 +217,27 @@ test('read-only verification can run a mutation catalog without creating reposit
   const unrelated = spawnSync(process.execPath,[runner,'--root',root],{encoding:'utf8'});
   assert.notEqual(unrelated.status,0);
   assert.match(unrelated.stderr,/Unproven mutant/);
+});
+
+test('external calibration binds transitive Harness sources, packages and every native artifact', t => {
+  const project = tempRepo(t), runtime = tempRepo(t);
+  for (const dir of [project,runtime]) execFileSync('git',['-C',dir,'init','-qb','main']);
+  put(project,'src/pricing.mjs',pricing);
+  put(project,'tests/pricing.test.mjs',suite);
+  put(project,'.mutations',catalog.map(row => JSON.stringify(row)).join('\n'));
+  const trials = catalog.map(m => ({id:m.id, classification:m.expected as 'KILLED'|'INVALID_MUTANT',
+    ...(m.check_command && {executed_command:m.check_command}), exit:1, baseline_output_sha256:'1'.repeat(64), mutant_output_sha256:'2'.repeat(64)}));
+  const inputs = ['src/pure/jcs.ts','node_modules/util/index.js','.forge/bin/peer'];
+  for (const input of inputs) put(runtime,input,'original');
+  mkdirSync(join(project,'.forge/evidence'),{recursive:true});
+  put(project,'.forge/evidence/gate-calibration.json',calibrationReceipt(project,trials,runtime));
+  for (const input of inputs) {
+    assert.ok(verifiedCalibration(project,runtime));
+    put(runtime,input,'modified');
+    assert.equal(verifiedCalibration(project,runtime),undefined,input);
+    put(runtime,input,'original');
+  }
+  assert.ok(verifiedCalibration(project,runtime));
+  symlinkSync('peer',join(runtime,'.forge/bin/alias'));
+  assert.equal(verifiedCalibration(project,runtime),undefined);
 });

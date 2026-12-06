@@ -8,14 +8,13 @@ import { sha256Hex } from '../../src/pure/jcs.ts';
 import { runSandboxedCommand } from '../../src/packs/support.ts';
 import { parseYaml } from '../../src/packs/yaml.ts';
 import { validateAgainstSchemaFile } from '../../src/pure/schema-validator.ts';
-import { registerPilotHook } from './codex-profile.ts';
 import { reviewPilotTrail } from './review-trail.ts';
 
-const harness = fileURLToPath(new URL('../../', import.meta.url));
+const sourceHarness = fileURLToPath(new URL('../../', import.meta.url));
 const fixture = join(import.meta.dirname, 'fixture');
 const defaultTarget = '/tmp/forge-pilot-order-app';
 const target = process.argv[2] ?? defaultTarget;
-const reportFile = join(harness, 'reports', 'pilot-trial-report.json');
+const reportFile = join(sourceHarness, 'reports', 'pilot-trial-report.json');
 // Preserve only recognized pilot projects at the conventional destination.
 let previousProject: string | undefined;
 if (!process.argv[2] && lstatSync(defaultTarget, { throwIfNoEntry: false })) {
@@ -39,6 +38,9 @@ if (!process.argv[2] && lstatSync(defaultTarget, { throwIfNoEntry: false })) {
 }
 mkdirSync(target, { mode: 0o700 });
 const root = realpathSync(target);
+// Generated hooks retain a path to their installation. Keep that private installation
+// beside this pilot so the delivered checkout remains usable after profile cleanup.
+const harness = mkdtempSync(root + '.runtime-');
 const home = mkdtempSync(join(tmpdir(), 'forge-pilot-profile-'));
 const profile = join(home, '.codex');
 mkdirSync(profile, { mode: 0o700 });
@@ -83,6 +85,11 @@ function put(path: string, body: string) {
 function git(...args: string[]) { return command('git', args); }
 
 try {
+  // Calibration binds the installation to its Git revision and actual working bytes.
+  command('git',['clone','--quiet','--no-local','--no-checkout','--',sourceHarness,harness]);
+  for (const name of ['bin','src','schemas','skills','agents','native','node_modules','package-lock.json','tests/mutations','examples/pilot-trial/codex-profile.ts','forge-manifest.json','package.json','.mutations']) {
+    cpSync(join(sourceHarness,name), join(harness,name), {recursive:true,verbatimSymlinks:true});
+  }
   const hosts = ['claude-code', 'codex', 'copilot', 'antigravity'];
   const installArgs = ['plugin', 'install', '--only', 'claude,codex,copilot,agy'];
   const dry = forge([...installArgs, '--dry-run']);
@@ -113,6 +120,7 @@ try {
   const files = ['.claude/settings.json', '.codex/hooks.json', '.github/hooks/forge-hooks.json', '.agents/hooks.json'];
   for (const file of files) assert.ok(existsSync(join(root, file)), file);
   report.host_adapters = files;
+  const {registerPilotHook} = await import(join(harness,'examples/pilot-trial/codex-profile.ts'));
   report.codex_trusted_hook = await registerPilotHook(root, profile, env);
   const doctor = forge(['doctor', '--isolation-preflight']);
   assert.equal(doctor.ok,true);
@@ -132,7 +140,7 @@ try {
   assert.equal(forge(['domain', 'validate']).status, 'PASS');
   for (const role of ['domain-reviewer-a','domain-reviewer-b']) {
     const reviewer = await runSandboxedCommand([process.execPath,join(import.meta.dirname,'domain-review.ts'),role], {
-      cwd:root, readOnlyWorktree:true, requireOsSandbox:true, allowedReadDirs:[harness], denyWriteDirs:[root],
+      cwd:root, readOnlyWorktree:true, requireOsSandbox:true, allowedReadDirs:[sourceHarness], denyWriteDirs:[root],
     });
     assert.equal(reviewer.exitCode,0,reviewer.stderr);
     const attestation = JSON.parse(reviewer.stdout);
@@ -179,10 +187,47 @@ try {
   const start = forge(['overdrive',goal,'--change',change,'--change-request','experiments/change-request.json','--risk-tier','tier-2','--check',check],2);
   assert.equal(start.code,'GATE_EVIDENCE_REQUIRED');
   const source = JSON.parse(readFileSync(join(import.meta.dirname,'pricing-repair.json'),'utf8'));
+  const authorDir = join(home,'author');
+  mkdirSync(authorDir, {mode:0o555});
+  type Author = {cli:'claude'|'agy'; model:string; family:'anthropic'|'google'};
+  function authorRepair(authors: Author[]) {
+    const attempts: {model:string; outcome:string}[] = [];
+    report.author_attempts = attempts;
+    for (const provider of authors) {
+      const claude = provider.cli === 'claude';
+      const args = claude
+        ? ['-p','--model',provider.model,'--effort','high','--tools','','--setting-sources','user','--no-session-persistence','--output-format','json',source.prompt]
+        : ['--sandbox','--disable-slash-commands','--model',provider.model,'--print-timeout','120s','--output-format','json','--print',source.prompt];
+      const author = spawnSync(claude ? join(userInfo().homedir,'.local/bin/claude') : 'agy',args,
+        {cwd:authorDir,encoding:'utf8',timeout:135000,maxBuffer:1<<20});
+      const entries = readdirSync(authorDir);
+      assert.deepEqual(entries, [], 'The author must leave its workspace empty');
+
+      let receipt;
+      try { receipt = JSON.parse(author.stdout); } catch { /* errors may be plain text */ }
+      if (author.error || author.status !== 0 || !receipt ||
+          (claude ? receipt.is_error || receipt.subtype !== 'success' : receipt.status !== 'SUCCESS')) {
+        const quota = /\b429\b|RESOURCE_EXHAUSTED|rate.?limit|quota|credits? balance|hit your .*limit|usage limit/i.test(author.stderr + author.stdout);
+        attempts.push({model:provider.model,outcome:quota ? 'quota' : 'error'});
+        continue;
+      }
+      const response = claude ? receipt.result : receipt.response;
+      const session = claude ? receipt.session_id : receipt.conversation_id;
+      assert.ok(typeof session === 'string' && session.length > 0);
+      assert.equal(typeof response,'string');
+      attempts.push({model:provider.model,outcome:'success'});
+      report.author = {model:provider.model,family:provider.family,session,workspace_entries:entries};
+      return {implementation_model:provider.model,family:provider.family,receipt:author.stdout,result:{conversation_id:session,response}};
+    }
+    throw new Error('No configured author provider returned a successful session');
+  }
+  const {receipt: authorReceipt, ...implementation} = authorRepair(source.authors);
+  const repair = implementation.result.response.trim();
   function evaluate(phase: string) {
-    const result = forge(['eval', '--phase', phase, '--change', change, '--author-model', source.implementation_model,
+    const result = forge(['eval', '--phase', phase, '--change', change, '--author-model', implementation.implementation_model,
       '--allow-model-cli', ...['experiments/pricing-spec.json', 'src/order.ts', 'test/order.test.ts'].flatMap(file => ['--review-file', file])]);
-    assert.equal(result.author_model_family, 'anthropic');
+    assert.ok(['anthropic','google'].includes(result.author_model_family));
+    assert.equal(result.author_model_family, implementation.family);
     assert.equal(result.independence, 'INDEPENDENT');
     assert.equal(new Set(result.evaluators.map((row: {evaluator_id:string}) => row.evaluator_id)).size, 2);
     for (const row of result.evaluators) {
@@ -195,18 +240,7 @@ try {
   report.spec_review = evaluate('spec');
   const implementing = forge(['overdrive','--resume',change]);
   assert.equal(implementing.state,'IMPLEMENTING');
-  // The implementation provider sees only a synthetic pricing question in an empty project.
-  const authorDir = join(home,'author');
-  mkdirSync(authorDir, {mode:0o555});
-  const author = spawnSync('agy',['--sandbox','--mode','plan','--disable-slash-commands','--model',source.implementation_model,
-    '--print-timeout','120s','--output-format','json','--print',source.prompt],{cwd:authorDir,encoding:'utf8',timeout:135_000,maxBuffer:1<<20});
-  assert.equal(author.status,0,author.error?.message ?? author.stderr.slice(-800));
-  const implementation = {implementation_model:source.implementation_model,result:JSON.parse(author.stdout)};
-  assert.equal(implementation.result.status,'SUCCESS');
-  assert.ok(implementation.result.conversation_id);
-  put('changes/'+change+'/author-session.json',author.stdout);
-  assert.deepEqual(readdirSync(authorDir), [], 'The author must leave its workspace empty');
-  const repair = implementation.result.response.trim();
+  put('changes/'+change+'/author-session.json',authorReceipt);
   assert.match(repair, /^return (?:sum|line\.unitPriceCents|line\.quantity|[ *+()])+;$/, 'Expected only the pricing return statement');
   const proposed = bug.replace('return sum + line.unitPriceCents;',repair);
   assert.notEqual(proposed,bug);
@@ -309,6 +343,7 @@ try {
   const delivered = forge(['overdrive','--resume',change,'--merged-sha',merged,'--target-branch','main']);
   assert.equal(delivered.state,'DELIVERED');
   const {review,audit} = audited('delivered');
+  assert.equal(audit.verified_rows,10);
   report.review = review;
   report.ketchup = audit;
   const snapshot = forge(['status']);

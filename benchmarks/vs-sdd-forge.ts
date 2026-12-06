@@ -38,7 +38,7 @@ const id = 'CHG-001';
 const ops = ['sync', 'doctor', 'hook', 'gate'] as const;
 type Op = typeof ops[number];
 type Side = 'sdd' | 'forge';
-type Call = { timeout?: number; file: string; args: string[]; input?: string; cwd?: string };
+type Call = { timeout?: number; file: string; args: readonly string[]; input?: string; cwd?: string };
 type Sample = Record<Op | 'hook25' | 'cycle' | 'wall', number>;
 const claim = 'Median six-obligation speedups on the Orders fixture: >=100x for incremental QA reusing content-verified test evidence, >=40x for uncached sandboxed batches, >=14x for separate clients and >=14x after an unstaged edit.';
 const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -172,7 +172,7 @@ function batchCycle() {
   assert.ok(Array.isArray(verdicts));
   assert.equal(verdicts.length, batchOps.length);
   for (const [index, request] of batchOps.entries()) {
-    const verdict = verdicts[index];
+    const verdict: {exitCode:number; stderr:string; stdout:string} = verdicts[index];
     assert.equal(verdict.exitCode, 0, verdict.stderr);
     assert.equal(verdict.stderr, '');
     if (request.op === 'spec-baseline' || request.op === 'spec-drift') {

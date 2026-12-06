@@ -1,0 +1,16 @@
+stateDiagram-v2
+    [*] --> Synthesized
+    Synthesized --> Attested
+    Attested --> Preview
+    Preview --> Applied
+    Applied --> Unknown : outcome uncertain
+    Applied --> Verified : exact fresh healthy cloud observation
+    [*] --> Unknown : SQL outcome uncertain
+    Unknown --> Verified : cloud reconciliation
+    Unknown --> InSync : SQL history complete
+    Unknown --> Pending : valid migration prefix
+    Unknown --> Drifted : incompatible migration sequence
+    Unknown --> Unknown : evidence insufficient
+    note right of InSync
+    With a completion bound, SQL accepts samples from completion through now.
+    end note

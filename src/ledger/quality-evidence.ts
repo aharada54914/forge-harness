@@ -6,7 +6,7 @@ import { ForgeError, type WorkflowRun, type WorkflowState } from '../contracts.t
 import { git, gitHead, readYamlFile, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { requiredGateReceipts } from '../pure/transitions.ts';
-import { computeDependencyDigest, excludedWorktreeInput, inputSymlinkTarget, computeWorktreeStateDigest } from './worktree-digest.ts';
+import { withVerificationMetadata, computeDependencyDigest, excludedWorktreeInput, inputSymlinkTarget, computeWorktreeStateDigest } from './worktree-digest.ts';
 import { verifiedCalibration } from './gate-calibration.ts';
 import { modelFamily } from '../pure/model-family.ts';
 
@@ -170,24 +170,23 @@ export async function inCheckCheckout<T>(root: string, head: string, files: Set<
   } finally { rmSync(temp, {recursive:true,force:true}); }
 }
 
-/** A private index and refs preserve Git semantics. The kernel only permits reads of the shared objects. */
-function verificationGit(root: string, cwd: string, head: string) {
+/** Only the parent verifier reads this sibling Git directory to reproduce HEAD and index. */
+function verificationGit(root: string, dest: string, head: string) {
   const source = join(root,'.git');
-  const dest = join(cwd,'.git');
   const ordinary = lstatSync(source).isDirectory() &&
     !['reftable','commondir','shallow','objects/info/alternates'].some(name => existsSync(join(source,name))) &&
     !readdirSync(source).some(name => name.startsWith('sharedindex.')) &&
     head.length === 40;
   if (!ordinary) {
-    execFileSync('git',['clone','--quiet','--no-local','--no-checkout','--',root,cwd],{stdio:'pipe',timeout:60000});
+    execFileSync('git',['clone','--quiet','--no-local','--bare','--',root,dest],{stdio:'pipe',timeout:60000});
     // A linked worktree can be on a different branch than the clone's default HEAD.
-    execFileSync('git',['-C',cwd,'update-ref','--no-deref','HEAD',head],{stdio:'pipe',timeout:60000});
+    execFileSync('git',['--git-dir',dest,'update-ref','--no-deref','HEAD',head],{stdio:'pipe',timeout:60000});
     const index = execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim();
     if (existsSync(index)) copyFileSync(index,join(dest,'index'));
     for (const name of readdirSync(dirname(index)).filter(n => /^sharedindex\.[a-f0-9]+$/.test(n))) {
       copyFileSync(join(dirname(index),name),join(dest,name));
     }
-    return [];
+    return;
   }
   const objects = join(source,'objects');
   if (realpathSync(objects) !== objects) blocked('INVALID_OBJECT_DIRECTORY',objects);
@@ -198,18 +197,19 @@ function verificationGit(root: string, cwd: string, head: string) {
     if (existsSync(from)) cpSync(from,join(dest,name),{recursive:true,verbatimSymlinks:true});
   }
   writeFileSync(join(dest,'objects/info/alternates'),objects+'\n');
-  return [objects];
 }
 
 /** Give tests a writable copy of the current inputs, including unstaged edits and deletions. */
-export async function inVerificationCopy<T>(root: string, head: string, fn: (cwd: string, objectDirs: string[]) => Promise<T>) {
+export async function inVerificationCopy<T>(root: string, head: string, fn: (cwd: string) => Promise<T>) {
   root = realpathSync(root);
-  const cwd = mkdtempSync(join(tmpdir(), 'forge-verify-'));
+  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'forge-verify-')));
+  const cwd = join(outer,'work'), gitDir = join(outer,'git');
   try {
-    const objects = verificationGit(root,cwd,head);
+    mkdirSync(cwd);
+    verificationGit(root,gitDir,head);
     copyWorkingInputs(root,cwd);
-    return await fn(cwd,objects);
-  } finally { rmSync(cwd,{recursive:true,force:true}); }
+    return await withVerificationMetadata(cwd,gitDir,fn);
+  } finally { rmSync(outer,{recursive:true,force:true}); }
 }
 
 export function cleanHead(root: string) {

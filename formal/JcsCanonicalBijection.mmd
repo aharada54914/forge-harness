@@ -1,0 +1,5 @@
+stateDiagram-v2
+    [*] --> Value
+    Value --> Serialized : sort object keys and preserve array order
+    Serialized --> RoundTrip : parse and compare semantic JSON value
+    RoundTrip --> [*]

@@ -4,6 +4,8 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { canonicalizeJcs, sha256Hex } from '../../src/pure/jcs.ts';
 import os, { tmpdir } from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
+import { copyWorkingInputs } from '../../src/ledger/quality-evidence.ts';
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -19,6 +21,17 @@ export function tempRepo(t: TestContext) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
+// External-project calibration needs an installation with its own Git metadata, even
+// when this test suite runs inside a verification sandbox that hides the source .git.
+export function calibrationHarness(t: TestContext) {
+  const copy = tempRepo(t);
+  copyWorkingInputs(harness,copy);
+  mkdirSync(join(copy,'.forge/bin'),{recursive:true});
+  execFileSync('git',['-C',copy,'init','-qb','main']);
+  execFileSync('git',['-C',copy,'-c','user.name=Fixture','-c','user.email=test@localhost','commit','--allow-empty','-qm','Harness installation']);
+  return realpathSync(copy);
+}
+
 export function put(root: string, name: string, content: unknown) {
   const path = join(root, name);
   mkdirSync(dirname(path), { recursive: true });

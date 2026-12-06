@@ -1,0 +1,8 @@
+stateDiagram-v2
+    [*] --> Request
+    Request --> Allowed : policy accepts safe input
+    Request --> Denied : policy denial or I/O failure with writable output
+    Request --> Failed : output cannot accept one bounded frame
+    Allowed --> [*]
+    Denied --> [*]
+    Failed --> [*]

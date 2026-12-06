@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { runSandboxedCommand } from '../../src/packs/support.ts';
+import { runSandboxedCommand, seatbeltActive } from '../../src/packs/support.ts';
 import { planAndValidateCloud } from '../../src/packs/cloud.ts';
 import { runIsolationPreflight, scanAntiAlibi } from '../../src/security/hook-guard.ts';
 import { activeWaiver, executableCode, snippetSha256, waiverErrors } from '../../src/security/anti-alibi.ts';
@@ -16,9 +16,11 @@ function signWaiver(t: TestContext, root: string, waiver: {approved_by: string},
   const role = 'github-pr-review';
   const ownerFile = existsSync(join(root,'.github/CODEOWNERS')) ? '.github/CODEOWNERS' : 'CODEOWNERS';
   const git = (...args: string[]) => execFileSync('git', args, {cwd:root, encoding:'utf8'}).trim();
-  git('init', '-q');
-  git('add', ownerFile);
-  git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','Ownership policy','--allow-empty');
+  if (!('approved_commit_sha' in fields) || !existsSync(join(root,'.git'))) {
+    if (!existsSync(join(root,'.git'))) git('init', '-qb', 'main');
+    git('add', ownerFile);
+    git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','Ownership policy','--allow-empty');
+  }
   const head = git('rev-parse', 'HEAD');
   const review = {role, mechanism: role, pr_number: 42, review_id: 712, approver: waiver.approved_by,
     approver_teams: teams, base_commit_sha: head, approved_commit_sha: head, base_branch: 'main',
@@ -163,15 +165,87 @@ test('preflight checks tracked environment paths without opening their contents'
   const cwd = mkdtempSync(join(tmpdir(), 'preflight-contract-'));
   const file = join(cwd, '.env.local');
   try {
-    execFileSync('git', ['init', '-q'], {cwd});
+    execFileSync('git', ['init', '-qb', 'main'], {cwd});
     symlinkSync('absent-target', file);
-    assert.ok(!runIsolationPreflight(cwd, {}).issues.some(i => i.includes('.env.local')));
+    assert.ok(runIsolationPreflight(cwd, {}).issues.some(i => i.includes('cannot inspect environment file .env.local')));
     execFileSync('git', ['add', '-f', '--', '.env.local'], {cwd});
     assert.ok(runIsolationPreflight(cwd, {}).issues.some(i => i.includes('tracked environment file .env.local')));
     const live = runIsolationPreflight(cwd, {AWS_PROFILE: 'non-sandbox'});
-    assert.ok(live.issues.some(i => i.includes('environment file present with active credentials')));
+    assert.ok(live.issues.some(i => i.includes('AWS_PROFILE in process environment')));
     assert.ok(live.issues.every(i => !i.includes('non-sandbox')));
   } finally { rmSync(cwd, {recursive: true, force: true}); }
+});
+
+test('Antigravity preflight verifies the effective inherited Seatbelt policy', {skip:process.platform !== 'darwin'}, async t => {
+  const cwd = realpathSync(tempRepo(t));
+  const init = spawnSync(process.execPath, [join(harness, 'bin/forge.mjs'), 'init', cwd], {cwd, encoding:'utf8'});
+  assert.equal(init.status, 0, init.stderr);
+  for (const dir of ['.codex', '.claude', '.github/hooks']) rmSync(join(cwd, dir), {recursive:true, force:true});
+  const probe = [
+    'import {seatbeltActive} from ' + JSON.stringify(join(harness, 'src/packs/support.ts')) + ';',
+    'import {runIsolationPreflight} from ' + JSON.stringify(join(harness, 'src/security/hook-guard.ts')) + ';',
+    'console.log(JSON.stringify({active:seatbeltActive(), ...runIsolationPreflight(process.cwd(), {AGY_TEST:"1"})}));',
+  ].join('\n');
+  const argv = [process.execPath, '--input-type=module', '-e', probe];
+  const check = (output: string, ok: boolean) => {
+    const result = JSON.parse(output);
+    assert.equal(result.active, true);
+    assert.deepEqual(result.issues, ok ? [] : ['ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed']);
+    assert.equal(result.ok, ok);
+  };
+  if (!seatbeltActive()) {
+    const hooks = realpathSync(join(cwd, '.forge/hooks'));
+    const control = '(deny file-write* (subpath ' + JSON.stringify(hooks) + '))';
+    const read = '(deny file-read-data (regex #"/[.]env[^/]*$"))';
+    const scratch = realpathSync(tempRepo(t));
+    const outside = '(deny file-write* (require-all (subpath "/private/tmp") (require-not (subpath ' +
+      JSON.stringify(scratch) + '))))';
+    const before = readdirSync(hooks).sort();
+    for (const [rules, ok] of [['', false], [control, false], [control + read, false], [control + read + outside, true]] as const) {
+      const child = spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)' + rules, ...argv],
+        {cwd, env:{PATH:process.env.PATH, TMPDIR:scratch}, encoding:'utf8', timeout:15000});
+      assert.equal(child.status, 0, child.stderr);
+      check(child.stdout, ok);
+      assert.deepEqual(readdirSync(hooks).sort(), before);
+    }
+  }
+  const broker = await runSandboxedCommand(argv, {cwd, allowedReadDirs:[harness], requireOsSandbox:true});
+  assert.equal(broker.exitCode, 0, broker.stderr);
+  check(broker.stdout, true);
+});
+
+test('overdrive checks a registered deny verdict, kernel boundary and untracked credentials before granting autonomy', t => {
+  const cwd = tempRepo(t);
+  const cli = join(harness,'bin/forge.mjs');
+  const env = {PATH:process.env.PATH, HOME:process.env.HOME, TMPDIR:process.env.TMPDIR};
+  // Retain the enclosing sandbox's broker context when the complete suite runs under verify.
+  const init = spawnSync(process.execPath,[cli,'init',cwd],{cwd,encoding:'utf8'});
+  assert.equal(init.status,0,init.stdout + init.stderr);
+  for (const dir of ['.codex','.claude','.github/hooks']) rmSync(join(cwd,dir),{recursive:true,force:true});
+  assert.deepEqual(runIsolationPreflight(cwd,{}).issues,[]);
+  const mock = put(tempRepo(t),'fault.mjs', [
+    "import cp from 'node:child_process'; import {syncBuiltinESMExports} from 'node:module';",
+    "const spawn = cp.spawnSync; cp.spawnSync = (exe,args,opts) => {",
+    "if (process.env.PROBE_FAULT === 'kernel' && (exe.endsWith('/sandbox-exec') || exe.endsWith('/bwrap') || exe.endsWith('/python3'))) return {status:1,stderr:'',stdout:''};",
+    "if (process.env.PROBE_FAULT === 'hook' && opts?.input?.includes('AGENTS.md')) return {status:0,stdout:'{}',stderr:''};",
+    "return spawn(exe,args,opts); }; syncBuiltinESMExports();",
+  ].join('\n'));
+  const run = (fault: string) => {
+    const child = spawnSync(process.execPath,['--import',mock,cli,'overdrive','Check fixture','--check','node --version','--json'],
+      {cwd,encoding:'utf8',env:{...env,PROBE_FAULT:fault}});
+    assert.equal(child.status,2,child.stdout + child.stderr);
+    assert.equal(existsSync(join(cwd,'changes/CHG-001/state.json')),false);
+    return JSON.parse(child.stdout);
+  };
+  assert.equal(run('hook').code,'HOOK_BYPASS_DETECTED');
+  assert.equal(run('kernel').code,'ISOLATION_BOUNDARY_UNAVAILABLE');
+  put(cwd,'sub/.env.local','PGPASSWORD=synthetic-fixture-only');
+  const result = run('');
+  assert.equal(result.code,'UNISOLATED_LIVE_CREDENTIALS');
+  assert.ok(JSON.stringify(result).includes('sub/.env.local'));
+  assert.doesNotMatch(JSON.stringify(result),/synthetic-fixture-only/);
+  // The outer verification sandbox itself can deny opening the fixture.
+  if (!process.env.FORGE_OS_SANDBOX_PROTECTED_ROOT) assert.match(JSON.stringify(result),/PGPASSWORD/);
 });
 
 test('scanner recognizes real casts, template expressions, directives and code blocks', () => {
@@ -205,7 +279,7 @@ test('diff scanner keeps lexical context and honors only unexpired path, rule an
     return JSON.parse(result.stdout).findings.map((f: {line:number}) => f.line);
   };
   try {
-    execFileSync('git', ['init', '-q'], {cwd});
+    execFileSync('git', ['init', '-qb', 'main'], {cwd});
     writeFileSync(file, base + 'end`;\n');
     execFileSync('git', ['add', 's.ts'], {cwd});
     execFileSync('git', ['-c','user.name=test','-c','user.email=test@invalid','commit','-qm','fixture'], {cwd});
@@ -323,9 +397,15 @@ test('waiver reviews resolve the owning policy on the signed PR base', t => {
   git('add', 'CODEOWNERS');
   git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','Base policy');
   const base = git('rev-parse', 'HEAD');
-  const fields = {base_commit_sha:base, codeowners_sha256:sha256Hex(policy)};
-  git('checkout', '-qb', 'review');
+  git('checkout', '-qb', 'pr-branch');
   put(cwd, '.github/CODEOWNERS', '/.forge/waivers.json @mallory\n');
+  git('add', '.github/CODEOWNERS');
+  git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','-qm','PR policy');
+  const approved_commit_sha = git('rev-parse','HEAD');
+  git('checkout','-q','main');
+  git('-c','user.name=Fixture','-c','user.email=test@localhost','commit','--allow-empty','-qm','Advance target');
+  git('checkout','-q','pr-branch');
+  const fields = {base_commit_sha:base, approved_commit_sha, codeowners_sha256:sha256Hex(policy)};
   for (const [approver, allowed] of [['mallory', false], ['alice', true]] as const) {
     const waiver = {approved_by:approver, base_commit_sha:base};
     const approval = signWaiver(t, cwd, waiver, [], fields);
@@ -333,6 +413,13 @@ test('waiver reviews resolve the owning policy on the signed PR base', t => {
   }
   const waiver = {approved_by:'mallory'};
   const fakeBase = git('rev-parse','HEAD');
-  const approval = signWaiver(t, cwd, waiver, [], {base_commit_sha:fakeBase});
+  const approval = signWaiver(t, cwd, waiver, [], {base_commit_sha:fakeBase, approved_commit_sha});
   assert.equal(hasWaiverReview(cwd, waiver, approval), false, 'PR commit is unreachable from main');
+  const owner = {approved_by:'alice'};
+  const signed = signWaiver(t,cwd,owner,[],fields);
+  git('update-ref','refs/remotes/origin/main',git('rev-parse','main'));
+  git('branch','-D','main');
+  assert.equal(hasWaiverReview(cwd,owner,signed),true,'remote target alone');
+  git('update-ref','-d','refs/remotes/origin/main');
+  assert.equal(hasWaiverReview(cwd,owner,signed),false,'missing target');
 });

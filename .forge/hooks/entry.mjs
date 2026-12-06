@@ -34,7 +34,7 @@ try {
   if (args.length !== 4 || args[0] !== '--host' || args[2] !== '--cwd' || resolve(args[3]) !== repo)
     deny('invalid launcher arguments');
   process.chdir(repo);
-  const native = {"path":"/Users/jrmag/forge-harness/.forge/bin/forge-fast","sha":"2526d83ccfaca8e5dfb7095ac5bf9e1cea7afd4c300b8bf25e06b073f2fe2e8b"};
+  const native = {"path":"/Users/jrmag/forge-harness/.forge/bin/forge-fast","sha":"bd15e44ca35bd48aace1dff21b8a73f69345e90d403cb7f69c69476866388b95"};
   if (native && process.platform !== 'win32') {
     if (createHash('sha256').update(readFileSync(native.path)).digest('hex') !== native.sha) deny('native digest mismatch');
     const child = spawnSync(native.path, ['hook', ...args], { stdio: 'inherit' });

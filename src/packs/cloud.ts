@@ -700,7 +700,7 @@ const apply = step(
     `  resource_ids=$(jq -ce '[.properties.outputResources[].id]' "$RUNNER_TEMP/deployment.json")`,
     'fi',
     'completed=$(date -u +%FT%T.%3NZ)',
-    `jq -en --arg id "$resource_id" --arg ref "$ref" --argjson ids "$resource_ids" '($id|test("[^[:space:]]")) and $id!=$ref and ($ids|type=="array" and length>0 and all(.[]; type=="string" and test("[^[:space:]]")))' >/dev/null`,
+    `jq -en --arg id "$resource_id" --arg ref "$ref" --argjson ids "$resource_ids" '($ref|test("[^[:space:]]")) and ($id|test("[^[:space:]]")) and $id!=$ref and ($ids|type=="array" and length>0 and (unique|length)==length and all(.[]; type=="string" and length>0 and (test("^[[:space:]]|[[:space:]]$")|not) and .!=$ref))' >/dev/null`,
     `jq --arg parent "$(sha256sum preview/preview.json | cut -d " " -f1)" --arg approval "github-environment:$SCOPE:run/$GITHUB_RUN_ID" --arg started "$started" --arg completed "$completed" --arg id "$resource_id" --argjson ids "$resource_ids" '.+{receipt_kind:"apply",cloud_state:"APPLIED",applied_at:$started,completed_at:$completed,issued_at:$completed,provider_resource_id:$id,provider_resource_ids:$ids,approval_ref:$approval,predecessor_receipt_sha256s:[$parent]}' preview/preview.json > applied.json`,
   ].join('\n'),
 );
@@ -825,8 +825,12 @@ const loadIntents = (
   return { intents, findings };
 };
 
-function resourceIds(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length > 0 && value.every(id => typeof id === 'string' && id.trim().length > 0);
+function validateDeployedResources(primaryId: unknown, resourceIds: unknown, changeRef: unknown): string[] | null {
+  if (typeof changeRef !== 'string' || !changeRef.trim() || typeof primaryId !== 'string' ||
+      !primaryId.trim() || primaryId === changeRef || !Array.isArray(resourceIds) || !resourceIds.length ||
+      !resourceIds.every(id => typeof id === 'string' && id.length && id.trim() === id && id !== changeRef) ||
+      new Set(resourceIds).size !== resourceIds.length) return null;
+  return [...resourceIds].sort();
 }
 
 function validDeployment(receipt: CloudReceipt): receipt is CloudReceipt & {
@@ -834,8 +838,7 @@ function validDeployment(receipt: CloudReceipt): receipt is CloudReceipt & {
 } {
   const started = parseIsoInstant(receipt.applied_at);
   const completed = parseIsoInstant(receipt.completed_at);
-  return typeof receipt.provider_resource_id === 'string' && !!receipt.provider_resource_id.trim() &&
-    receipt.provider_resource_id !== receipt.provider_change_ref && resourceIds(receipt.provider_resource_ids) &&
+  return validateDeployedResources(receipt.provider_resource_id, receipt.provider_resource_ids, receipt.provider_change_ref) !== null &&
     completed >= started && parseIsoInstant(receipt.issued_at) >= completed;
 }
 
@@ -1339,11 +1342,12 @@ const providerObservation = async (root: string, intent: CloudIntent, receipt: C
     }
     const issued = parseIsoInstant(observation.observed_at);
     const now = opts.now ?? Date.now();
-    const ids = observation.provider_resource_ids;
-    if (!Number.isFinite(issued) || issued > now + 5_000 || now - issued > 300_000 ||
+    const ids = validateDeployedResources(observation.provider_resource_id, observation.provider_resource_ids, receipt.provider_change_ref);
+    const expected = [...receipt.provider_resource_ids].sort();
+    if (!Number.isFinite(issued) || issued > now || now - issued > 300_000 ||
         !(issued >= parseIsoInstant(receipt.completed_at)) || verify && !(issued >= parseIsoInstant(receipt.issued_at)) ||
-        observation.provider_resource_id !== receipt.provider_resource_id || !resourceIds(ids) ||
-        !receipt.provider_resource_ids.every(id => ids.includes(id)) ||
+        observation.provider_resource_id !== receipt.provider_resource_id || !ids ||
+        ids.length !== expected.length || !ids.every((id, i) => id === expected[i]) ||
         !receipt.preview_sha256 || observation.preview_sha256 !== receipt.preview_sha256 ||
         observation.source_revision !== receipt.source_revision || receipt.source_revision !== gitHead(root)) return 'UNKNOWN';
     const stacks = intent.provider === 'aws' ? ['CREATE_COMPLETE', 'UPDATE_COMPLETE', 'IMPORT_COMPLETE'] : ['Succeeded', 'SUCCEEDED'];

@@ -13,12 +13,21 @@ function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-function buildClient(t: import('node:test').TestContext) {
+function buildClient(t: import('node:test').TestContext, pipeBuf?: number) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'forge-native-timeout-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const binary = join(root, 'forge-fast');
+  const source = resolve(import.meta.dirname, '../../native/forge-fast.c');
+  let translationUnit = source;
+  if (pipeBuf !== undefined) {
+    // Compile the real client against a wider atomic-write limit even on macOS.
+    writeFileSync(join(root, 'limits.h'), '#pragma once\n#include_next <limits.h>\n#undef PIPE_BUF\n#define PIPE_BUF ' + pipeBuf + '\n');
+    translationUnit = join(root, 'client.c');
+    writeFileSync(translationUnit, '#include ' + JSON.stringify(source) +
+      '\n_Static_assert(PIPE_BUF == ' + pipeBuf + ', "test pipe limit");\n');
+  }
   const build = spawnSync('cc', ['-std=c11', '-O3', '-Wall', '-Wextra', '-Werror', '-DFORGE_HARNESS_ROOT=' + JSON.stringify(root),
-    resolve(import.meta.dirname, '../../native/forge-fast.c'), '-o', binary], { encoding: 'utf8' });
+    '-I', root, translationUnit, '-o', binary], { encoding: 'utf8' });
   assert.equal(build.status, 0, build.stderr);
   // Exclude the OS first-launch scan of each newly linked unsigned binary from the hook timer.
   assert.equal(spawnSync(binary, []).status, 2);
@@ -109,6 +118,45 @@ test('a connected daemon that stalls returns a host-specific timeout within the 
     } finally {
       socket.destroy();
     }
+  }
+});
+
+test('Antigravity daemon replies must contain one bounded verdict before stdout delivery', {skip:process.platform === 'win32'}, async t => {
+  const {root,binary} = buildClient(t, 4096);
+  const dir = socketDirectory();
+  mkdirSync(dir,{mode:0o700,recursive:true});
+  const path = join(dir,'k-' + randomBytes(6).toString('hex') + '.sock');
+  let reply = '';
+  const server = createServer({allowHalfOpen:true}, socket => {
+    socket.resume();
+    socket.on('end', () => socket.end('0\n' + Buffer.byteLength(reply) + '\n0\n' + reply));
+  });
+  server.listen(path);
+  await once(server,'listening');
+  t.after(() => server.close());
+  chmodSync(path,0o600);
+  mkdirSync(join(root,'.forge/run'),{recursive:true});
+  writeFileSync(join(root,'.forge/run/socket.path'),path,{mode:0o600});
+  const allow = '{"decision":"allow"}';
+  const frame = (bytes: number) => {
+    const empty = JSON.stringify({decision:'deny', reason:''}) + '\n';
+    return JSON.stringify({decision:'deny', reason:'x'.repeat(bytes - Buffer.byteLength(empty))}) + '\n';
+  };
+  const exact = frame(512);
+  const oversized = frame(513);
+  assert.equal(Buffer.byteLength(exact), 512);
+  assert.equal(Buffer.byteLength(oversized), 513);
+  const fallback = '{"decision":"deny","reason":"hook_fallback_error"}\n';
+  for (const [input, expected] of [[allow, allow], [exact, exact], [oversized, fallback], ['{}', fallback],
+    [allow + '{}', fallback], [frame(65536), fallback]]) {
+    reply = input;
+    const child = spawn(binary,['hook','--host','antigravity'],{cwd:root,timeout:3000});
+    const exit = once(child,'close');
+    const output: Buffer[] = [];
+    child.stdout.on('data',chunk => output.push(chunk));
+    child.stdin.end('{}');
+    assert.equal((await exit)[0],0);
+    assert.deepEqual(Buffer.concat(output), Buffer.from(expected));
   }
 });
 

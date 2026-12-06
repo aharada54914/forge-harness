@@ -1,5 +1,15 @@
 {
-  "provider_cli": "agy",
-  "implementation_model": "claude-opus-5-5-high",
+  "authors": [
+    {
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "family": "anthropic"
+    },
+    {
+      "cli": "agy",
+      "model": "gemini-4-neon-high",
+      "family": "google"
+    }
+  ],
   "prompt": "Write the missing TypeScript return statement for the order pricing function. The numeric accumulator is sum, and the current line has unitPriceCents and quantity fields. Include every unit in the running total. Return just the one statement in plain text. Use no tools or files."
 }
