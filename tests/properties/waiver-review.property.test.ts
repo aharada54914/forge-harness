@@ -15,7 +15,7 @@ import { array, bool, elements, frequency, int, oneOf, property, record, subarra
 const ROLE = 'github-pr-review';
 const OWNER_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'f@localhost', GIT_COMMITTER_NAME: 'Fixture',
-  GIT_COMMITTER_EMAIL: 'f@localhost', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  GIT_COMMITTER_EMAIL: 'f@localhost', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
 
 function world(t: TestContext) {
   reviewTrust(t);
@@ -73,7 +73,7 @@ const policyCase = record({
   approver: elements('alice', 'bob', 'dana', 'erin'),
   teams: subarray(TEAMS),
   digestFrom: elements<'policy' | 'other' | 'garbage'>('policy', 'policy', 'policy', 'other', 'garbage'),
-  symlink: frequency<boolean>([9, elements(false)], [1, elements(true)]),
+  symlink: process.platform === 'win32' ? elements(false) : frequency<boolean>([9, elements(false)], [1, elements(true)]),
 });
 
 test('P7: the waiver approver must own .forge/waivers.json under the first CODEOWNERS file and its last matching rule', t => {

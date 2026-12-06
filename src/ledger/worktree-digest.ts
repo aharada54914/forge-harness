@@ -27,7 +27,11 @@ type HashCache = {entries: Map<string, FileStamp & {sha256: string}>; limit: num
 const fileHashes: HashCache = {entries: new Map(), limit: 8192};
 const dependencyHashes: HashCache = {entries: new Map(), limit: 262144};
 
+const cacheCutoff = () => BigInt(Date.now() - 2000) * 1_000_000n;
+
 function contentHash(file: string, stat: fs.BigIntStats, cache = fileHashes) {
+  // Multiple writes can share a kernel timestamp tick. Cache only settled inode stamps.
+  if (stat.ctimeNs >= cacheCutoff()) return sha256Hex(fs.readFileSync(file));
   const cached = cache.entries.get(file);
   if (cached && cached.dev === stat.dev && cached.ino === stat.ino && cached.mode === stat.mode &&
       cached.size === stat.size && cached.mtimeNs === stat.mtimeNs && cached.ctimeNs === stat.ctimeNs) return cached.sha256;
@@ -51,9 +55,9 @@ const LOCKFILES = ['Cargo.lock', 'Gemfile.lock', 'Pipfile.lock', 'bun.lock', 'bu
 export function inputSymlinkTarget(root: string, rel: string): string {
   const code = rel.split('/').includes('node_modules') ? 'EXTERNAL_DEPENDENCY_DIRECTORY' : 'EXTERNAL_WORKTREE_SYMLINK';
   let target: string;
-  try { target = path.relative(root, fs.realpathSync.native(path.join(root, rel))); }
+  try { target = path.relative(root, fs.realpathSync.native(path.join(root, rel))).split(path.sep).join('/'); }
   catch { throw new ForgeError(code, EXIT_CODES.BLOCKED, rel); }
-  if (target === '..' || target.startsWith('..' + path.sep) || path.isAbsolute(target) || excludedWorktreeInput(target)) {
+  if (target === '..' || target.startsWith('../') || path.isAbsolute(target) || excludedWorktreeInput(target)) {
     throw new ForgeError(code, EXIT_CODES.BLOCKED, rel);
   }
   return target;
@@ -71,7 +75,7 @@ function fingerprintTarget(root: string, rel: string, result: Rows) {
   const stat = fs.lstatSync(file, {bigint:true});
   if (stat.isDirectory()) {
     result.entries.push(JSON.stringify(['target', rel, 'directory', Number(stat.mode & 0o777n)]));
-    for (const name of fs.readdirSync(file)) fingerprintTarget(root, path.join(rel, name), result);
+    for (const name of fs.readdirSync(file)) fingerprintTarget(root, path.posix.join(rel, name), result);
   } else if (stat.isSymbolicLink()) {
     const target = inputSymlinkTarget(root, rel);
     result.entries.push(JSON.stringify(['target', rel, 'link', target]));
@@ -186,13 +190,14 @@ export function worktreeFingerprint(cwd: string, includeDependencies = false) {
     const prior = includeDependencies && snapshots.get(root);
     if (prior && prior.result.head === headSha && prior.index === index && unchangedInputs(prior.inputs) &&
         headSha === head() && index === indexHash()) return {...prior.result};
+    const cutoff = cacheCutoff();
     const work = rows(), deps = includeDependencies ? rows() : undefined;
     const observed: ObservedInputs | undefined = includeDependencies ? new Map([[root,{stat:fs.lstatSync(root,{bigint:true})}]]) : undefined;
     scanTree(root, root, '', work, deps, false, observed);
     if (headSha === head() && index === indexHash() && (!observed || unchangedInputs(observed))) {
       const result = {head:headSha, digest:sha256Hex([headSha,index,...work.entries.sort()].join('\n')),
         dependencyDigest:deps && hashRows(deps)};
-      if (observed) {
+      if (observed && [...observed.values()].every(({stat}) => stat.ctimeNs < cutoff)) {
         if (!snapshots.has(root) && snapshots.size >= 2) snapshots.delete(snapshots.keys().next().value!);
         snapshots.set(root,{index,result,inputs:observed});
       }

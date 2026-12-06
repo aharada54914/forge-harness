@@ -649,9 +649,12 @@ async function launchSandbox(argv: readonly string[], opts: SandboxOptions, temp
   if (!prefix && (opts.readOnlyWorktree || opts.requireOsSandbox !== false)) throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'No supported kernel sandbox.');
   let command = [...argv];
   // Node's isolated test worker propagates an empty --allow-fs-read when discovery has no path.
-  // An explicit current directory uses Node's own default test-file pattern and process isolation.
+  // Node 24 accepts its default discovery glob as an operand. Node 26 also accepts a directory.
   if (/^node(?:\.exe)?$/i.test(basename(command[0] ?? '')) && command.includes('--test') &&
-      command.slice(1).every(arg => arg.startsWith('-')) && !command.includes('--')) command.push('.');
+      command.slice(1).every(arg => arg.startsWith('-')) && !command.includes('--')) {
+    const extensions = command.includes('--no-strip-types') || command.includes('--no-experimental-strip-types') ? 'js,mjs,cjs' : 'js,mjs,cjs,ts,mts,cts';
+    command.push(process.versions.node.startsWith('24.') ? '**/{test,test/**/*,test-*,*[._-]test}.{' + extensions + '}' : '.');
+  }
   if (/^node(?:\.exe)?$/i.test(basename(command[0] ?? '')) && !command.includes('--permission')) {
     const read = [realpathSync(opts.cwd), writeDir, temp, ...(peer ? [peer.dir] : []), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
       ...(opts.allowedReadDirs ?? []), ...(opts.allowedReadFiles ?? []), ...(context ? [context.socket] : [])];

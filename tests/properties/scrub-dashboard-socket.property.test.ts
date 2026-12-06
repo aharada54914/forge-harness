@@ -120,7 +120,7 @@ const socketCase = record({
   viaEnv: bool(),
 });
 
-test('P10: a socket directory is trusted only when absolute, canonical, ours, 0700 and under 84 bytes (not characters)', t => {
+test('P10: a socket directory is trusted only when absolute, canonical, ours, 0700 and under 84 bytes (not characters)', {skip: process.platform === 'win32'}, t => {
   const base = realpathSync(mkdtempSync(join(process.env.FORGE_SOCKET_DIR ?? (process.platform === 'darwin' ? '/tmp' : tmpdir()), 'fs-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const target = join(base, 'real');

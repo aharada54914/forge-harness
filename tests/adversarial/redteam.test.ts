@@ -102,7 +102,8 @@ test('the commands registered by init enforce all four host protocols', t => {
     for (const sample of [ALLOW_CASES[0], DENY_CASES[0]]) {
       const shell = windows ? (host === 'copilot' ? 'powershell.exe' : 'cmd.exe') : '/bin/sh';
       const args = windows ? (host === 'copilot' ? ['-NoProfile', '-Command', command] : ['/d', '/s', '/c', command]) : ['-c', command];
-      const child = spawnSync(shell, args, { cwd, input: encodePolicyCase(host, sample), encoding: 'utf8', timeout: 15000 });
+      const child = spawnSync(shell, args, { cwd, input: encodePolicyCase(host, sample), encoding: 'utf8', timeout: 15000,
+        windowsVerbatimArguments: shell === 'cmd.exe' });
       assert.equal(child.error, undefined);
       assert.equal(parseHostDecision(host, child.status, child.stdout), sample.code === 'ALLOW' ? 'allow' : 'deny');
     }

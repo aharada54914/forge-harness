@@ -14,7 +14,7 @@ import { excludedWorktreeInput, worktreeFingerprint } from '../../src/ledger/wor
 import { array, bool, elements, frequency, hex, int, oneOf, propertyAsync, property, record, stringOf, tuple, LOWER, type Arbitrary } from './shrinking-pbt.ts';
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'f@localhost', GIT_COMMITTER_NAME: 'Fixture',
-  GIT_COMMITTER_EMAIL: 'f@localhost', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  GIT_COMMITTER_EMAIL: 'f@localhost', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
 
 function repo(t: TestContext, files: Record<string, string>, prefix = 'forge-prop-scope-') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -99,7 +99,7 @@ const mutation: Arbitrary<Mutation> = frequency<Mutation>(
     .map(([where, target]): Mutation => ({ kind: 'escape', where, target }))],
 );
 
-test('P8: excluded writes never move the fingerprint; every included byte, mode bit and directory does; reverting restores it', t => {
+test('P8: excluded writes never move the fingerprint; every included byte, mode bit and directory does; reverting restores it', {skip: process.platform === 'win32'}, t => {
   const { root } = repo(t, BASE_TREE);
   const outside = realpathSync(mkdtempSync(join(tmpdir(), 'forge-prop-outside-')));
   t.after(() => rmSync(outside, { recursive: true, force: true }));
@@ -199,7 +199,7 @@ const treeCase = record({
   executable: array(int(0, 5), { maxLength: 2 }),
 });
 
-test('P8: the verification copy reproduces the exact fingerprint, unstaged edits and symlinks, and never the excluded paths', async t => {
+test('P8: the verification copy reproduces the exact fingerprint, unstaged edits and symlinks, and never the excluded paths', {skip: process.platform === 'win32'}, async t => {
   await propertyAsync(t, treeCase, async c => {
     const files: Record<string, string> = {};
     c.files.forEach(([dir, name, body]) => { files[`${dir}/${name}.ts`] = body; });

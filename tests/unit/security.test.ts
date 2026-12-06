@@ -53,10 +53,11 @@ test('kernel sandbox permits a native write inside the worktree and denies a sib
     const protectedFile = join(nested, '.env.fixture');
     writeFileSync(protectedFile, 'synthetic sandbox fixture');
     const protectedRead = await runSandboxedCommand(['/usr/bin/wc', '-c', protectedFile], {cwd, requireOsSandbox: true});
-    if (process.platform === 'linux') {
-      assert.equal(protectedRead.exitCode, 0, protectedRead.stderr);
+    if (process.platform === 'linux' && protectedRead.exitCode === 0) {
+      // Some kernels allow reading the empty /dev/null bind; nodev mounts deny the open.
       assert.match(protectedRead.stdout.trimStart(), /^0\s/);
     } else {
+      assert.equal(protectedRead.stdout, '');
       assert.notEqual(protectedRead.exitCode, 0);
       assert.match(protectedRead.stderr, /permitted|denied/i);
     }

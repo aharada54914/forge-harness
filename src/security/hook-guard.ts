@@ -1342,7 +1342,7 @@ function inspectEnvironmentFiles(cwd: string, issues: string[]) {
     for (const entry of fs.readdirSync(dir,{withFileTypes:true})) {
       if (entry.name === '.git') continue;
       const file = path.join(dir,entry.name);
-      const rel = path.relative(cwd,file);
+      const rel = path.relative(cwd,file).split(path.sep).join('/');
       if (entry.isDirectory()) { scan(file); continue; }
       if (!entry.name.startsWith('.env')) continue;
       if (!entry.isFile()) {

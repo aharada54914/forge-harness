@@ -228,7 +228,7 @@ function mergeHooks(existing: string | null, host: HostKey, generated: JsonMap):
   return json({ ...base, ...generated, [group]: { ...bucket, ...built, [event]: [...built[event] as unknown[], ...preserved] } });
 }
 
-const entryMjs = (harnessRel: string, hookSha: string, plugin = false, native?: { path: string; sha: string }): string => `#!/usr/bin/env node
+export const entryMjs = (harnessRel: string, hookSha: string, plugin = false, native?: { path: string; sha: string }): string => `#!/usr/bin/env node
 // ${GENERATED_NOTE}
 // Verify the installed hook digest before running the CLI in this repository.
 // Any failure denies the tool call (fail-closed); Antigravity always exits 0 with a JSON decision.

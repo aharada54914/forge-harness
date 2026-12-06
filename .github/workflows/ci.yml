@@ -1,0 +1,169 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quality-and-anti-tamper:
+    name: Quality and anti-tamper
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - run: npm ci
+      - name: Typecheck production, formal models and properties
+        run: |
+          npm run typecheck
+          npm exec -- tsc --noEmit -p formal/tsconfig.json
+          npm exec -- tsc --noEmit -p tests/properties/tsconfig.json
+      - name: Verify committed adapters and launchers before installation
+        run: node .github/workflows/scripts/check-generated.mjs
+      - name: Install and verify native hooks
+        shell: bash
+        run: |
+          node bin/forge.mjs manifest sync --force --json
+          test -x .forge/bin/forge-fast
+          test -s .forge/bin/forge-peercred.node
+          test -x .forge/bin/forge-peercred-check
+          node bin/forge.mjs manifest sync --check --json | jq -e '.ok and (.driftedFiles == [])'
+      - name: Verify governance findings, waivers and JSON schemas
+        shell: bash
+        run: |
+          node bin/forge.mjs comment-sicko --json | jq -e '.findings == []'
+          node .github/workflows/scripts/check-waivers.mjs
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-jsonschema
+          /usr/bin/python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from jsonschema import Draft202012Validator
+          schemas = sorted(Path("schemas").glob("*.schema.json"))
+          assert schemas, "No schemas found"
+          for path in schemas:
+              print(path)
+              Draft202012Validator.check_schema(json.loads(path.read_bytes()))
+          PY
+
+  matrix-posix:
+    name: POSIX tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - run: npm ci
+      - name: Enable and exercise Linux namespaces
+        if: runner.os == 'Linux'
+        run: bash .github/workflows/scripts/linux-sandbox.sh
+      - name: Exercise Seatbelt
+        if: runner.os == 'macOS'
+        run: /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
+      - name: Verify committed adapters and launchers before installation
+        run: node .github/workflows/scripts/check-generated.mjs
+      - name: Install and verify native hooks
+        shell: bash
+        run: |
+          node bin/forge.mjs manifest sync --force --json
+          test -x .forge/bin/forge-fast
+          test -s .forge/bin/forge-peercred.node
+          test -x .forge/bin/forge-peercred-check
+          node bin/forge.mjs manifest sync --check --json | jq -e '.ok and (.driftedFiles == [])'
+      - name: Run all tests and require full mutation sensitivity
+        shell: bash
+        run: |
+          npm test
+          jq -e '.killed >= 14 and .killed == .total_valid_mutants' .forge/evidence/gate-calibration.json
+      - name: Exhaust the implementation models
+        shell: bash
+        run: |
+          node formal/model-checker.ts | tee "$RUNNER_TEMP/model-check.json"
+          jq -e 'length == 8 and all(.[]; .pending == 0 and .deadlocks == 0 and .violations == {})' "$RUNNER_TEMP/model-check.json"
+
+  tlc-formal-proofs:
+    name: TLC formal proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify TLC 1.7.4 and check every TLA+ specification
+        shell: bash
+        working-directory: formal
+        run: |
+          TLA2TOOLS="$RUNNER_TEMP/tla2tools.jar"
+          curl --fail --show-error --silent --location --retry 3 \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$TLA2TOOLS"
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $TLA2TOOLS" | sha256sum --check
+          models=(*.tla)
+          test "${#models[@]}" -ge 8
+          for file in "${models[@]}"; do
+            model="${file%.tla}"
+            java -XX:+UseParallelGC -cp "$TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 \
+              -metadir "$RUNNER_TEMP/states-$model" -config "$model.cfg" "$file" | tee "$RUNNER_TEMP/$model.log"
+            grep -Fq 'Model checking completed. No error has been found.' "$RUNNER_TEMP/$model.log"
+          done
+
+  windows-dual-shell:
+    name: Windows PowerShell 5.1 and PowerShell 7
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - name: Warm up Windows PowerShell 5.1
+        shell: powershell
+        run: "'{}' | ConvertFrom-Json | Out-Null"
+      - run: npm.cmd ci
+      - run: npm.cmd run typecheck
+      - run: node .github/workflows/scripts/check-generated.mjs
+      - name: Check CLI and four hook protocols on Windows PowerShell 5.1
+        shell: powershell
+        run: ./.github/workflows/scripts/windows-smoke.ps1
+      - name: Check CLI and four hook protocols on PowerShell 7
+        shell: pwsh
+        run: ./.github/workflows/scripts/windows-smoke.ps1
+      - name: Run registered hook, unit and property tests
+        shell: pwsh
+        run: |
+          node --test tests/adversarial/redteam.test.ts tests/unit/dashboard.test.ts tests/unit/hook-dev-commands.test.ts `
+            tests/unit/epochs.test.ts tests/unit/packs.test.ts tests/unit/schemas.test.ts tests/unit/trail-audit.test.ts `
+            tests/unit/transitions.test.ts "tests/properties/*.property.test.ts"
+
+      - name: Run scanner and waiver unit tests
+        shell: pwsh
+        run: node --test '--test-name-pattern=^(scanner|diff scanner|lexical scanners|PostgreSQL|shell heredoc|YAML literal|waivers require|waiver reviews)' tests/unit/security.test.ts

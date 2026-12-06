@@ -21,7 +21,7 @@ function buildClient(t: import('node:test').TestContext, pipeBuf?: number) {
   let translationUnit = source;
   if (pipeBuf !== undefined) {
     // Compile the real client against a wider atomic-write limit even on macOS.
-    writeFileSync(join(root, 'limits.h'), '#pragma once\n#include_next <limits.h>\n#undef PIPE_BUF\n#define PIPE_BUF ' + pipeBuf + '\n');
+    if (process.platform === 'darwin') writeFileSync(join(root, 'limits.h'), '#pragma once\n#include_next <limits.h>\n#undef PIPE_BUF\n#define PIPE_BUF ' + pipeBuf + '\n');
     translationUnit = join(root, 'client.c');
     writeFileSync(translationUnit, '#include ' + JSON.stringify(source) +
       '\n_Static_assert(PIPE_BUF == ' + pipeBuf + ', "test pipe limit");\n');
