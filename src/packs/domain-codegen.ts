@@ -4,7 +4,7 @@ import { basename, dirname, join, sep } from 'node:path';
 import type TS from 'typescript';
 import { jcsSha256 } from '../pure/jcs.ts';
 import { referentialFindings, validateDomain, type DomainGraph, type StateMachine } from './ddd.ts';
-import { finding, makeDiagnostic, readText, rel, safeRepoOutputPath, sha256, walk, writeAtomic, type Diagnostic, type Finding, type FindingExtra } from './support.ts';
+import { cmpCodeUnit, finding, makeDiagnostic, readText, rel, safeRepoOutputPath, sha256, walk, writeAtomic, type Diagnostic, type Finding, type FindingExtra } from './support.ts';
 
 const ENGINE = 'domain-codegen';
 const DOC = 'docs/spec/specs/02-pack-ddd.md';
@@ -16,8 +16,6 @@ const MACHINE_FILE = /^[a-z][a-z0-9-]*\.machine\.ts$/;
 
 const f = (code: string, message: string, remediation: string, extra: Partial<FindingExtra> = {}): Finding =>
   finding(code, message, remediation, { engine: ENGINE, doc_ref: DOC, ...extra });
-
-const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 // ============================================================ codegen
 const lit = (s: string): string => `'${JSON.stringify(s).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`;
@@ -76,7 +74,7 @@ const renderMachine = (sm: StateMachine, contentSha256: string): string => {
 
 /** Deterministic file map (name -> UTF-8 text) for every declared state machine plus the index. */
 export const generateDomainMachines = (graph: DomainGraph, contentSha256: string): ReadonlyMap<string, string> => {
-  const machines = [...(graph.state_machines ?? [])].sort((a, b) => byCodeUnit(a.id, b.id));
+  const machines = [...(graph.state_machines ?? [])].sort((a, b) => cmpCodeUnit(a.id, b.id));
   const files = new Map<string, string>();
   for (const sm of machines) files.set(`${sm.id}.machine.ts`, renderMachine(sm, contentSha256));
   files.set('index.ts', machines.length ? machines.map((sm) => `export * from './${sm.id}.machine.ts';\n`).join('') : 'export {};\n');
@@ -117,7 +115,7 @@ interface CodegenManifest {
 }
 
 const manifestOf = (outRel: string, contentSha256: string, files: ReadonlyMap<string, string>): CodegenManifest =>
-  ({ schema: MANIFEST_SCHEMA, out_dir: outRel, domain_content_sha256: contentSha256, files: [...files.keys()].sort(byCodeUnit) });
+  ({ schema: MANIFEST_SCHEMA, out_dir: outRel, domain_content_sha256: contentSha256, files: [...files.keys()].sort(cmpCodeUnit) });
 
 const readManifest = (repoRoot: string): { manifest: CodegenManifest | null; error?: string } => {
   const text = readText(join(repoRoot, CODEGEN_MANIFEST));
