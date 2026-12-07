@@ -294,7 +294,7 @@ function prepare() {
     {id:'accept-empty-line',path:'src/pricing.mjs',find:'quantity < 1',replace:'quantity < 0',test:'tests/check-order.test.mjs',title:'rejects empty lines',expected:'KILLED',gate_id:'pricing'},
     {id:'pricing-syntax-control',path:'src/pricing.mjs',find:"throw new RangeError('Invalid quantity');",replace:"throw new RangeError('Invalid quantity';",test:'tests/check-order.test.mjs',title:'rejects empty lines',expected:'INVALID_MUTANT',gate_id:'pricing'},
   ].map(row => JSON.stringify(row)).join('\n') + '\n');
-  const git = (...args: string[]) => ok({file: 'git', args: ['-c','core.hooksPath=' + os.devNull, ...args]}).trim();
+  const git = (...args: string[]) => ok({file: 'git', args: ['-c','core.hooksPath=/dev/null', ...args]}).trim();
   git('init', '-q', '-b', 'main');
   git('add', '.');
   git('-c','user.name=Benchmark','-c','user.email=benchmark@localhost','-c','commit.gpgSign=false','commit','-qm','Orders fixture');
