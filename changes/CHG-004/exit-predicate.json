@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Keep receipt identity stable across Git index cache refresh while detecting staged changes",
+    "check_commands": [
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}

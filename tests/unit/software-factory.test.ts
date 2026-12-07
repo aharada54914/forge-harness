@@ -11,7 +11,7 @@ import { parseYaml } from '../../src/packs/yaml.ts';
 import { adrBlockers, readAdrLedger, recordAdr, type MiniAdr } from '../../src/overdrive/adr-brief.ts';
 import { scrubSecrets, sha256 } from '../../src/packs/support.ts';
 import { lockDomain, renderStatechart, writeStatechartEvidence } from '../../src/packs/ddd.ts';
-import { harness, put, readyToShip, tempRepo } from './fixtures.ts';
+import { harness, ledgerThrough, put, readyToShip, tempRepo } from './fixtures.ts';
 
 const entry = join(harness, 'bin/forge.mjs');
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'FORGE_TLA2TOOLS_JAR'));
@@ -594,14 +594,47 @@ test('Mini-ADR ledger: provisional work continues, one-way doors wait, overrides
   assert.deepEqual(forge(root, ['status'], 0).data.spec_decisions, []);
 });
 
+// Use the fixture's Antigravity hook and enclosing sandbox independently of the developer's editor.
+function isolatedForge(root: string) {
+  forge(root, ['init', root], 0);
+  for (const dir of ['.claude', '.codex', '.github/hooks']) rmSync(join(root, dir), { recursive: true, force: true });
+  const fixtureEnv = Object.fromEntries(Object.entries(env).filter(([key]) => /^(PATH|HOME|TMPDIR|FORGE_OS_SANDBOX_.*|FORGE_SANDBOX_.*)$/.test(key)));
+  return {fixtureEnv, cli: (args: string[], expected = 0) => forge(root, args, expected, fixtureEnv)};
+}
+
+test('unblock resumes a governed tier-0 change without issuing an autonomous grant', { skip: process.platform === 'win32' }, t => {
+  const root = gitRepo(t);
+  const {cli} = isolatedForge(root);
+  const id = 'CHG-001';
+  ledgerThrough(root, id, ['SCOPING', 'SPEC_APPROVED', 'IMPLEMENTING', 'BLOCKED']);
+  assert.equal(cli(['unblock', id, '--reverify']).state, 'SELF_CHECKING');
+  const resumed = readState(root, id);
+  assert.equal(resumed.execution_mode, 'governed');
+  assert.equal(resumed.autonomy_grant, undefined);
+});
+
+test('governed hotfix recovery remains blocked when approval is missing or stale', { skip: process.platform === 'win32' }, t => {
+  const root = gitRepo(t);
+  const {cli} = isolatedForge(root);
+  for (const [id, targetSha, expected] of [
+    ['CHG-001', '', 'APPROVAL_REQUIRED'], ['CHG-002', 'f'.repeat(40), 'APPROVAL_STALE'],
+  ] as const) {
+    ledgerThrough(root, id, ['HOTFIX_EXPEDITED', 'BLOCKED'], {
+      risk_tier: 'tier-2', change_kind: 'hotfix', hotfix_justification: 'Restore the service',
+      ...(targetSha && {approval: {mechanism: 'signed-tag', approver: 'operator', approved_at: '2026-01-01T00:00:00Z', target_sha: targetSha, verified: true}}),
+    });
+    const result = cli(['unblock', id, '--reverify'], 2);
+    assert.equal(result.code, expected);
+    const run = readState(root, id);
+    assert.equal(run.state, 'BLOCKED');
+    assert.equal(run.autonomy_grant, undefined);
+  }
+});
+
 test('an irreversible ADR at SPEC_APPROVED resumes through approval and stops at IMPLEMENTING', { skip: process.platform === 'win32' }, t => {
   const root = gitRepo(t);
   const id = 'CHG-001';
-  forge(root, ['init', root], 0);
-  // Use the fixture's Antigravity hook and the enclosing kernel sandbox, independent of the developer's editor.
-  for (const dir of ['.claude', '.codex', '.github/hooks']) rmSync(join(root, dir), { recursive: true, force: true });
-  const fixtureEnv = Object.fromEntries(Object.entries(env).filter(([key]) => /^(PATH|HOME|TMPDIR|FORGE_OS_SANDBOX_.*|FORGE_SANDBOX_.*)$/.test(key)));
-  const cli = (args: string[], expected = 0) => forge(root, args, expected, fixtureEnv);
+  const {cli, fixtureEnv} = isolatedForge(root);
   cli(['plan', 'Review irreversible choice', '--risk-tier', 'tier-0']);
   const fixture = pathToFileURL(join(harness, 'tests/unit/fixtures.ts')).href;
   const prepare = spawnSync(process.execPath, ['--input-type=module', '-e', 'import { approveTierZero } from ' + JSON.stringify(fixture) +
@@ -617,6 +650,16 @@ test('an irreversible ADR at SPEC_APPROVED resumes through approval and stops at
   const resumed = cli(['overdrive', '--resume', id]);
   assert.equal(resumed.state, 'IMPLEMENTING');
   assert.deepEqual(resumed.run.history.slice(-4).map((e: { to: string }) => e.to), ['BLOCKED', 'SCOPING', 'SPEC_APPROVED', 'IMPLEMENTING']);
+  for (const phase of ['IMPLEMENTING', 'SELF_CHECKING']) {
+    const {adr} = cli(['adr', 'record', id, '--question', 'Pick a format during ' + phase + '?', '--option', 'a:First', '--option', 'b:Second', '--provisional', 'a']);
+    cli(['adr', 'resolve', id, '--id', adr.adr_id, '--choice', 'b', '--by', 'alice']);
+    const before = readState(root, id);
+    const waiting = cli(['overdrive', '--resume', id], 2);
+    assert.deepEqual([waiting.state, waiting.code, waiting.run.fencing_token], [phase, 'ADR_OVERRIDE_UNRECONCILED', before.fencing_token]);
+    cli(['adr', 'reconcile', id, '--id', adr.adr_id]);
+    assert.equal(cli(['overdrive', '--resume', id], 2).code, 'GATE_EVIDENCE_REQUIRED');
+    assert.equal(readState(root, id).state, 'SELF_CHECKING');
+  }
 });
 
 test('ADR retries repair projections after a ledger-only write at every step', t => {

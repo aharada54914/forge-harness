@@ -228,8 +228,10 @@ test('worktree fingerprint uses file content, executable mode, canonical symlink
   const before = computeWorktreeStateDigest(root);
   const script = "import {computeWorktreeStateDigest as digest} from " +
     JSON.stringify(new URL('../../src/ledger/worktree-digest.ts',import.meta.url).href) + ";console.log(digest(process.cwd()))";
-  const child = spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:root,env:{...process.env,PATH:''},encoding:'utf8'});
-  assert.equal(child.stdout.trim(),before,child.stderr);
+  for (const searchPath of ['', tempRepo(t)]) {
+    const child = spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:root,env:{...process.env,PATH:searchPath},encoding:'utf8'});
+    assert.equal(child.stdout.trim(),before,child.stderr);
+  }
   assert.equal(computeWorktreeStateDigest(join(root,'src')),before);
   writeFileSync(file,'2');
   assert.notEqual(computeWorktreeStateDigest(root),before);
@@ -277,6 +279,15 @@ test('every path to READY_TO_SHIP needs a reconcile-prepare receipt bound to the
   assert.equal(prepared.receipt.change_id, 'CHG-001');
   assert.equal(prepared.receipt.spec_baseline_sha256, run.spec_baseline_sha256);
   assert.equal(prepared.receipt.head_sha, git('rev-parse', 'HEAD').toString().trim());
+  assert.ok(gateEvidence(root, run, 'READY_TO_SHIP')['reconcile-prepare']);
+  const indexFile = join(root, '.git/index');
+  const indexBefore = readFileSync(indexFile);
+  git('update-index', '--index-version', indexBefore.readUInt32BE(4) === 4 ? '2' : '4');
+  assert.notDeepEqual(readFileSync(indexFile), indexBefore);
+  assert.ok(gateEvidence(root, run, 'READY_TO_SHIP')['reconcile-prepare']);
+  git('update-index', '--chmod=+x', 'app.js');
+  assert.throws(() => gateEvidence(root, run, 'READY_TO_SHIP'), {code: 'STALE_GATE_EVIDENCE'});
+  git('reset', '-q', 'HEAD', '--', 'app.js');
   assert.ok(gateEvidence(root, run, 'READY_TO_SHIP')['reconcile-prepare']);
   const original = readFileSync(prepared.path, 'utf8');
   writeFileSync(prepared.path, original.replace(prepared.receipt.spec_baseline_sha256, 'f'.repeat(64)));

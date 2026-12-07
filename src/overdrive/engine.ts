@@ -565,7 +565,7 @@ export function unblockWorkflow(root: string, changeId: string, opts: {reverify:
     return workflowResult(move(root,run,'SCOPING',requireHead(root),'Resume specification review'));
   }
   return workflowResult(move(root, run, target, requireHead(root), 'Isolation and predicate reverified',
-    {issueFreshGrant: true}, {coverage_complete: false}));
+    {issueFreshGrant: run.execution_mode === 'overdrive'}, {coverage_complete: false}));
 }
 
 function experimentGit(cwd: string, args: string[], env: NodeJS.ProcessEnv): Buffer {
