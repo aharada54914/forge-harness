@@ -1,6 +1,6 @@
 # Forge Harness v6.0
 
-[![CLI v6.0.0](https://img.shields.io/badge/CLI-v6.0.0-264b72)](package.json) [![有限モデル 8 件](https://img.shields.io/badge/formal_models-8-285c42)](formal/PROOF_REPORT.md)
+[![CLI v6.0.0](https://img.shields.io/badge/CLI-v6.0.0-264b72)](package.json) [![TLA+ 仕様 9 件](https://img.shields.io/badge/TLA%2B_models-9-285c42)](formal/PROOF_REPORT.md)
 
 **Overdrive Autonomous Verification Factory**
 
@@ -455,11 +455,11 @@ xychart-beta
 | 回帰テスト | 単体・敵対的入力・契約 143 件（うち単体 127 件）、認可 2 件、形式 8 件 | 3 OS マトリクスで継続検証 |
 | 敵対的コマンド遮断テスト | 80/80 遮断（100%） | 境界突破・危険コマンドをフックで確実に拒否 |
 | 縮小付きプロパティテスト（PBT） | 68 プロパティ（12 スイート） | 自動生成した入力から最小の反例を探索 |
-| ミュータント校正 | ハーネス本体の意味変異 14/14 検出 | 無効変異は対照群として分母から除外 |
+| ミュータント校正 | ハーネス本体の意味変異 16/16 検出 | 無効変異は対照群として分母から除外 |
 | TypeScript 有限モデル検証 | 8 モデル、14,649 状態、85,238 遷移 | 探索範囲で不変条件違反・デッドロック 0 件 |
-| TLA+ / TLC 2.19 | 対応する 8 仕様すべて完走 | 状態表現が異なるため TS と TLC は別集計 |
+| TLA+ / TLC 2.19 | 9 仕様すべて完走（Git index と検証証跡の鮮度を含む） | 状態表現が異なるため TS と TLC は別集計 |
 
-8 つの形式モデルの対象は、配送と再開、エポック台帳、サンドボックス権限の包含、フック応答、入力範囲、副作用観測、免除の所有者、JCS 正規化です。検証中に見つけて修正した 5 件の反例や、実 DB・Linux 実機などの未照合範囲も公開しています。[形式検証報告](formal/PROOF_REPORT.md)・[テスト実行記録](https://github.com/aharada54914/forge-harness/pull/1)
+TypeScript と TLA+ の双方で検査する 8 モデルの対象は、配送と再開、エポック台帳、サンドボックス権限の包含、フック応答、入力範囲、副作用観測、免除の所有者、JCS 正規化です。検証中に見つけて修正した 5 件の反例や、実 DB・Linux 実機などの未照合範囲も公開しています。[形式検証報告](formal/PROOF_REPORT.md)・[テスト実行記録](https://github.com/aharada54914/forge-harness/pull/1)
 
 ## データの扱いとセキュリティ上の注意
 
@@ -474,5 +474,5 @@ xychart-beta
 | --- | --- |
 | [アーキテクチャ](docs/architecture.md) | 純粋コアと境界の分離、ハッシュ失効、台帳復旧、OS 隔離、ドメインパックの仕組みを知る |
 | [リファレンス](docs/reference.md) | 全コマンド、フラグ、役割、終了コード、JSON Schema、テスト実行手順を引く |
-| [形式検証報告](formal/PROOF_REPORT.md) | 8 モデルの探索範囲、反例修正、再現コマンドを確認する |
+| [形式検証報告](formal/PROOF_REPORT.md) | 各モデルの探索範囲、反例修正、再現コマンドを確認する |
 | [仕様の目次](docs/spec/README.md) | 設計意図、互換性マトリクス、Day 2 運用まで詳しく読む |

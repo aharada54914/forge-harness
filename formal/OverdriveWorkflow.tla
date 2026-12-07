@@ -1,8 +1,8 @@
 ---- MODULE OverdriveWorkflow ----
 EXTENDS Naturals, Sequences, FiniteSets
 
-VARIABLES phase, tier, mode, independent, grant, door, failures, drift, gate, hotfix
-vars == <<phase,tier,mode,independent,grant,door,failures,drift,gate,hotfix>>
+VARIABLES phase, tier, mode, independent, grant, door, failures, drift, gate, hotfix, implemented
+vars == <<phase,tier,mode,independent,grant,door,failures,drift,gate,hotfix,implemented>>
 Terminal == {"DELIVERED","RECONCILED"}
 Edges(p) == CASE p="INIT" -> {"SCOPING","HOTFIX_EXPEDITED"}
  [] p="SCOPING" -> {"SPEC_EVALUATING","SPEC_APPROVED","BLOCKED","FAILED"}
@@ -23,11 +23,12 @@ Issues(p,q) == (p \in {"SCOPING","SPEC_EVALUATING"} /\ q="SPEC_APPROVED")
 Protected == IF mode="governed" /\ tier=0 THEN {"RECONCILED","RECONCILING","DELIVERED"}
  ELSE {"RECONCILED","RECONCILING","DELIVERED","SPEC_APPROVED","SELF_CHECKING","EVALUATING","READY_TO_SHIP","IMPLEMENTING"}
 Healthy == independent /\ ~drift /\ gate="fresh" /\ ~door
-Init == /\ phase="INIT" /\ tier \in 0..2 /\ mode \in {"overdrive","governed"}
+Init == /\ phase="INIT" /\ implemented=FALSE /\ tier \in 0..2 /\ mode \in {"overdrive","governed"}
         /\ independent \in BOOLEAN /\ grant \in BOOLEAN /\ door \in BOOLEAN
         /\ failures \in 0..2 /\ drift \in BOOLEAN /\ gate \in {"missing","fresh","stale"}
         /\ hotfix \in (IF tier=2 THEN BOOLEAN ELSE {FALSE})
-Advance == \E q \in Edges(phase):
+StepTo(q) == /\ q \in Edges(phase)
+  /\ implemented'=(implemented \/ q="IMPLEMENTING")
   /\ (q \in {"HOTFIX_EXPEDITED","RECONCILING","RECONCILED"} => hotfix)
   /\ (hotfix /\ phase="INIT" => q="HOTFIX_EXPEDITED")
   /\ (tier>0 => <<phase,q>> \notin {<<"SCOPING","SPEC_APPROVED">>,<<"SELF_CHECKING","READY_TO_SHIP">>})
@@ -36,7 +37,17 @@ Advance == \E q \in Edges(phase):
   /\ (q="DELIVERED" => Healthy)
   /\ phase'=q /\ grant'=(q#"BLOCKED" /\ (grant \/ (mode="overdrive" /\ Issues(phase,q))))
   /\ UNCHANGED <<tier,mode,independent,door,failures,drift,gate,hotfix>>
-Restore == /\ phase \notin Terminal
+\* unblockTarget reads whether IMPLEMENTING ever occurred in the ledger history.
+RecoveryTarget == IF hotfix THEN "RECONCILING" ELSE IF implemented THEN "SELF_CHECKING" ELSE "SCOPING"
+RequestFreshGrant(q) == q#"SCOPING" /\ mode="overdrive"
+LegacyRequestFreshGrant(q) == q#"SCOPING"
+UnblockTo(q) == /\ q=RecoveryTarget /\ failures<2
+                /\ (RequestFreshGrant(q) => mode="overdrive")
+                /\ (mode="overdrive" /\ q#"SCOPING" => RequestFreshGrant(q))
+                /\ StepTo(q)
+Advance == \E q \in Edges(phase):
+           IF phase="BLOCKED" /\ q#"FAILED" THEN UnblockTo(q) ELSE StepTo(q)
+Restore == /\ phase \notin Terminal /\ UNCHANGED implemented
  /\ ((grant#TRUE /\ grant'=TRUE /\ UNCHANGED <<phase,tier,mode,hotfix,independent,door,failures,drift,gate>>) \/
      (independent#TRUE /\ independent'=TRUE /\ UNCHANGED <<phase,tier,mode,hotfix,grant,door,failures,drift,gate>>) \/
      (door#FALSE /\ door'=FALSE /\ UNCHANGED <<phase,tier,mode,hotfix,grant,independent,failures,drift,gate>>) \/
@@ -46,5 +57,9 @@ Restore == /\ phase \notin Terminal
 Done == phase \in Terminal /\ UNCHANGED vars
 Next == Advance \/ Restore \/ Done
 DeliverySound == phase="DELIVERED" => Healthy
-RecoveryAvailable == phase="BLOCKED" => ENABLED (Advance \/ Restore)
+\* The caller reverified isolation and the exit predicate. A governed approval, when needed, is current.
+RecoveryAvailable == (phase="BLOCKED" /\ failures<2
+                       /\ (mode="overdrive" \/ RecoveryTarget \notin Protected \/ grant))
+                     => ENABLED (Advance /\ phase'=RecoveryTarget)
+PremiseRequired == (phase="BLOCKED" /\ failures=2) => ~ENABLED (Advance /\ phase'=RecoveryTarget)
 ====
