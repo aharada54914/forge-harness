@@ -47,7 +47,7 @@ const attention = (i: Item) => alerts.has(i.state) || auditAlert(i.trail_audit_s
 
 function trustedPath(root: string, path: string) {
   // A project can contain symlinks into the user's home. The collector only serves local evidence.
-  if (existsSync(path) && realpathSync(path) !== path) throw new Error(`Symlink in dashboard input: ${relative(root, path)}`);
+  if (existsSync(path) && realpathSync.native(path) !== path) throw new Error(`Symlink in dashboard input: ${relative(root, path)}`);
   return path;
 }
 
@@ -189,7 +189,7 @@ export function buildDashboardSnapshot(repoRoot: string, harnessRoot: string): D
     data: null,
   };
   try {
-    const { data, changedAt } = collect(realpathSync(repoRoot));
+    const { data, changedAt } = collect(realpathSync.native(repoRoot));
     snapshot.data = data;
     snapshot.revision = jcsSha256(data);
     Object.assign(snapshot.freshness, { checked_at: now, changed_at: changedAt, last_success_at: now });

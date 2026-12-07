@@ -240,10 +240,10 @@ export function authenticatedReceipt(repoRoot: string, role: string, file: strin
 export function authenticatedAttestation(repoRoot: string, role: string, envelope: unknown, approverPublicKey?: string) {
   if (!/^[a-z][a-z0-9-]*$/.test(role)) return null;
   try {
-    const root = realpathSync(repoRoot);
+    const root = realpathSync.native(repoRoot);
     const store = join(userInfo().homedir, '.config', 'forge', 'domain-trust');
     const scoped = join(store, 'projects', sha256(root), role + '.pem');
-    const trust = realpathSync(existsSync(scoped) ? scoped : join(store, role + '.pem'));
+    const trust = realpathSync.native(existsSync(scoped) ? scoped : join(store, role + '.pem'));
     if (trust === root || trust.startsWith(root + sep)) return null;
     const pinned = createPublicKey(readFileSync(trust));
     const key = approverPublicKey === undefined ? pinned : createPublicKey(approverPublicKey);
@@ -445,7 +445,7 @@ const MODEL_CLI_STATE = ['.codex', '.claude', '.config/claude', '.cache/claude',
 const MODEL_CLI_READS = ['.local', '.nvm', '.config', 'Library/Keychains', 'Library/Preferences'];
 const MODEL_CLI_ENV = ['USER', 'LOGNAME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS'];
 function evaluatorHome(opts: SandboxOptions) {
-  return realpathSync(opts.env?.FORGE_EVALUATOR_HOME ?? homedir());
+  return realpathSync.native(opts.env?.FORGE_EVALUATOR_HOME ?? homedir());
 }
 
 function linuxMaskEntries(dir: string) {
@@ -520,9 +520,9 @@ function openLinuxPath(file: string): number {
 
 function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, context?: BrokerContext, scopes?: SandboxScope[], peer?: PeerRuntime, maskRoot?: string,
   fds: number[] = [], maskChecks: string[] = []): string[] | null {
-  const projectReads = [realpathSync(opts.cwd), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
-    ...(opts.allowedReadDirs ?? []).map(p => realpathSync(p))];
-  const readFiles = (opts.allowedReadFiles ?? []).map(path => realpathSync(path));
+  const projectReads = [realpathSync.native(opts.cwd), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
+    ...(opts.allowedReadDirs ?? []).map(p => realpathSync.native(p))];
+  const readFiles = (opts.allowedReadFiles ?? []).map(path => realpathSync.native(path));
   if (readFiles.some(file => file.split(sep).some(part => part.startsWith('.env'))))
     throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Cannot grant access to an environment file.');
   if (process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec')) {
@@ -532,14 +532,14 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
     const read = [
       '/System', '/Library/Apple', '/Library/Developer/CommandLineTools', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
       '/private/var/db/timezone', '/private/etc/ssl', '/private/etc/openssl',
-      dirname(dirname(realpathSync(process.execPath))), ...projectReads, writeDir, temp, ...(peer ? [peer.dir] : []),
+      dirname(dirname(realpathSync.native(process.execPath))), ...projectReads, writeDir, temp, ...(peer ? [peer.dir] : []),
       ...(home ? ['/Applications', '/Library/Keychains', '/Library/Preferences', '/private/etc', '/private/var/run',
         '/private/var/db/mds', '/private/var/folders', ...MODEL_CLI_READS.map(p => join(home, p)), ...cliState] : []),
     ];
-    const denied = [...new Set([...(peer ? [dirname(peer.dir)] : []), ...(opts.readOnlyWorktree || home ? [realpathSync(opts.cwd)] : []),
-      ...(opts.denyWriteDirs ?? []).map(p => realpathSync(p))])];
+    const denied = [...new Set([...(peer ? [dirname(peer.dir)] : []), ...(opts.readOnlyWorktree || home ? [realpathSync.native(opts.cwd)] : []),
+      ...(opts.denyWriteDirs ?? []).map(p => realpathSync.native(p))])];
     const ancestors = context?.ancestors ?? [];
-    const masks = opts.readOnlyWorktree || opts.isolatedInputs ? [seatbeltInputMask(realpathSync(opts.cwd))] : [];
+    const masks = opts.readOnlyWorktree || opts.isolatedInputs ? [seatbeltInputMask(realpathSync.native(opts.cwd))] : [];
     const scope = {
       writes: [writeDir, temp], denied, masks,
       readLimit: '(require-any ' + [literal('/'), ...read.map(subpath), ...readFiles.map(literal)].join(' ') + ')',
@@ -582,8 +582,8 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
     const args = ['/usr/bin/bwrap', '--unshare-all', ...(opts.allowModelCliAccess ? ['--share-net'] : []), '--die-with-parent', '--new-session'];
     const parents = (context?.ancestors ?? []).map(scope => scope.linux!);
     const isolated = !!opts.isolatedInputs || parents.some(parent => parent.isolated);
-    const reads = [...new Set([dirname(dirname(realpathSync(process.execPath))), ...projectReads])];
-    const denied = (opts.denyWriteDirs ?? []).filter(existsSync).map(p => realpathSync(p));
+    const reads = [...new Set([dirname(dirname(realpathSync.native(process.execPath))), ...projectReads])];
+    const denied = (opts.denyWriteDirs ?? []).filter(existsSync).map(p => realpathSync.native(p));
     const writes = [writeDir, temp];
     const grants = [...reads, ...readFiles, ...writes, ...denied];
     const protectedRoots = [...new Set(parents.flatMap(parent => parent.protectedRoots))];
@@ -677,7 +677,7 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
     args.push('--cap-drop', 'ALL');
     for (const dir of privateRoots) args.push('--remount-ro', dir);
     if (isolated) args.push('--remount-ro', '/');
-    args.push('--chdir', realpathSync(opts.cwd), '--');
+    args.push('--chdir', realpathSync.native(opts.cwd), '--');
     return args;
   }
   return null;
@@ -709,7 +709,7 @@ export async function runSandboxedCommand(argv: readonly string[], opts: Sandbox
     throw unavailable('Active sandbox has no trusted broker for a narrower command.');
   }
   const base = darwin && !active ? '/private/tmp' : tmpdir();
-  const temp = realpathSync(mkdtempSync(join(base, 'fg-')));
+  const temp = realpathSync.native(mkdtempSync(join(base, 'fg-')));
   let brokerDir: string | undefined;
   try {
     if (darwin) mkdirSync(join(temp, 's'), {mode:0o700});
@@ -762,8 +762,8 @@ async function launchWithMounts(argv: readonly string[], opts: SandboxOptions, t
   context: BrokerContext | undefined, callerPath: string | undefined, signal: AbortSignal | undefined,
   maskRoot: string | undefined, mountFds: number[]): Promise<CmdResult> {
   const linux = maskRoot !== undefined;
-  const writeDir = opts.readOnlyWorktree ? temp : realpathSync(opts.allowedWriteDir ?? opts.cwd);
-  if (opts.readOnlyWorktree && within(realpathSync(opts.cwd), temp)) throw unavailable('Scratch must be outside the worktree.');
+  const writeDir = opts.readOnlyWorktree ? temp : realpathSync.native(opts.allowedWriteDir ?? opts.cwd);
+  if (opts.readOnlyWorktree && within(realpathSync.native(opts.cwd), temp)) throw unavailable('Scratch must be outside the worktree.');
   const ancestors = context?.ancestors ?? [];
   if (ancestors.some(parent => [writeDir, temp].some(p =>
     !parent.writes.some(dir => within(dir,p)) || parent.denied.some(dir => within(dir,p))))) {
@@ -786,7 +786,7 @@ async function launchWithMounts(argv: readonly string[], opts: SandboxOptions, t
     [join(peer!.dir, 'forge-peercred-check'), ...maskChecks, ...(socketPolicy ? ['--unix-only'] : []), '--'] : [];
   if (prefix?.[0] === '/usr/bin/sandbox-exec' || linux) {
     env.FORGE_OS_SANDBOX_ACTIVE = '1';
-    if (opts.readOnlyWorktree) env.FORGE_OS_SANDBOX_PROTECTED_ROOT = realpathSync(opts.cwd);
+    if (opts.readOnlyWorktree) env.FORGE_OS_SANDBOX_PROTECTED_ROOT = realpathSync.native(opts.cwd);
   }
   const probeBackend = () => {
     if (!prefix) return;
@@ -813,7 +813,7 @@ async function launchWithMounts(argv: readonly string[], opts: SandboxOptions, t
   }
   if (nodeCommand && command.includes('--permission') && peer) command.splice(1, 0, '--allow-fs-read=' + peer.dir);
   if (nodeCommand && !command.includes('--permission')) {
-    const read = [realpathSync(opts.cwd), writeDir, temp, ...(peer ? [peer.dir] : []), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
+    const read = [realpathSync.native(opts.cwd), writeDir, temp, ...(peer ? [peer.dir] : []), ...(opts.isolatedInputs ? [] : [resolve(import.meta.dirname, '../..')]),
       ...(opts.allowedReadDirs ?? []), ...(opts.allowedReadFiles ?? []), ...(context ? [env.FORGE_SANDBOX_BROKER_SOCK!] : [])];
     const args = ['--permission', ...read.map(p => '--allow-fs-read=' + p),
       '--allow-fs-write=' + writeDir, '--allow-fs-write=' + temp];

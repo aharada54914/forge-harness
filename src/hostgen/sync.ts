@@ -473,7 +473,7 @@ const buildPlan = (target: string, harness: string, opts: SyncOptions): Plan => 
   const defaultBin = targetFile(target, '.forge/bin/forge-fast');
   opts.watchInput?.(defaultBin);
   inputs.push(defaultBin);
-  const fastBin = opts.useFastHookBin ? realpathSync(resolve(target, opts.useFastHookBin)) : executableNative(defaultBin);
+  const fastBin = opts.useFastHookBin ? realpathSync.native(resolve(target, opts.useFastHookBin)) : executableNative(defaultBin);
   const fastSha = fastBin ? sha(readFileSync(fastBin)) : undefined;
   files.set(ENTRY, entryMjs(posix(relative(target, harness)) || '.', hookSha, false, fastBin ? { path: fastBin, sha: fastSha! } : undefined));
   files.set(TRUST, json({ harness, hookSha, entrySha: sha(files.get(ENTRY)!),

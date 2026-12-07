@@ -334,7 +334,7 @@ export const validateSqlContract = (contractPath: string, migrationsDir: string 
   let changed: typeof allStmts;
   let existing: Set<string>;
   try {
-    if (isAbsolute(c.migration_owner.source_dir) || rel(repoRoot, migDir).startsWith('..') || (existsSync(migDir) && !realpathSync(migDir).startsWith(realpathSync(repoRoot) + sep)))
+    if (isAbsolute(c.migration_owner.source_dir) || rel(repoRoot, migDir).startsWith('..') || (existsSync(migDir) && !realpathSync.native(migDir).startsWith(realpathSync.native(repoRoot) + sep)))
       throw new Error('migration directory must be inside the repository');
     if (existsSync(migDir) && statSync(migDir).isDirectory()) {
       migrations = walk(migDir, n => n.toLowerCase().endsWith('.sql'))
@@ -477,7 +477,7 @@ export const validateSqlContract = (contractPath: string, migrationsDir: string 
   if (required.length || c.mutation_check_ref) {
     const ref = c.mutation_check_ref;
     const path = ref ? join(repoRoot, ref) : null;
-    if (!path || !existsSync(path) || !realpathSync(path).startsWith(realpathSync(repoRoot) + sep))
+    if (!path || !existsSync(path) || !realpathSync.native(path).startsWith(realpathSync.native(repoRoot) + sep))
       findings.push(sf('SQL_MUTATION_SET_MISSING', `Planted-mutation set required (${required.map((r) => r.category).join(', ')}) but ${ref ?? 'mutation_check_ref'} is missing.`, 'Add mutation_check_ref (JSON Lines: id, category, target, expected_failing_test).', { file: contractRel }));
     else {
       const parsed = readMutationCounts(path);
@@ -538,9 +538,9 @@ const verifierIdentity = (argv: string[]) => {
     (process.env.PATH ?? '').split(delimiter).filter(Boolean).flatMap(dir => extensions.map(ext => join(dir, argv[0] + ext)));
   const binary = candidates.find(p => existsSync(p) && statSync(p).isFile());
   if (!binary) throw new Error('verifier executable not found');
-  const command = [realpathSync(binary), ...argv.slice(1).map(a => {
+  const command = [realpathSync.native(binary), ...argv.slice(1).map(a => {
     const path = resolve(a);
-    return !a.startsWith('-') && existsSync(path) && statSync(path).isFile() ? realpathSync(path) : a;
+    return !a.startsWith('-') && existsSync(path) && statSync(path).isFile() ? realpathSync.native(path) : a;
   })];
   const files = command.filter(p => isAbsolute(p) && existsSync(p) && statSync(p).isFile()).map(path => {
     if (path.split(sep).some(part => part.startsWith('.env'))) throw new Error('Environment files cannot be SQL verifier inputs.');
@@ -552,8 +552,8 @@ const verifierIdentity = (argv: string[]) => {
 const verificationInputs = (v: SqlValidation, contractPath: string, harnessRoot: string, argv: string[] | null) => {
   const c = v.contract!;
   const artifact = (path: string) => {
-    const real = realpathSync(path);
-    if (!real.startsWith(realpathSync(v.repoRoot) + sep) || real.split(sep).some(part => part.startsWith('.env')) || !statSync(real).isFile())
+    const real = realpathSync.native(path);
+    if (!real.startsWith(realpathSync.native(v.repoRoot) + sep) || real.split(sep).some(part => part.startsWith('.env')) || !statSync(real).isFile())
       throw new Error('verification input must be a regular non-environment file within the repository');
     const bytes = readFileSync(real);
     return { path: rel(v.repoRoot, path), sha256: sha256(bytes), text: bytes.toString('utf8') };
@@ -794,7 +794,7 @@ export interface SqlObserveOptions {
 }
 
 function observationInput(path: string, root: string) {
-  const file = realpathSync(resolve(root, path));
+  const file = realpathSync.native(resolve(root, path));
   if (file.split(sep).some(p => p.startsWith('.env')) || !statSync(file).isFile())
     throw new Error('Expected a regular database or telemetry file');
   return file;

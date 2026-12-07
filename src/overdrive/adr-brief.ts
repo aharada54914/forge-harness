@@ -346,7 +346,7 @@ export const writeBrief = (root: string, harness: string, id: string, out?: stri
   mkdirSync(dirname(path), { recursive: true });
   writeAtomic(path, md);
   return {
-    status: 'PASS', exitCode: 0, change_id: id, path: relative(realpathSync(root), path).split(sep).join('/'),
+    status: 'PASS', exitCode: 0, change_id: id, path: relative(realpathSync.native(root), path).split(sep).join('/'),
     open_adrs: adrs.filter((a) => a.status === 'provisional' || a.status === 'blocked').length,
     overridden_adrs: adrs.filter((a) => a.status === 'overridden').length, markdown: md,
   };
