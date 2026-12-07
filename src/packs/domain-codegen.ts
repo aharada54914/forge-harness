@@ -676,8 +676,8 @@ export const auditDomainBoundary = (repoRoot: string, harnessRoot: string, opts:
   if (!validation.graph) return { diagnostic: { ...validation.diagnostic, command }, alignment: empty };
   const machines = validation.graph.state_machines ?? [];
   const ts: typeof TS = load('typescript');
-  const root = realpathSync(repoRoot);
-  const domainRoots = dirs.flatMap((d) => (d.abs && existsSync(d.abs) ? [realpathSync(d.abs)] : []));
+  const root = realpathSync.native(repoRoot);
+  const domainRoots = dirs.flatMap((d) => (d.abs && existsSync(d.abs) ? [realpathSync.native(d.abs)] : []));
   const inDomain = (file: string) => domainRoots.some((d) => file === d || file.startsWith(d + sep));
   const findings: Finding[] = [...referentialFindings(validation.graph)];
   const sources = new Map<string, string>();
@@ -698,7 +698,7 @@ export const auditDomainBoundary = (repoRoot: string, harnessRoot: string, opts:
   if (appAbs && existsSync(appAbs))
     for (const file of walk(appAbs, (p) => SOURCE.test(p))) {
       const name = rel(root, file);
-      if (inDomain(realpathSync(file)) || TEST_FILE.test(basename(file)) || name.split('/').some((part) => part === 'tests' || part === '__tests__')) continue;
+      if (inDomain(realpathSync.native(file)) || TEST_FILE.test(basename(file)) || name.split('/').some((part) => part === 'tests' || part === '__tests__')) continue;
       findings.push(...scatteredFindings(ts, parseSource(ts, name, readFileSync(file, 'utf8')), name, stateField, states));
     }
   const lookedUp = new Set(modules.flatMap((m) => [...m.tableLookups]));

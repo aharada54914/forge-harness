@@ -362,7 +362,7 @@ const sourceFiles = (root: string): string[] => {
     .map((f) => {
       if (f.split('/').some(part => part.startsWith('.env'))) throw new Error('Tracked environment paths cannot be cloud inputs.');
       const path = resolve(root, f);
-      if (!lstatSync(path).isFile() || realpathSync(path) !== path) throw new Error('Unsupported non-regular cloud input: ' + f);
+      if (!lstatSync(path).isFile() || realpathSync.native(path) !== path) throw new Error('Unsupported non-regular cloud input: ' + f);
       return path;
     });
 };
@@ -384,8 +384,8 @@ const evidenceDirectory = (root: string, directory: string): void => {
 
 const synth = async (repoRoot: string, intent: CloudIntent): Promise<SynthOutcome> => {
   const stack = join(repoRoot, intent.stack_path);
-  const staging = realpathSync(mkdtempSync(join(tmpdir(), 'forge-cloud-inputs-')));
-  const temp = realpathSync(mkdtempSync(join(tmpdir(), 'forge-synth-')));
+  const staging = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-cloud-inputs-')));
+  const temp = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-synth-')));
   try {
     // Synthesize from the same tracked inventory recorded by the receipt. Never expose the original checkout.
     for (const source of sourceFiles(repoRoot)) {
@@ -395,7 +395,7 @@ const synth = async (repoRoot: string, intent: CloudIntent): Promise<SynthOutcom
     }
     const deps = [...new Set([join(stack, 'node_modules'), join(repoRoot, 'node_modules')])].filter(existsSync);
     for (const source of deps) {
-      if (realpathSync(source) !== source) throw new Error('External node_modules directory.');
+      if (realpathSync.native(source) !== source) throw new Error('External node_modules directory.');
       cpSync(source, join(staging, rel(repoRoot, source)), {
         recursive: true, verbatimSymlinks: true, filter: path => !basename(path).startsWith('.env'),
       });
@@ -1015,7 +1015,7 @@ const fetchChain = async (
 export const planAndValidateCloud = async (repoRoot: string, harnessRoot: string, opts: CloudOptions): Promise<CloudResult> => {
   const started = performance.now();
   const cmd = `forge cloud ${opts.mode}`;
-  repoRoot = realpathSync(repoRoot);
+  repoRoot = realpathSync.native(repoRoot);
   const pinned = opts.attesterWorkflow ?? process.env.FORGE_CLOUD_ATTEST_WORKFLOW;
   const loaded = loadIntents(repoRoot, harnessRoot, opts.writeWorkflow ? undefined : opts.unit);
   const findings = [...loaded.findings];
@@ -1087,7 +1087,7 @@ export const planAndValidateCloud = async (repoRoot: string, harnessRoot: string
       if (
         !files.includes(path) ||
         !files.some((f) => f.startsWith(join(repoRoot, intent.stack_path) + sep)) ||
-        realpathSync(join(repoRoot, intent.stack_path)) !== join(repoRoot, intent.stack_path)
+        realpathSync.native(join(repoRoot, intent.stack_path)) !== join(repoRoot, intent.stack_path)
       )
         throw new Error('Stack and intent must be backed by regular tracked source files.');
     } catch (e) {
@@ -1260,7 +1260,7 @@ const checkCloudInputs = (root: string, intentFile: string, receipt: CloudReceip
   for (const artifact of receipt.input_artifacts) {
     if (!['template.json', 'source-manifest'].includes(artifact.path)) throw new Error('Unexpected CI artifact.');
     const path = join(inputs, artifact.path);
-    if (realpathSync(path) !== path || !lstatSync(path).isFile() || sha256File(path) !== artifact.sha256)
+    if (realpathSync.native(path) !== path || !lstatSync(path).isFile() || sha256File(path) !== artifact.sha256)
       throw new Error('Missing or modified CI artifact: ' + artifact.path);
   }
   const files = sourceFiles(root);
@@ -1367,7 +1367,7 @@ const providerObservation = async (root: string, intent: CloudIntent, receipt: C
 /** Import signed CI evidence, authorize an approved preview, or observe provider state. */
 export const runCloudStage = async (repoRoot: string, harnessRoot: string, stage: CloudStage, opts: CloudStageOptions = {}): Promise<CloudResult> => {
   const started = performance.now();
-  repoRoot = realpathSync(repoRoot);
+  repoRoot = realpathSync.native(repoRoot);
   const cmd = 'forge cloud ' + stage;
   const now = opts.now ?? Date.now();
   const done = (findings: Finding[], status?: DiagStatus, receipts: CloudResult['receipts'] = []): CloudResult =>

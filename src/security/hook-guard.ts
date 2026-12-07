@@ -1321,7 +1321,7 @@ function brokerKernelBoundary(outer: string, target: string, secret: string, env
 }
 
 function kernelBoundaryAvailable(cwd: string, env: NodeJS.ProcessEnv): boolean {
-  const outer = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(),'forge-boundary-')));
+  const outer = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(),'forge-boundary-')));
   try {
     const target = path.join(outer,'protected');
     fs.mkdirSync(target);

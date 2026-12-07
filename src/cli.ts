@@ -116,7 +116,7 @@ function object(v: unknown): Record<string, unknown> {
 }
 
 function documentAt(root: string, file: string): unknown {
-  const path = realpathSync(resolve(root, file));
+  const path = realpathSync.native(resolve(root, file));
   if (path.split(sep).some(part => part.startsWith('.env'))) usage('Environment files cannot be used as input');
   return JSON.parse(readFileSync(path, 'utf8'));
 }
@@ -128,8 +128,8 @@ function arrayAt(root: string, file: string): Record<string, unknown>[] {
 }
 
 function localFile(root: string, file: string): string {
-  const real = realpathSync(resolve(root, file));
-  const rel = relative(realpathSync(root), real);
+  const real = realpathSync.native(resolve(root, file));
+  const rel = relative(realpathSync.native(root), real);
   if (rel.split(sep).some(part => part.startsWith('.env')) || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || !statSync(real).isFile()) usage('Expected a project file: ' + file);
   return real;
 }
@@ -256,7 +256,7 @@ type TestRow = {name: string; gate_id: string; exitCode: number; detail: {comman
 function reusableTestProof(root: string, run: WorkflowRun | undefined, head: string, digest: string, dependencies: string, calibration: NonNullable<ReturnType<typeof verifiedCalibration>>, commands: string[]) {
   const file = run ? join(root,'changes',run.change_id,'evidence/verify.json') : join(root,'.forge/evidence/last-verify.json');
   try {
-    if (realpathSync(file) !== join(realpathSync(root), relative(root,file))) return;
+    if (realpathSync.native(file) !== join(realpathSync.native(root), relative(root,file))) return;
     const receipt = JSON.parse(readFileSync(file,'utf8'));
     const {evidence_sha256,...body} = receipt;
     if (body.status !== 'PASS' || body.exitCode !== 0 || body.source_command !== 'verify' ||
@@ -506,7 +506,7 @@ async function evaluateReviews(root: string, id: string, phase: string, printInp
       const {digest_before, digest_after, ...assessment} = row;
       const role = String(row.role);
       const signed = authenticatedReceipt(root,role,join(root,'changes',id,'reviews',role+'.json'));
-      if (!signed || signers.has(signed.signer) || signed.digest !== jcsSha256({...assessment,repository:realpathSync(root)})) {
+      if (!signed || signers.has(signed.signer) || signed.digest !== jcsSha256({...assessment,repository:realpathSync.native(root)})) {
         throw new ForgeError('EVALUATOR_IDENTITY_UNVERIFIED',2,role+' requires a distinct signed attestation matching its review output.');
       }
       signers.add(signed.signer);
@@ -560,7 +560,7 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
     }
     case 'batch': {
       const a = argumentsFor(args, { max: 1 });
-      const cwd = realpathSync(resolve(root, a.pos[0] ?? '.'));
+      const cwd = realpathSync.native(resolve(root, a.pos[0] ?? '.'));
       const chunks: Buffer[] = [];
       let bytes = 0;
       for await (const chunk of process.stdin) {

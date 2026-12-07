@@ -351,11 +351,11 @@ const statechartFindings = (repoRoot: string, g: DomainGraph): Finding[] => {
             !Array.isArray(receipt.terminal_states) || JSON.stringify(receipt.terminal_states) !== JSON.stringify([...(sm.terminal_states ?? [])].sort()) ||
             ((sm.terminal_states?.length ?? 0) > 0 && (receipt.checker === 'lean' || typeof receipt.state_var !== 'string' || !receipt.state_var.trim())) ||
             (sm.state_var !== undefined && receipt.state_var !== sm.state_var)) return true;
-        const root = realpathSync(repoRoot);
+        const root = realpathSync.native(repoRoot);
         for (const input of Object.values(receipt.inputs) as (ModelInput | null)[]) {
           if (input === null) continue;
           if (typeof input.path !== 'string' || isAbsolute(input.path)) return true;
-          const file = realpathSync(resolve(root, input.path));
+          const file = realpathSync.native(resolve(root, input.path));
           if (!file.startsWith(root + sep) || sha256Hex(readFileSync(file)) !== input.sha256) return true;
         }
         const model = resolve(root, receipt.inputs.model.path);
@@ -1623,7 +1623,7 @@ export const writeStatechartEvidence = (repoRoot: string, name: string, r: State
   const portable = (input: ModelInput | null) => {
     if (!input) return null;
     if (modelInput(input.path).sha256 !== input.sha256) throw new Error('statechart input has changed');
-    return { path: relative(realpathSync(repoRoot), realpathSync(input.path)), sha256: input.sha256 };
+    return { path: relative(realpathSync.native(repoRoot), realpathSync.native(input.path)), sha256: input.sha256 };
   };
   const inputs = { model: portable(attestation.binding.model), config: portable(attestation.binding.config), mutations: portable(attestation.binding.mutations) };
   const domain = readText(join(repoRoot, DOMAIN_REL));

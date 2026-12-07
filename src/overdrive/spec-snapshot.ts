@@ -5,7 +5,7 @@ import { rel, sha256, sha256File, walk } from '../packs/support.ts';
 
 /** Pin Markdown spec inputs once, detecting added or removed documents on every subsequent check. */
 export function specSnapshot(root: string, check: boolean) {
-  root = realpathSync(root);
+  root = realpathSync.native(root);
   const dir = join(root, 'specs');
   if (!lstatSync(dir).isDirectory()) throw new Error('SPEC_DIRECTORY_REQUIRED');
   const files = Object.fromEntries(walk(dir, name => name.endsWith('.md') && !name.split('/').some(part => part.startsWith('.')))

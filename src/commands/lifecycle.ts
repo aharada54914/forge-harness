@@ -33,10 +33,10 @@ function selected(root: string, supplied?: string) {
 }
 function projectPath(root: string, path: string) {
   const destination = resolve(root, path);
-  if (!destination.startsWith(realpathSync(root) + sep)) return invalid('Path outside project');
+  if (!destination.startsWith(realpathSync.native(root) + sep)) return invalid('Path outside project');
   let parent = destination;
   while (!existsSync(parent)) parent = dirname(parent);
-  if (realpathSync(parent) !== parent) return invalid('Project path traverses a symbolic link');
+  if (realpathSync.native(parent) !== parent) return invalid('Project path traverses a symbolic link');
   return destination;
 }
 function declaration(root: string, id: string) {
@@ -67,7 +67,7 @@ function impact(root: string, baseline: string) {
 }
 
 export async function runLifecycle(command: string, argv: string[], root: string, harness: string, parse: Parser) {
-  root = realpathSync(root);
+  root = realpathSync.native(root);
   if (command === 'plan' || command === 'change' || command === 'hotfix') {
     const hotfix = command === 'hotfix';
     if (hotfix && argv.shift() !== 'start') return invalid('Use hotfix start INCIDENT');

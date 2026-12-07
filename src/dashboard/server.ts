@@ -150,7 +150,7 @@ export async function startDashboardServer(repoRoot: string, harnessRoot: string
 
 export function initVerifyAppSkill(repoRoot: string, appName: string) {
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(appName)) throw new ForgeError('INVALID_APP_NAME', 2, 'Use a lowercase app slug');
-  const root = realpathSync(repoRoot);
+  const root = realpathSync.native(repoRoot);
   const skillName = 'verify-' + appName;
   const outputs: Record<string, string> = {
     'SKILL.md': `---

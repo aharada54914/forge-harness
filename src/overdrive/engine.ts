@@ -91,7 +91,7 @@ const LOCAL_WORKFLOW_OUTPUTS = [
 
 function installLocalWorkflowExcludes(root: string) {
   const top = git(root, ['rev-parse', '--show-toplevel']);
-  if (!top.ok || fs.realpathSync(top.out) !== fs.realpathSync(root)) return;
+  if (!top.ok || fs.realpathSync.native(top.out) !== fs.realpathSync.native(root)) return;
   const result = git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
   if (!result.ok) throw new ForgeError('GIT_EXCLUDE_UNAVAILABLE', 2, 'Cannot locate the local Git exclude file.');
   const dir = nodePath.dirname(result.out);
@@ -583,7 +583,7 @@ interface Trial {
 // Freeze the current working files once, including unstaged changes. The scratch repository
 // owns its own refs and object store, so a candidate cannot accidentally commit to the project.
 async function withExperiments<T>(repo: string, body: (trial: <R>(fn: (t: Trial) => Promise<R>) => Promise<R>, baseline: string) => Promise<T>): Promise<T> {
-  const root = fs.realpathSync(repo);
+  const root = fs.realpathSync.native(repo);
   const temp = fs.realpathSync.native(fs.mkdtempSync(nodePath.join(tmpdir(), 'forge-trials-')));
   const seed = nodePath.join(temp, 'snapshot');
   const home = nodePath.join(temp, 'home');
@@ -605,7 +605,7 @@ async function withExperiments<T>(repo: string, body: (trial: <R>(fn: (t: Trial)
       fs.mkdirSync(nodePath.dirname(dest), { recursive: true });
       if (stat.isSymbolicLink()) {
         const target = fs.readlinkSync(file);
-        const resolved = fs.realpathSync(file);
+        const resolved = fs.realpathSync.native(file);
         if (nodePath.isAbsolute(target) || !resolved.startsWith(root + nodePath.sep)) {
           throw new ForgeError('EXTERNAL_TRIAL_SYMLINK', 2, relative);
         }
@@ -744,7 +744,7 @@ export async function runInterrogate(repoRoot: string, harnessRoot: string, cand
       const proof = await trial(async t => {
         const path = nodePath.join(t.cwd, test);
         const exists = fs.statSync(path, { throwIfNoEntry: false })?.isFile();
-        if (!exists || !fs.realpathSync(path).startsWith(fs.realpathSync(t.cwd) + nodePath.sep)) return null;
+        if (!exists || !fs.realpathSync.native(path).startsWith(fs.realpathSync.native(t.cwd) + nodePath.sep)) return null;
         const result = await runSandboxedCommand([process.execPath, '--permission', '--allow-fs-read=' + t.cwd,
           '--allow-fs-write=' + t.cwd, '--test-isolation=none', '--test', '--', test], { ...t, timeoutMs: 60_000 });
         const out = scrubSecrets((result.stdout + '\n' + result.stderr).trim())
@@ -831,8 +831,8 @@ export async function runHillclimb(repoRoot: string, opts: { metricCmd: string; 
 }
 
 export async function runAblate(repoRoot: string, opts: { target: string; checkCmd?: string }) {
-  const root = fs.realpathSync(repoRoot);
-  const target = nodePath.relative(root, fs.realpathSync(nodePath.resolve(root, opts.target)));
+  const root = fs.realpathSync.native(repoRoot);
+  const target = nodePath.relative(root, fs.realpathSync.native(nodePath.resolve(root, opts.target)));
   if (!target || target.startsWith('..' + nodePath.sep) || nodePath.isAbsolute(target) ||
       nodePath.extname(target).toLowerCase() !== '.md' || !fs.statSync(nodePath.join(root, target)).isFile()) {
     throw new ForgeError('INVALID_ABLATION_TARGET', 2, 'Target must be a Markdown file in the repository');
@@ -895,7 +895,7 @@ function auditRequire(condition: unknown, message: string): asserts condition {
 
 // Refuse evidence or storage paths outside the repository, including symlink parents.
 function auditLocal(root: string, ref: string): string {
-  const base = fs.realpathSync(root);
+  const base = fs.realpathSync.native(root);
   const path = nodePath.resolve(base, ref);
   const inside = (p: string) => p === base || p.startsWith(base + nodePath.sep);
   auditRequire(inside(path), 'artifact path escapes repository');
@@ -904,7 +904,7 @@ function auditLocal(root: string, ref: string): string {
     auditRequire(!fs.lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink(), 'broken artifact symlink');
     parent = nodePath.dirname(parent);
   }
-  auditRequire(inside(fs.realpathSync(parent)), 'artifact symlink escapes repository');
+  auditRequire(inside(fs.realpathSync.native(parent)), 'artifact symlink escapes repository');
   return path;
 }
 
@@ -931,7 +931,7 @@ function corroboratesReview(root: string, review: AuditFields | undefined, expec
       review.reviewer_session === review.implementation_session || typeof review.reviewer_session_path !== 'string' ||
       !review.reviewer_session_path.endsWith('.jsonl')) return false;
   const log = auditLocal(root,review.reviewer_session_path);
-  if (!fs.statSync(log,{throwIfNoEntry:false})?.isFile() || nodePath.basename(fs.realpathSync(log)).startsWith('.env')) return false;
+  if (!fs.statSync(log,{throwIfNoEntry:false})?.isFile() || nodePath.basename(fs.realpathSync.native(log)).startsWith('.env')) return false;
   const bytes = fs.readFileSync(log);
   if (sha256Hex(bytes) !== review.reviewer_session_sha256) return false;
   const digest = jcsSha256(review.response);
@@ -964,7 +964,7 @@ function auditTrail(repoRoot: string, changeId: string, opts: { reviewerModel?: 
   const ledger = auditLocal(repoRoot, nodePath.join(dir, 'decisions.tsv'));
   auditRequire(fs.existsSync(ledger), 'decisions.tsv is missing');
   const transcriptPath = auditLocal(repoRoot, opts.transcriptPath ?? nodePath.join(dir, 'transcript.jsonl'));
-  auditRequire(!opts.transcriptPath || (fs.statSync(transcriptPath,{throwIfNoEntry:false})?.isFile() && !nodePath.basename(fs.realpathSync(transcriptPath)).startsWith('.env')), 'transcript does not exist or is not a permitted file');
+  auditRequire(!opts.transcriptPath || (fs.statSync(transcriptPath,{throwIfNoEntry:false})?.isFile() && !nodePath.basename(fs.realpathSync.native(transcriptPath)).startsWith('.env')), 'transcript does not exist or is not a permitted file');
   return withChangeLock(repoRoot, changeId, () => {
     const bytes = fs.readFileSync(ledger);
     const lines = bytes.toString('utf8').split('\n');
@@ -1057,7 +1057,7 @@ function auditTrail(repoRoot: string, changeId: string, opts: { reviewerModel?: 
     }
     if (persist) {
       const location = auditLocal(repoRoot, nodePath.join(dir,'trail-audit-input.json'));
-      const binding = {transcript:rel(fs.realpathSync(repoRoot),transcriptPath),decisions_tsv_sha256:receipt.decisions_tsv_sha256};
+      const binding = {transcript:rel(fs.realpathSync.native(repoRoot),transcriptPath),decisions_tsv_sha256:receipt.decisions_tsv_sha256};
       writeReplacement(location,JSON.stringify(binding)+'\n');
       writeReplacement(auditLocal(repoRoot, nodePath.join(dir, 'trail-audit.json')), JSON.stringify(receipt, null, 2) + '\n');
     }
