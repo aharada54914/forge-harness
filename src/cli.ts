@@ -303,12 +303,12 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
   }
   watch?.(join(root, 'domain/domain.yaml'));
   watch?.(join(root, 'db/sql-contract.yaml'));
-  if (scope === 'ddd' || scope === 'all' && existsSync(join(root, 'domain/domain.yaml'))) {
+  const codegen = await import('./packs/domain-codegen.ts');
+  watch?.(join(root, codegen.CODEGEN_MANIFEST));
+  watch?.(join(root, codegen.DEFAULT_CODEGEN_DIR));
+  if (scope === 'ddd' || (scope === 'all' && (existsSync(join(root, 'domain/domain.yaml')) || codegen.hasDomainCodegen(root)))) {
     const d = (await import('./packs/ddd.ts')).validateDomain(root, HARNESS);
     checks.push({ name: 'domain', exitCode: d.diagnostic.exit_code, detail: d.diagnostic });
-    const codegen = await import('./packs/domain-codegen.ts');
-    watch?.(join(root, codegen.CODEGEN_MANIFEST));
-    watch?.(join(root, codegen.DEFAULT_CODEGEN_DIR));
     if (codegen.hasDomainCodegen(root)) {
       const c = codegen.checkDomainCodegen(root, HARNESS, { allowDraft: true });
       const generated = join(root, c.out_dir);

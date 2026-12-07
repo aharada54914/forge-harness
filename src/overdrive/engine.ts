@@ -548,6 +548,11 @@ export async function runOverdrive(root: string, harness: string, opts: Overdriv
   }
 }
 
+export function unblockTarget(run: Pick<WorkflowRun, 'change_kind' | 'history'>) {
+  if (run.change_kind === 'hotfix') return 'RECONCILING';
+  return run.history.some(event => event.to === 'IMPLEMENTING') ? 'SELF_CHECKING' : 'SCOPING';
+}
+
 export function unblockWorkflow(root: string, changeId: string, opts: {reverify: boolean}) {
   if (!opts.reverify) throw new ForgeError('REVERIFY_REQUIRED', 2, 'use unblock --reverify');
   requireIsolation(root);
@@ -555,10 +560,11 @@ export function unblockWorkflow(root: string, changeId: string, opts: {reverify:
   checkPredicate(run.exit_predicate);
   if (run.state !== 'BLOCKED') throw new ForgeError('NOT_BLOCKED', 2, 'only a blocked workflow can be unblocked');
   if ((run.consecutive_same_gate_failures ?? 0) >= 2) return workflowResult(run, 2, 'PREMISE_ATTACK_REQUIRED');
-  if (run.change_kind !== 'hotfix' && !run.history.some(event => event.to === 'SPEC_APPROVED')) {
+  const target = unblockTarget(run);
+  if (target === 'SCOPING') {
     return workflowResult(move(root,run,'SCOPING',requireHead(root),'Resume specification review'));
   }
-  return workflowResult(move(root, run, run.change_kind === 'hotfix' ? 'RECONCILING' : 'SELF_CHECKING', requireHead(root), 'Isolation and predicate reverified',
+  return workflowResult(move(root, run, target, requireHead(root), 'Isolation and predicate reverified',
     {issueFreshGrant: true}, {coverage_complete: false}));
 }
 

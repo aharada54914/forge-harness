@@ -8,15 +8,16 @@ import { readState } from '../../src/ledger/epoch-store.ts';
 import { readDecisionRows } from '../../src/ledger/worktree-digest.ts';
 import { validateAgainstSchemaFile } from '../../src/pure/schema-validator.ts';
 import { parseYaml } from '../../src/packs/yaml.ts';
-import { adrBlockers } from '../../src/overdrive/adr-brief.ts';
+import { adrBlockers, readAdrLedger, recordAdr, type MiniAdr } from '../../src/overdrive/adr-brief.ts';
+import { sha256 } from '../../src/packs/support.ts';
 import { lockDomain, renderStatechart, writeStatechartEvidence } from '../../src/packs/ddd.ts';
 import { harness, put, readyToShip, tempRepo } from './fixtures.ts';
 
 const entry = join(harness, 'bin/forge.mjs');
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'FORGE_TLA2TOOLS_JAR'));
 
-function forge(root: string, args: string[], expected: number) {
-  const child = spawnSync(process.execPath, [entry, ...args, '--json'], { cwd: root, encoding: 'utf8', input: '', env, timeout: 120000 });
+function forge(root: string, args: string[], expected: number, commandEnv: NodeJS.ProcessEnv = env) {
+  const child = spawnSync(process.execPath, [entry, ...args, '--json'], { cwd: root, encoding: 'utf8', input: '', env: commandEnv, timeout: 120000 });
   assert.equal(child.status, expected, args.join(' ') + '\n' + child.stdout + '\n' + child.stderr);
   return JSON.parse(child.stdout);
 }
@@ -179,6 +180,33 @@ test('verify keeps failing after the generated directory is deleted, following t
   forge(root, ['domain', 'codegen', '--check', '--allow-draft', '--out', 'src/domain/gen'], 1);
 });
 
+test('verify --scope all reports both gates when the generated domain loses its source', t => {
+  const root = gitRepo(t);
+  forge(root, ['manifest', 'sync', '--force'], 0);
+  put(root, 'domain/domain.yaml', pharmacy());
+  forge(root, ['domain', 'codegen', '--allow-draft'], 0);
+  rmSync(join(root, 'domain/domain.yaml'));
+  for (const manifest of [true, false]) {
+    if (!manifest) rmSync(join(root, '.forge/domain-codegen.json'));
+    const { checks } = forge(root, ['verify', '--scope', 'all'], 2);
+    for (const name of ['domain', 'domain-codegen']) {
+      const check = checks.find((c: { name: string }) => c.name === name);
+      assert.equal(check.exitCode, 2);
+      assert.deepEqual(codes(check.detail), ['DOMAIN_FILE_MISSING']);
+    }
+  }
+});
+
+test('first codegen leaves a hand-written index and the rest of the output untouched', t => {
+  const root = tempRepo(t);
+  put(root, 'domain/domain.yaml', pharmacy());
+  const path = put(root, 'domain/generated/index.ts', 'export const handwritten = true;');
+  assert.deepEqual(codes(forge(root, ['domain', 'codegen', '--allow-draft'], 2)), ['DOMAIN_CODEGEN_UNMANAGED_FILE']);
+  assert.equal(readFileSync(path, 'utf8'), 'export const handwritten = true;');
+  assert.deepEqual(readdirSync(join(root, 'domain/generated')), ['index.ts']);
+  assert.ok(!existsSync(join(root, '.forge/domain-codegen.json')));
+});
+
 test('the codegen manifest is not hidden by the local workflow git excludes', t => {
   const root = gitRepo(t);
   put(root, 'domain/domain.yaml', pharmacy());
@@ -269,7 +297,7 @@ test('audit-boundary fails closed on a broken graph, missing domain code, a dead
   assert.deepEqual(codes(dead), Array(4).fill('MISSING_CODE_TRANSITION'));
   assert.deepEqual(dead.alignment.matched, []);
   put(root, 'src/domain/step.ts', 'import { PRESCRIPTION__TRANSITIONS } from \'./table.ts\';\n' +
-    'export const step = (s: { status: string }, e: { type: string }) => PRESCRIPTION__TRANSITIONS.find(r => r.from === s.status && r.event === e.type)?.to;\n');
+    'export const step = (s: { status: string }, e: { type: string }) => ({ status: PRESCRIPTION__TRANSITIONS.find(r => r.from === s.status && r.event === e.type)?.to });\n');
   assert.equal(forge(root, ['domain', 'audit-boundary'], 0).alignment.matched.length, 4);
   rmSync(join(root, 'src/domain'), { recursive: true });
 
@@ -288,6 +316,17 @@ test('audit-boundary fails closed on a broken graph, missing domain code, a dead
   assert.deepEqual(codes(audit).sort(), ['MISSING_CODE_TRANSITION', 'UNANALYZABLE_DYNAMIC_TRANSITION']);
   assert.equal(audit.diagnostic.findings.find((f: { code: string }) => f.code === 'UNANALYZABLE_DYNAMIC_TRANSITION').line, 7);
   assert.deepEqual(audit.alignment.missing_in_code.map((m: { from: string; event: string }) => m.from + ':' + m.event), ['ISSUED:void']);
+});
+
+test('counting invoice transitions cannot replace transitionInvoice', t => {
+  const root = tempRepo(t);
+  put(root, 'domain/domain.yaml', pharmacy({ id: 'invoice' }));
+  forge(root, ['domain', 'codegen', '--allow-draft'], 0);
+  assert.equal(forge(root, ['domain', 'audit-boundary'], 0).alignment.matched.length, 4);
+  const file = join(root, 'domain/generated/invoice.machine.ts');
+  const table = readFileSync(file, 'utf8').split('export function transitionInvoice(')[0];
+  writeFileSync(file, table + 'export const count = () => INVOICE__TRANSITIONS.length;');
+  assert.deepEqual(codes(forge(root, ['domain', 'audit-boundary'], 1)), Array(4).fill('MISSING_CODE_TRANSITION'));
 });
 
 test('audit-boundary names every impure global and every ORM or SQL state predicate', t => {
@@ -381,20 +420,21 @@ test('statechart resolves the state variable explicitly on multi-variable models
   put(root, 'specs/named.cfg', NO_DEADLOCK);
   const r = await renderStatechart(named, { terminalStates: ['Done'] });
   assert.deepEqual([r.verdict, r.state_var], ['PASS', 'state']);
-  const phase = put(root, 'specs/phase.tla', tla('Phase', 'n, phase', body('phase')));
+  const phase = put(root, 'specs/phase.tla', tla('Phase', '\n  phase,\n  retries', body('phase').map(line => line.replace(/\bn\b/g, 'retries'))));
   put(root, 'specs/phase.cfg', NO_DEADLOCK);
+  assert.equal(forge(root, ['statechart', 'specs/phase.tla', '--terminal', 'Done', '--state-var', 'phase'], 0).state_var, 'phase');
   const ambiguous = await renderStatechart(phase, { terminalStates: ['Done'] });
   assert.deepEqual([ambiguous.verdict, ambiguous.exitCode], ['INVALID_INPUT', 2]);
   assert.match(ambiguous.findings[0].message, /requires --state-var or state_var/);
   assert.equal((await renderStatechart(phase, { terminalStates: ['Done'], stateVar: 'phase' })).verdict, 'PASS');
-  assert.equal((await renderStatechart(phase, { terminalStates: ['Done'], stateVar: 'n' })).verdict, 'BROKEN_UNSOUND');
+  assert.equal((await renderStatechart(phase, { terminalStates: ['Done'], stateVar: 'retries' })).verdict, 'BROKEN_UNSOUND');
   assert.equal((await renderStatechart(phase, { terminalStates: ['Done'], stateVar: 'missing' })).verdict, 'INVALID_INPUT');
   assert.equal((await renderStatechart(phase, {})).verdict, 'PASS');
   put(root, 'domain/domain.yaml', pharmacy({ id: 'phase', state_var: 'phase', terminal_states: ['VOIDED'] }));
   const cli = forge(root, ['domain', 'statechart', 'specs/phase.tla', '--terminal', 'Done'], 0);
   assert.equal(cli.state_var, 'phase');
   assert.equal(JSON.parse(readFileSync(join(root, '.forge/evidence/statechart/phase.json'), 'utf8')).state_var, 'phase');
-  assert.equal(forge(root, ['domain', 'statechart', 'specs/phase.tla', '--terminal', 'Done', '--state-var', 'n'], 1).verdict, 'BROKEN_UNSOUND');
+  assert.equal(forge(root, ['domain', 'statechart', 'specs/phase.tla', '--terminal', 'Done', '--state-var', 'retries'], 1).verdict, 'BROKEN_UNSOUND');
 });
 
 const RX_LOCKABLE = tla('Rx', 'state', [
@@ -410,7 +450,7 @@ const RX_MUTANTS = [
 
 test('lock binds statechart evidence to the declared terminal_states and state_var', async t => {
   const root = tempRepo(t);
-  const graph = pharmacy({ id: 'rx', formal_verification: 'required', state_var: 'state' });
+  const graph = pharmacy({ id: 'rx', formal_verification: 'required' });
   put(root, 'domain/domain.yaml', { ...graph, meta: { ...graph.meta, tier: 'full' }, contexts: [{ ...graph.contexts[0], events: ['PrescriptionIssued'] }] });
   const spec = put(root, 'specs/rx.tla', RX_LOCKABLE);
   put(root, 'specs/rx.cfg', NO_DEADLOCK);
@@ -442,6 +482,15 @@ test('lock binds statechart evidence to the declared terminal_states and state_v
   assert.equal(unverified(), true);
   writeFileSync(path, JSON.stringify({ ...unbound, terminal_states: ['DISPENSED', 'VOIDED'], state_var: 'state' }));
   assert.equal(unverified(), false);
+  put(root, '.forge/evidence/statechart/rx.json', { ...receipt, checker: 'lean' });
+  assert.equal(unverified(), true);
+  const declared = pharmacy({ id: 'rx', formal_verification: 'required', state_var: 'state' });
+  put(root, 'domain/domain.yaml', { ...declared, meta: { ...declared.meta, tier: 'full' }, contexts: [{ ...declared.contexts[0], events: ['PrescriptionIssued'] }] });
+  await evidence(['DISPENSED', 'VOIDED']);
+  assert.equal(unverified(), false);
+  const explicit = JSON.parse(readFileSync(path, 'utf8'));
+  writeFileSync(path, JSON.stringify({ ...explicit, state_var: 'retries' }));
+  assert.equal(unverified(), true);
 });
 
 test('a mutant that exhausts the checker makes the whole run RESOURCE_EXHAUSTED and is still written as evidence', t => {
@@ -500,10 +549,99 @@ test('Mini-ADR ledger: provisional work continues, one-way doors wait, overrides
   assert.equal(forge(root, ['brief', 'CHG-001', '--out', '../outside.md'], 2).code, 'INVALID_BRIEF_PATH');
 
   assert.equal(forge(root, ['adr', 'reconcile', 'CHG-001', '--id', 'ADR-001'], 0).adr.provisional_choice, 'hard');
-  assert.equal(forge(root, ['adr', 'reconcile', 'CHG-001', '--id', 'ADR-001'], 2).code, 'ADR_NOT_OVERRIDDEN');
+  assert.equal(forge(root, ['adr', 'reconcile', 'CHG-001', '--id', 'ADR-001'], 0).adr.status, 'accepted');
   forge(root, ['adr', 'reconcile', 'CHG-001', '--id', 'ADR-002'], 0);
   assert.equal(ledgerRow().exitCode, 0);
   assert.deepEqual(forge(root, ['status'], 0).data.spec_decisions, []);
+});
+
+test('an irreversible ADR at SPEC_APPROVED resumes through approval and stops at IMPLEMENTING', { skip: process.platform === 'win32' }, t => {
+  const root = gitRepo(t);
+  const id = 'CHG-001';
+  forge(root, ['init', root], 0);
+  // Use the fixture's Antigravity hook and the enclosing kernel sandbox, independent of the developer's editor.
+  for (const dir of ['.claude', '.codex', '.github/hooks']) rmSync(join(root, dir), { recursive: true, force: true });
+  const fixtureEnv = Object.fromEntries(Object.entries(env).filter(([key]) => /^(PATH|HOME|TMPDIR|FORGE_OS_SANDBOX_.*|FORGE_SANDBOX_.*)$/.test(key)));
+  const cli = (args: string[], expected = 0) => forge(root, args, expected, fixtureEnv);
+  cli(['plan', 'Review irreversible choice', '--risk-tier', 'tier-0']);
+  const fixture = pathToFileURL(join(harness, 'tests/unit/fixtures.ts')).href;
+  const prepare = spawnSync(process.execPath, ['--input-type=module', '-e', 'import { approveTierZero } from ' + JSON.stringify(fixture) +
+    '; approveTierZero(process.cwd(), "CHG-001");'], { cwd: root, env: fixtureEnv, encoding: 'utf8' });
+  assert.equal(prepare.status, 0, prepare.stderr);
+  assert.equal(readState(root, id).state, 'SPEC_APPROVED');
+  cli(['adr', 'record', id, '--question', 'Drop?', '--option', 'drop:Drop', '--option', 'keep:Keep', '--irreversible']);
+  const paused = cli(['overdrive', '--resume', id], 2);
+  assert.deepEqual([paused.state, paused.code], ['BLOCKED', 'IRREVERSIBLE_DECISION_REQUIRES_HUMAN']);
+  cli(['adr', 'resolve', id, '--id', 'ADR-001', '--choice', 'keep', '--by', 'alice']);
+  cli(['adr', 'reconcile', id, '--id', 'ADR-001']);
+  assert.equal(cli(['unblock', id, '--reverify']).state, 'SCOPING');
+  const resumed = cli(['overdrive', '--resume', id]);
+  assert.equal(resumed.state, 'IMPLEMENTING');
+  assert.deepEqual(resumed.run.history.slice(-4).map((e: { to: string }) => e.to), ['BLOCKED', 'SCOPING', 'SPEC_APPROVED', 'IMPLEMENTING']);
+});
+
+test('ADR retries repair projections after a ledger-only write at every step', t => {
+  const root = gitRepo(t);
+  const id = 'CHG-001';
+  forge(root, ['plan', 'Record decisions'], 0);
+  const options = [{ id: 'keep', label: 'Keep', summary: 'Keep' }, { id: 'drop', label: 'Drop', summary: 'Drop' }];
+  const blocked: MiniAdr = { adr_id: 'ADR-001', question: 'Delete history?', options, blast_radius: [], provisional_choice: null,
+    crosses_irreversible_door: true, status: 'blocked', created_at: '2026-01-01T00:00:00Z' };
+  const ledgerOnly = (...items: MiniAdr[]) => put(root, 'changes/CHG-001/assumptions.yaml', { schema: 'forge-mini-adr/v1', change_id: id, items });
+  const retry = (args: string[], expected: MiniAdr, count: number, rows: number, decision: string) => {
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(forge(root, ['adr', ...args], 0).adr, expected);
+      assert.equal(readState(root, id).open_questions_count, count);
+      const trail = readDecisionRows(root, id).filter(row => row.evidence.endsWith('#ADR-001'));
+      assert.equal(trail.length, rows);
+      assert.deepEqual([trail.at(-1)?.decision, trail.at(-1)?.result], [decision, expected.status]);
+      assert.equal(readAdrLedger(root, harness, id).items.filter(x => x.adr_id === 'ADR-001').length, 1);
+    }
+  };
+  ledgerOnly(blocked);
+  retry(['record', id, '--question', blocked.question, '--option', 'keep:Keep', '--option', 'drop:Drop', '--irreversible'], blocked, 1, 1, 'ADR-001 awaits a human decision');
+  const resolved: MiniAdr = { ...blocked, status: 'overridden', human_choice: 'keep', decided_by: 'alice', decided_at: blocked.created_at };
+  ledgerOnly(resolved);
+  retry(['resolve', id, '--id', 'ADR-001', '--choice', 'keep', '--by', 'alice'], resolved, 0, 2, 'ADR-001 overridden by alice: keep');
+  const reconciled: MiniAdr = { ...resolved, status: 'accepted', provisional_choice: 'keep' };
+  ledgerOnly(reconciled, { ...blocked, adr_id: 'ADR-002', question: 'Archive?' });
+  retry(['reconcile', id, '--id', 'ADR-001'], reconciled, 1, 3, 'ADR-001 reconciled to keep');
+  assert.equal(readAdrLedger(root, harness, id).items.length, 2);
+});
+
+test('secret-like ADR IDs and choices are refused before persistence and redacted on legacy reads', t => {
+  const root = gitRepo(t);
+  const id = 'CHG-001';
+  forge(root, ['plan', 'Choose a policy'], 0);
+  const secret = 'sk-live-' + '1234567890abcdef12345678';
+  const error = forge(root, ['adr', 'record', id, '--question', 'Keep?', '--option', secret + ':Secret', '--option', 'keep:Keep', '--provisional', secret], 2);
+  assert.equal(error.code, 'INVALID_ADR_OPTION');
+  assert.ok(!JSON.stringify(error).includes(secret));
+  const options = [{ id: secret, label: 'Secret', summary: 'One' }, { id: 'keep', label: 'Keep', summary: 'Two' }];
+  assert.throws(() => recordAdr(root, harness, id, { question: 'Keep?', options, provisional: secret }), { code: 'INVALID_ADR_OPTION', exitCode: 2 });
+  assert.ok(!existsSync(join(root, 'changes/CHG-001/assumptions.yaml')));
+  const stored = forge(root, ['adr', 'record', id, '--question', 'Keep?', '--option', 'drop:Drop', '--option', 'keep:Keep', '--provisional', 'drop'], 0).adr;
+  assert.equal(forge(root, ['adr', 'resolve', id, '--id', stored.adr_id, '--choice', secret, '--by', 'alice'], 2).code, 'INVALID_ADR_OPTION');
+  assert.ok(!readFileSync(join(root, 'changes/CHG-001/assumptions.yaml'), 'utf8').includes(secret));
+  put(root, 'changes/CHG-001/assumptions.yaml', { schema: 'forge-mini-adr/v1', change_id: id,
+    items: [{ ...stored, options, provisional_choice: secret, human_choice: secret }] });
+  for (const result of [readAdrLedger(root, harness, id), forge(root, ['brief', id], 0), forge(root, ['adr', 'list'], 0)])
+    assert.ok(!JSON.stringify(result).includes(secret));
+});
+
+test('brief marks only audited decision trails with changed bytes as stale', t => {
+  const root = gitRepo(t);
+  const id = 'CHG-001';
+  const { run } = forge(root, ['plan', 'Audit decisions'], 0);
+  const receipt = { audited_run_ids: [run.run_id], audit_status: 'AUDITED', decisions_tsv_sha256: sha256(readFileSync(join(root, 'changes/CHG-001/decisions.tsv'))) };
+  const audit = (r: typeof receipt) => put(root, 'changes/CHG-001/trail-audit.json', r);
+  const stale = () => forge(root, ['brief', id], 0).markdown.includes('· 要再検証（decisions.tsv 更新済み）');
+  audit(receipt);
+  assert.equal(stale(), false);
+  forge(root, ['adr', 'record', id, '--question', 'Keep?', '--option', 'keep:Keep', '--option', 'drop:Drop', '--provisional', 'keep'], 0);
+  assert.equal(stale(), true);
+  audit({ ...receipt, audit_status: 'UNAUDITED' });
+  assert.equal(stale(), false);
 });
 
 test('brief draws the affected domain state machine and an empty ADR ledger', t => {

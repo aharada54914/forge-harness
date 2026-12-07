@@ -124,7 +124,7 @@ const readManifest = (repoRoot: string): { manifest: CodegenManifest | null; err
   if (text === null) return { manifest: null };
   try {
     const m = JSON.parse(text) as Partial<CodegenManifest>;
-    if (m.schema !== MANIFEST_SCHEMA || typeof m.out_dir !== 'string' || !m.out_dir || typeof m.domain_content_sha256 !== 'string' ||
+    if (m.schema !== MANIFEST_SCHEMA || typeof m.out_dir !== 'string' || !m.out_dir || typeof m.domain_content_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(m.domain_content_sha256) ||
         !Array.isArray(m.files) || !m.files.every((x) => typeof x === 'string' && (x === 'index.ts' || MACHINE_FILE.test(x))))
       return { manifest: null, error: `${CODEGEN_MANIFEST} is not a ${MANIFEST_SCHEMA} manifest` };
     return { manifest: m as CodegenManifest };
@@ -196,7 +196,7 @@ export const runDomainCodegen = (repoRoot: string, harnessRoot: string, opts: Co
     return result(existsSync(outDir) ? [...codegenDrift(outDir, posixOut, files), ...manifestDrift(recorded, manifest)] : codegenDrift(outDir, posixOut, files), listing);
   const recordedFiles = new Set(recorded.manifest?.out_dir === posixOut ? recorded.manifest.files : []);
   const present = existsSync(outDir) ? readdirSync(outDir, { withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => e.name) : [];
-  const unmanaged = present.filter((name) => !files.has(name) && !(recordedFiles.has(name) && MACHINE_FILE.test(name)));
+  const unmanaged = present.filter((name) => !recordedFiles.has(name));
   if (unmanaged.length)
     return result(unmanaged.map((name) => f('DOMAIN_CODEGEN_UNMANAGED_FILE', `${posixOut}/${name} was not written by \`forge domain codegen\`; refusing to overwrite or delete it.`,
       'Move hand-written code out of the generated directory, then re-run `forge domain codegen`.', { file: `${posixOut}/${name}` })), [], 'BLOCKED');
@@ -290,8 +290,13 @@ const stringValue = (ts: typeof TS, e: TS.Expression | undefined): string | unde
 const propertyName = (ts: typeof TS, name: TS.PropertyName): string | undefined =>
   ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined;
 
-const property = (ts: typeof TS, obj: TS.ObjectLiteralExpression, name: string): TS.Expression | undefined => {
-  for (const p of obj.properties) if (ts.isPropertyAssignment(p) && propertyName(ts, p.name) === name) return p.initializer;
+const property = (ts: typeof TS, obj: TS.ObjectLiteralExpression, name: string, constants?: ReadonlyMap<string, string>): TS.Expression | undefined => {
+  for (const p of obj.properties) {
+    if (!ts.isPropertyAssignment(p)) continue;
+    const key = ts.isComputedPropertyName(p.name) ? unwrap(ts, p.name.expression) : undefined;
+    const value = key ? (ts.isIdentifier(key) ? constants?.get(key.text) : stringValue(ts, key)) : propertyName(ts, p.name);
+    if (value === name) return p.initializer;
+  }
   return undefined;
 };
 
@@ -315,28 +320,103 @@ const dottedName = (ts: typeof TS, e: TS.Expression): string | undefined => {
   return global ? name!.slice(global.length) : name;
 };
 
-/** A `*_TRANSITIONS` identifier used as a lookup: iterated, indexed, or the receiver of a method call such as `.find(...)`. */
-const tableLookup = (ts: typeof TS, node: TS.Node): string | undefined => {
-  if (!ts.isIdentifier(node) || !isTableName(node.text)) return undefined;
-  const parent = node.parent;
-  if (ts.isForOfStatement(parent) && parent.expression === node) return node.text;
-  if (ts.isElementAccessExpression(parent) && parent.expression === node) return node.text;
-  if (ts.isPropertyAccessExpression(parent) && parent.expression === node && ts.isCallExpression(parent.parent) && parent.parent.expression === parent) return node.text;
-  return undefined;
-};
-
-const looksUpTable = (ts: typeof TS, fn: TS.Node, found?: Set<string>): boolean => {
-  let hit = false;
-  const visit = (node: TS.Node): void => {
-    const name = tableLookup(ts, node);
-    if (name !== undefined) {
-      hit = true;
-      found?.add(name);
-    }
-    ts.forEachChild(node, visit);
+const looksUpTable = (ts: typeof TS, fn: TS.SignatureDeclaration, stateField: string, constants: ReadonlyMap<string, string>, found: Set<string>): boolean => {
+  if (!(ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.body) return false;
+  const [state, event] = fn.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : undefined);
+  if (!state || !event) return false;
+  const requiresMatch = (expr: TS.Expression, truth: boolean, rowField: string, inputField: string): boolean => {
+    const x = unwrap(ts, expr);
+    if (ts.isPrefixUnaryExpression(x) && x.operator === ts.SyntaxKind.ExclamationToken)
+      return requiresMatch(x.operand, !truth, rowField, inputField);
+    if (!ts.isBinaryExpression(x)) return false;
+    const op = x.operatorToken.kind;
+    if ((truth && op === ts.SyntaxKind.AmpersandAmpersandToken) || (!truth && op === ts.SyntaxKind.BarBarToken))
+      return requiresMatch(x.left, truth, rowField, inputField) || requiresMatch(x.right, truth, rowField, inputField);
+    const comparison = truth ? [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken]
+      : [ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken];
+    if (!comparison.includes(op)) return false;
+    const pair = [dottedName(ts, x.left), dottedName(ts, x.right)];
+    return pair.includes(rowField) && pair.includes(inputField);
   };
-  ts.forEachChild(fn, visit);
-  return hit;
+  const matchesBoth = (row: string, guards: [TS.Expression, boolean][]): boolean => {
+    const matches = (column: string, input: string) => guards.some(([expr, truth]) => requiresMatch(expr, truth, row + '.' + column, input));
+    return row !== state && row !== event && matches('from', state + '.' + stateField) && matches('event', event + '.type');
+  };
+  const search = (expr: TS.Expression, method: 'find' | 'filter'): string | undefined => {
+    const call = unwrap(ts, expr);
+    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== method) return;
+    const table = call.expression.expression;
+    const cb = call.arguments[0];
+    if (!ts.isIdentifier(table) || !isTableName(table.text) || !cb || !(ts.isArrowFunction(cb) || ts.isFunctionExpression(cb))) return;
+    const row = cb.parameters[0]?.name;
+    const only = ts.isBlock(cb.body) && cb.body.statements.length === 1 ? cb.body.statements[0] : undefined;
+    const predicate = ts.isBlock(cb.body) ? (only && ts.isReturnStatement(only) ? only.expression : undefined) : cb.body;
+    if (row && ts.isIdentifier(row) && predicate && matchesBoth(row.text, [[predicate, true]])) return table.text;
+    return undefined;
+  };
+  const searchedRow = (expr: TS.Expression): string | undefined => {
+    const row = unwrap(ts, expr);
+    return ts.isElementAccessExpression(row) ? search(row.expression, 'filter') : search(row, 'find');
+  };
+  // An earlier mismatch-and-continue or an enclosing matching branch must guard the loop's return.
+  const guardsAt = (use: TS.Node, loop: TS.ForOfStatement): [TS.Expression, boolean][] => {
+    const guards: [TS.Expression, boolean][] = [];
+    for (let here = use; here !== loop; here = here.parent) {
+      const parent = here.parent;
+      if (ts.isIfStatement(parent)) guards.push([parent.expression, here === parent.thenStatement]);
+      if (ts.isBlock(parent)) for (const st of parent.statements) {
+        if (st === here) break;
+        if (!ts.isIfStatement(st)) continue;
+        const then = ts.isBlock(st.thenStatement) ? st.thenStatement.statements[0] : st.thenStatement;
+        if (then && ts.isContinueStatement(then)) guards.push([st.expression, false]);
+      }
+    }
+    return guards;
+  };
+  type Row = { table: string; loop?: TS.ForOfStatement };
+  type Bindings = Map<string, Row | undefined>;
+  let matched = false;
+  const inspectReturn = (expr: TS.Expression, bindings: Bindings): void => {
+    const obj = unwrap(ts, expr);
+    if (ts.isConditionalExpression(obj)) {
+      inspectReturn(obj.whenTrue, bindings);
+      inspectReturn(obj.whenFalse, bindings);
+      return;
+    }
+    if (!ts.isObjectLiteralExpression(obj)) return;
+    const nested = property(ts, obj, 'state');
+    if (nested) inspectReturn(nested, bindings);
+    const target = property(ts, obj, stateField, constants);
+    const to = target && unwrap(ts, target);
+    if (!to || !(ts.isPropertyAccessExpression(to) || ts.isElementAccessExpression(to)) || accessName(ts, to) !== 'to') return;
+    const row = unwrap(ts, to.expression);
+    const bound = ts.isIdentifier(row) ? bindings.get(row.text) : undefined;
+    if (bound?.loop && ts.isIdentifier(row) && !matchesBoth(row.text, guardsAt(row, bound.loop))) return;
+    const table = bound?.table ?? searchedRow(row);
+    if (table) { found.add(table); matched = true; }
+  };
+  const walkBody = (node: TS.Node, bindings: Bindings): void => {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isForOfStatement(node) && ts.isVariableDeclarationList(node.initializer)) {
+      const row = node.initializer.declarations[0]?.name;
+      if (!row || !ts.isIdentifier(row)) return;
+      const iterable = unwrap(ts, node.expression);
+      const direct = ts.isIdentifier(iterable) && isTableName(iterable.text);
+      const table = direct ? iterable.text : search(iterable, 'filter');
+      walkBody(node.statement, new Map(bindings).set(row.text, table ? { table, loop: direct ? node : undefined } : undefined));
+      return;
+    }
+    if (ts.isBlock(node)) bindings = new Map(bindings);
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const table = node.initializer && searchedRow(node.initializer);
+      bindings.set(node.name.text, table ? { table } : undefined);
+    }
+    if (ts.isReturnStatement(node) && node.expression) inspectReturn(node.expression, bindings);
+    ts.forEachChild(node, child => walkBody(child, bindings));
+  };
+  if (ts.isBlock(fn.body)) walkBody(fn.body, new Map());
+  else inspectReturn(fn.body, new Map());
+  return matched;
 };
 
 /** Transition tables, reducer transitions guarded on the state field and `event.type`, and fail-closed findings for non-literal state targets. */
@@ -439,7 +519,7 @@ const scanModule = (ts: typeof TS, sf: TS.SourceFile, file: string, stateField: 
     if (ts.isShorthandPropertyAssignment(node) && node.name.text === stateField) dynamic(node, node.name, ctx.tableDriven === true);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && accessName(ts, node.left) === stateField) dynamic(node, node.right, ctx.tableDriven === true);
     if (ts.isFunctionLike(node)) {
-      const inner: Context = { tableDriven: looksUpTable(ts, node, scan.tableLookups) };
+      const inner: Context = { tableDriven: looksUpTable(ts, node, stateField, constStrings, scan.tableLookups) };
       if (ts.isArrowFunction(node) && !ts.isBlock(node.body)) emit(node.body, inner);
       ts.forEachChild(node, (child) => visit(child, inner));
       return;

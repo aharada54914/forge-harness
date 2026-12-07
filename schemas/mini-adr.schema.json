@@ -36,6 +36,7 @@
       ],
       "properties": {
         "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
           "type": "string",
           "minLength": 1
         },
@@ -82,6 +83,7 @@
           }
         },
         "provisional_choice": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
           "type": [
             "string",
             "null"
@@ -105,6 +107,7 @@
           ]
         },
         "human_choice": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
           "type": "string"
         },
         "decided_by": {

@@ -3,8 +3,9 @@ import { dirname, join, relative, sep } from 'node:path';
 import { ForgeError, type WorkflowRun } from '../contracts.ts';
 import { readState, withChangeLock, writeStateAtomic } from '../ledger/epoch-store.ts';
 import { appendDecisionRow, readDecisionRows } from '../ledger/worktree-digest.ts';
+import { isDeepStrictEqual } from 'node:util';
 import type { DomainGraph, StateMachine } from '../packs/ddd.ts';
-import { gitHead, nowIso, readText, safeRepoOutputPath, scrubSecrets, writeAtomic } from '../packs/support.ts';
+import { gitHead, nowIso, readText, safeRepoOutputPath, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
 import { parseYaml, toYaml } from '../packs/yaml.ts';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 
@@ -50,11 +51,17 @@ const checkedChange = (id: string): string => {
   return id;
 };
 
+const checkOptionId = (id: string): string => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id) || scrubSecrets(id) !== id)
+    throw new ForgeError('INVALID_ADR_OPTION', 2, 'Option IDs must be short, secret-free identifiers');
+  return id;
+};
+
 export const parseAdrOption = (raw: string): AdrOption => {
   const [id = '', label = '', ...rest] = raw.split(':');
   const summary = rest.join(':').trim() || label.trim();
-  if (!id.trim() || !label.trim()) throw new ForgeError('INVALID_ADR_OPTION', 2, `--option expects ID:LABEL[:SUMMARY], got "${raw}"`);
-  return { id: id.trim(), label: label.trim(), summary };
+  if (!id.trim() || !label.trim()) throw new ForgeError('INVALID_ADR_OPTION', 2, '--option expects ID:LABEL[:SUMMARY]');
+  return { id: checkOptionId(id.trim()), label: label.trim(), summary };
 };
 
 const validLedger = (value: unknown, harness: string, id: string): AdrLedger => {
@@ -73,7 +80,9 @@ const validLedger = (value: unknown, harness: string, id: string): AdrLedger => 
 
 export const readAdrLedger = (root: string, harness: string, id: string): AdrLedger => {
   const text = readText(join(root, ledgerRel(checkedChange(id))));
-  return text === null ? { schema: 'forge-mini-adr/v1', change_id: id, items: [] } : validLedger(parseYaml(text), harness, id);
+  if (text === null) return { schema: 'forge-mini-adr/v1', change_id: id, items: [] };
+  const ledger = validLedger(parseYaml(text), harness, id);
+  return { ...ledger, items: ledger.items.map(scrubAdr) };
 };
 
 /** Validates the whole ledger before anything is written, so a rejected change leaves every file untouched. */
@@ -88,7 +97,9 @@ export const scrubAdr = (item: MiniAdr): MiniAdr => ({
   ...item,
   question: scrubSecrets(item.question),
   ...(item.context !== undefined && { context: scrubSecrets(item.context) }),
-  options: item.options.map((o) => ({ ...o, label: scrubSecrets(o.label), summary: scrubSecrets(o.summary) })),
+  options: item.options.map((o) => ({ ...o, id: scrubSecrets(o.id), label: scrubSecrets(o.label), summary: scrubSecrets(o.summary) })),
+  ...(typeof item.provisional_choice === 'string' && { provisional_choice: scrubSecrets(item.provisional_choice) }),
+  ...(item.human_choice !== undefined && { human_choice: scrubSecrets(item.human_choice) }),
   blast_radius: item.blast_radius.map(scrubSecrets),
   ...(item.decided_by !== undefined && { decided_by: scrubSecrets(item.decided_by) }),
 });
@@ -104,12 +115,13 @@ const settle = (root: string, run: WorkflowRun, ledger: AdrLedger, item: MiniAdr
   const evidence = `${ledgerRel(run.change_id)}#${item.adr_id}`;
   const row = { decision: `${item.adr_id} ${decision}`, evidence, result: item.status };
   const last = readDecisionRows(root, run.change_id).filter((r) => r.evidence === evidence).at(-1);
-  if (last?.decision !== row.decision || last?.result !== row.result)
+  if (last?.result !== row.result || (row.result !== 'accepted' && last.decision !== row.decision))
     appendDecisionRow(root, run.change_id, { run_id: run.run_id, phase: run.state, ...row, why });
 };
 
 export const recordAdr = (root: string, harness: string, id: string, input: AdrRecordInput) => withChangeLock(root, checkedChange(id), () => {
-  const ids = new Set(input.options.map((o) => o.id));
+  const ids = new Set(input.options.map((o) => checkOptionId(o.id)));
+  if (input.provisional !== undefined) checkOptionId(input.provisional);
   if (!input.question.trim()) throw new ForgeError('INVALID_ADR_QUESTION', 2, '--question must not be empty');
   if (input.options.length < 2 || ids.size !== input.options.length) throw new ForgeError('INVALID_ADR_OPTION', 2, 'provide at least two --option values with distinct IDs');
   if (input.irreversible && input.provisional !== undefined)
@@ -118,17 +130,25 @@ export const recordAdr = (root: string, harness: string, id: string, input: AdrR
     throw new ForgeError('INVALID_ADR_CHOICE', 2, '--provisional must name one of the --option IDs');
   const run = readState(root, id);
   const ledger = readAdrLedger(root, harness, id);
-  const next = ledger.items.reduce((max, item) => Math.max(max, Number(item.adr_id.slice(4))), 0) + 1;
-  const item = scrubAdr({
-    adr_id: 'ADR-' + String(next).padStart(3, '0'), question: input.question.trim(),
-    ...(input.context?.trim() ? { context: input.context.trim() } : {}),
-    options: input.options, provisional_choice: input.irreversible ? null : input.provisional ?? null,
-    crosses_irreversible_door: input.irreversible === true, blast_radius: input.blastRadius ?? [],
-    status: input.irreversible ? 'blocked' : 'provisional', created_at: nowIso(),
-  });
-  const updated = { ...ledger, items: [...ledger.items, item] };
-  saveLedger(root, harness, updated);
-  settle(root, run, updated, item, item.status === 'blocked' ? 'awaits a human decision' : `continues on ${item.provisional_choice}`, item.question);
+  const fields = {
+    question: scrubSecrets(input.question.trim()),
+    ...(input.context?.trim() ? { context: scrubSecrets(input.context.trim()) } : {}),
+    options: input.options.map(o => ({ id: o.id, label: scrubSecrets(o.label), summary: scrubSecrets(o.summary) })),
+    provisional_choice: input.provisional ?? null,
+    crosses_irreversible_door: input.irreversible === true,
+    blast_radius: (input.blastRadius ?? []).map(scrubSecrets),
+  };
+  let item = ledger.items.find(prior => (prior.status === 'provisional' || prior.status === 'blocked') &&
+    prior.question === fields.question && prior.context === fields.context && prior.provisional_choice === fields.provisional_choice &&
+    prior.crosses_irreversible_door === fields.crosses_irreversible_door && isDeepStrictEqual(prior.options, fields.options) &&
+    isDeepStrictEqual(prior.blast_radius, fields.blast_radius));
+  if (!item) {
+    const next = ledger.items.reduce((max, adr) => Math.max(max, Number(adr.adr_id.slice(4))), 0) + 1;
+    item = { ...fields, adr_id: 'ADR-' + String(next).padStart(3, '0'), status: input.irreversible ? 'blocked' : 'provisional', created_at: nowIso() };
+    ledger.items.push(item);
+    saveLedger(root, harness, ledger);
+  }
+  settle(root, run, ledger, item, item.status === 'blocked' ? 'awaits a human decision' : `continues on ${item.provisional_choice}`, item.question);
   return { status: 'PASS', exitCode: 0, change_id: id, awaiting_human: item.status === 'blocked', adr: item };
 });
 
@@ -141,6 +161,7 @@ const findAdr = (ledger: AdrLedger, adrId: string): MiniAdr => {
 const replaceAdr = (ledger: AdrLedger, item: MiniAdr): AdrLedger => ({ ...ledger, items: ledger.items.map((x) => (x.adr_id === item.adr_id ? item : x)) });
 
 export const resolveAdr = (root: string, harness: string, id: string, adrId: string, choice: string, actor: string) => withChangeLock(root, checkedChange(id), () => {
+  checkOptionId(choice);
   const by = scrubSecrets(actor.trim());
   if (!by) throw new ForgeError('INVALID_ADR_ACTOR', 2, '--by must name the deciding human');
   const run = readState(root, id);
@@ -162,13 +183,17 @@ export const resolveAdr = (root: string, harness: string, id: string, adrId: str
 
 export const reconcileAdr = (root: string, harness: string, id: string, adrId: string) => withChangeLock(root, checkedChange(id), () => {
   const run = readState(root, id);
-  const ledger = readAdrLedger(root, harness, id);
+  let ledger = readAdrLedger(root, harness, id);
   const prior = findAdr(ledger, adrId);
-  if (prior.status !== 'overridden' || prior.human_choice === undefined) throw new ForgeError('ADR_NOT_OVERRIDDEN', 2, `${adrId} has no human override to reconcile`);
-  const item: MiniAdr = { ...prior, provisional_choice: prior.human_choice, status: 'accepted' };
-  const updated = replaceAdr(ledger, item);
-  saveLedger(root, harness, updated);
-  settle(root, run, updated, item, `reconciled to ${item.human_choice}`, item.question);
+  let item = prior;
+  if (prior.status === 'overridden' && prior.human_choice !== undefined) {
+    item = { ...prior, provisional_choice: prior.human_choice, status: 'accepted' };
+    ledger = replaceAdr(ledger, item);
+    saveLedger(root, harness, ledger);
+  } else if (prior.status !== 'accepted' || prior.human_choice === undefined || prior.provisional_choice !== prior.human_choice) {
+    throw new ForgeError('ADR_NOT_OVERRIDDEN', 2, adrId + ' has no human override to reconcile');
+  }
+  settle(root, run, ledger, item, 'reconciled to ' + item.human_choice, item.question);
   return { status: 'PASS', exitCode: 0, change_id: id, adr: item };
 });
 
@@ -176,10 +201,7 @@ export const listAdrs = (root: string, harness: string, id?: string) => {
   const dir = join(root, 'changes');
   const ids = id !== undefined ? [checkedChange(id)]
     : existsSync(dir) ? readdirSync(dir).filter((name) => CHANGE_ID.test(name) && existsSync(join(dir, name, 'assumptions.yaml'))).sort() : [];
-  return { status: 'PASS', exitCode: 0, changes: ids.map((change) => {
-    const ledger = readAdrLedger(root, harness, change);
-    return { ...ledger, items: ledger.items.map(scrubAdr) };
-  }) };
+  return { status: 'PASS', exitCode: 0, changes: ids.map(change => readAdrLedger(root, harness, change)) };
 };
 
 /** Messages that keep `forge verify` failing until every human override is reconciled and every one-way door is decided. */
@@ -245,12 +267,17 @@ const receiptRow = (root: string, run: WorkflowRun, head: string | null, file: s
   if (text === null) return [file, '未実行'];
   try {
     const r = JSON.parse(text) as {
-      status?: string; exitCode?: number; exit_code?: number; audit_status?: string; code?: string; head_sha?: unknown; run_id?: unknown; audited_run_ids?: unknown;
+      status?: string; exitCode?: number; exit_code?: number; audit_status?: string; code?: string; head_sha?: unknown; run_id?: unknown; audited_run_ids?: unknown; decisions_tsv_sha256?: unknown;
     };
     const exit = r.exitCode ?? r.exit_code;
     const stale = (typeof r.head_sha === 'string' && head !== null && r.head_sha !== head) || (typeof r.run_id === 'string' && r.run_id !== run.run_id) ||
       (Array.isArray(r.audited_run_ids) && !r.audited_run_ids.includes(run.run_id));
-    return [file, [r.audit_status ?? r.status ?? '記録あり', exit === undefined ? '' : `(exit ${exit})`, r.code ? `· ${r.code}` : '', stale ? STALE_RECEIPT : ''].filter(Boolean).join(' ')];
+    let trailStale = false;
+    if (file === 'trail-audit.json' && r.audit_status !== 'UNAUDITED') {
+      const trail = join(root, 'changes', run.change_id, 'decisions.tsv');
+      trailStale = r.decisions_tsv_sha256 !== (existsSync(trail) ? sha256File(trail) : undefined);
+    }
+    return [file, [r.audit_status ?? r.status ?? '記録あり', exit === undefined ? '' : `(exit ${exit})`, r.code ? `· ${r.code}` : '', stale ? STALE_RECEIPT : '', trailStale ? '· 要再検証（decisions.tsv 更新済み）' : ''].filter(Boolean).join(' ')];
   } catch {
     return [file, '読み取り不能'];
   }
@@ -268,7 +295,7 @@ export const writeBrief = (root: string, harness: string, id: string, out?: stri
   const change = (parseYaml(readText(join(root, 'changes', id, 'change.yaml')) ?? '{}') ?? {}) as ChangeDeclaration;
   const domainText = readText(join(root, 'domain/domain.yaml'));
   const graph = domainText === null ? null : (parseYaml(domainText) as DomainGraph);
-  const adrs = readAdrLedger(root, harness, id).items.map(scrubAdr);
+  const adrs = readAdrLedger(root, harness, id).items;
   const blast = change.blast_radius ?? {};
   const summary = run.exit_predicate?.summary;
   const title = change.title ?? summary;

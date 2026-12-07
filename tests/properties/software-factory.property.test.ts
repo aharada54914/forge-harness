@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import type TS from 'typescript';
+import type { WorkflowState } from '../../src/contracts.ts';
 import { buildDashboardSnapshot } from '../../src/dashboard/render.ts';
 import { readState } from '../../src/ledger/epoch-store.ts';
-import { adrBlockers, readAdrLedger, reconcileAdr, recordAdr, resolveAdr, type AdrStatus } from '../../src/overdrive/adr-brief.ts';
-import { reviewIntake } from '../../src/overdrive/engine.ts';
-import { renderStatechart, terminalTraps } from '../../src/packs/ddd.ts';
+import { adrBlockers, parseAdrOption, readAdrLedger, reconcileAdr, recordAdr, resolveAdr, writeBrief, type AdrStatus } from '../../src/overdrive/adr-brief.ts';
+import { reviewIntake, unblockTarget } from '../../src/overdrive/engine.ts';
+import { lockDomain, renderStatechart, terminalTraps, writeStatechartEvidence } from '../../src/packs/ddd.ts';
 import { auditDomainBoundary, runDomainCodegen } from '../../src/packs/domain-codegen.ts';
-import { jcsSha256 } from '../../src/pure/jcs.ts';
+import { jcsSha256, sha256Hex } from '../../src/pure/jcs.ts';
 import { harness, ledgerThrough, put, schema, tempRepo } from '../unit/fixtures.ts';
 import { array, bool, constant, elements, int, oneOf, property, propertyAsync, record, subarray, tuple } from './shrinking-pbt.ts';
 
@@ -158,6 +159,27 @@ test('P1: codegen rejects colliding export names and invalid machine IDs before 
   }, { runs: 25 });
 });
 
+test('P1: output names require ownership in the selected directory and generated artifacts require a source', t => {
+  property(t, tuple(machineArb('invoice'), bool(), elements('index.ts', 'invoice.machine.ts'), elements('missing', 'other', 'invalid', 'partial')),
+    ([machine, custom, name, manifest]) => {
+      const root = tempRepo(t);
+      put(root, 'domain/domain.yaml', graphOf([machine]));
+      const outDir = custom ? 'src/gen' : 'domain/generated';
+      const file = put(root, outDir + '/' + name, 'hand-written');
+      const record = { schema: 'forge-domain-codegen/v1', out_dir: outDir, files: [name], domain_content_sha256: '0'.repeat(64) };
+      if (manifest !== 'missing') put(root, '.forge/domain-codegen.json', manifest === 'invalid' ? { ...record, domain_content_sha256: 'invalid' } :
+        manifest === 'other' ? { ...record, out_dir: 'elsewhere' } : { ...record, files: [] });
+      const opts = { outDir, allowDraft: true };
+      const result = runDomainCodegen(root, harness, opts);
+      assert.deepEqual([result.diagnostic.exit_code, codes(result.diagnostic.findings)], [2, ['DOMAIN_CODEGEN_UNMANAGED_FILE']]);
+      assert.equal(readFileSync(file, 'utf8'), 'hand-written');
+      rmSync(file);
+      assert.equal(runDomainCodegen(root, harness, opts).diagnostic.exit_code, 0);
+      rmSync(join(root, 'domain/domain.yaml'));
+      assert.deepEqual(codes(runDomainCodegen(root, harness, { check: true }).diagnostic.findings), ['DOMAIN_FILE_MISSING']);
+    }, { runs: 30 });
+});
+
 const INJECTIONS = ['import', 'call', 'assignment', 'sql', 'undocumented'] as const;
 const EXPECTED: Record<typeof INJECTIONS[number], string> = {
   import: 'IMPURE_DOMAIN_IMPORT', call: 'IMPURE_DOMAIN_CALL', assignment: 'SCATTERED_STATE_TRANSITION',
@@ -196,6 +218,24 @@ test('P2: audit-boundary is silent on generated modules and names each injected 
     }, { runs: 40 });
 });
 
+test('P2: a table implements only reducers matching both input fields and returning the selected target', t => {
+  property(t, tuple(machineArb('invoice'), elements('find', 'filter', 'for'), bool(), bool(), bool(), elements('status', '[field]')),
+    ([machine, method, from, onEvent, useTarget, field]) => {
+      const root = tempRepo(t);
+      put(root, 'domain/domain.yaml', graphOf([machine]));
+      runDomainCodegen(root, harness, { allowDraft: true });
+      const file = join(root, 'domain/generated/invoice.machine.ts');
+      const table = readFileSync(file, 'utf8').split('export function transitionInvoice(')[0];
+      const predicate = [from && 'r.from === s.status', onEvent && 'r.event === e.type'].filter(Boolean).join(' && ') || 'true';
+      const target = useTarget ? 'return { ' + field + ': r.to };' : 'return r.from;';
+      const select = method === 'for' ? 'for (const r of INVOICE__TRANSITIONS) { if (' + predicate + ') ' + target + ' }'
+        : 'const r = INVOICE__TRANSITIONS.' + method + '(r => ' + predicate + ')' + (method === 'filter' ? '[0]' : '') + '; if (r) ' + target;
+      writeFileSync(file, table + "const field = 'status'; export function step(s, e) { " + select + ' }');
+      const { alignment } = auditDomainBoundary(root, harness);
+      assert.equal(alignment.matched.length, from && onEvent && useTarget ? machine.transitions.length : 0);
+    }, { runs: 60 });
+});
+
 const graphArb = int(1, 8).chain(n => record({
   n: constant(n),
   edges: array(tuple(int(0, n - 1), int(0, n - 1)).map(([from, to]) => ({ from, to })), { maxLength: 3 * n }),
@@ -228,15 +268,16 @@ const waitingStates = subarray(['Queued', 'Held', 'Paused']).map(extra => ['Wait
 
 function cycleSpec(root: string, waiting: string[], stateVar: string, lanes?: { sharedExit: boolean; laneFirst: boolean }) {
   const cycle = ['Open', ...waiting];
-  const laneStep = lanes ? " /\\ lane' = lane" : '';
+  const laneStep = lanes ? " /\\ retries' = retries" : '';
   const moves = cycle.map((from, i) =>
     `Move${i} == ${stateVar} = "${from}" /\\ ${stateVar}' = "${cycle[(i + 1) % cycle.length]}"${laneStep}`);
-  const vars = lanes ? (lanes.laneFirst ? `lane, ${stateVar}` : `${stateVar}, lane`) : stateVar;
+  const order = lanes ? (lanes.laneFirst ? `retries, ${stateVar}` : `${stateVar}, retries`) : stateVar;
+  const vars = lanes ? '\n  ' + order.replace(', ', ',\n  ') : order;
   const spec = put(root, 'Cycle.tla', [
     '---- MODULE Cycle ----', `VARIABLES ${vars}`,
-    `Init == ${stateVar} = "Open"${lanes ? ' /\\ lane \\in 0..1' : ''}`,
+    `Init == ${stateVar} = "Open"${lanes ? ' /\\ retries \\in 0..1' : ''}`,
     ...moves,
-    `Close == ${stateVar} = "Open"${lanes && !lanes.sharedExit ? ' /\\ lane = 0' : ''} /\\ ${stateVar}' = "Done"${laneStep}`,
+    `Close == ${stateVar} = "Open"${lanes && !lanes.sharedExit ? ' /\\ retries = 0' : ''} /\\ ${stateVar}' = "Done"${laneStep}`,
     'Next == ' + [...cycle.map((_, i) => `Move${i}`), 'Close'].join(' \\/ '),
     `TypeOK == ${stateVar} \\in {${[...cycle, 'Done'].map(s => JSON.stringify(s)).join(', ')}}`, '====', '',
   ].join('\n'));
@@ -262,11 +303,37 @@ test('P3: multi-variable TLA models check the selected stateVar from every reach
     const selected = await renderStatechart(spec, { terminalStates, stateVar });
     assert.equal(selected.state_var, stateVar);
     assert.deepEqual([selected.verdict, selected.violations], sharedExit ? ['PASS', []] : ['BROKEN_UNSOUND', ['TerminalReachability']]);
-    const other = await renderStatechart(spec, { terminalStates, stateVar: 'lane' });
+    const other = await renderStatechart(spec, { terminalStates, stateVar: 'retries' });
     assert.deepEqual([other.verdict, other.violations], ['BROKEN_UNSOUND', ['TerminalReachability']]);
     const ambiguous = await renderStatechart(spec, { terminalStates });
     assert.deepEqual([ambiguous.verdict, ambiguous.exitCode], ['INVALID_INPUT', 2]);
   }, { runs: 30 });
+});
+
+test('P3: terminal evidence for an inferred variable requires a state graph and a non-empty variable', async t => {
+  const root = tempRepo(t);
+  const base = graphOf([{ id: 'cycle', states: ['Open', 'Waiting', 'Done'], initial: 'Open', transitions: [
+    { from: 'Open', event: 'wait', to: 'Waiting' }, { from: 'Waiting', event: 'return', to: 'Open' }, { from: 'Open', event: 'close', to: 'Done' },
+  ] }]);
+  put(root, 'domain/domain.yaml', { ...base, meta: { ...base.meta, tier: 'full' }, contexts: [{ ...base.contexts[0], events: ['Closed'] }],
+    state_machines: [{ ...base.state_machines[0], terminal_states: ['Done'], formal_verification: 'required' }] });
+  const spec = cycleSpec(root, ['Waiting'], 'state');
+  const mutants = [
+    { id: 'init', find: 'Init == state = "Open"', replace: 'Init == state = "Lost"', expected_violated_invariant: 'TypeOK' },
+    { id: 'target', find: "state' = \"Done\"", replace: "state' = \"Lost\"", expected_violated_invariant: 'TypeOK' },
+    { id: 'exit', find: 'Next == Move0 \\/ Move1 \\/ Close', replace: 'Next == Move0 \\/ Move1', expected_violated_invariant: 'TerminalReachability' },
+  ];
+  const mutationsPath = put(root, 'Cycle.mutations', mutants.map(m => JSON.stringify(m)).join('\n'));
+  const checked = await renderStatechart(spec, { mutationsPath, terminalStates: ['Done'] });
+  assert.equal(checked.gateCalibrationVerified, true);
+  const { evidencePath } = writeStatechartEvidence(root, 'cycle', checked);
+  const receipt = JSON.parse(readFileSync(evidencePath, 'utf8'));
+  const blockers = () => codes(lockDomain(root, harness, { overdrive: true }).diagnostic.findings).filter(c => c !== 'DOMAIN_REVIEW_MISSING');
+  assert.deepEqual(blockers(), []);
+  property(t, tuple(bool(), elements<string | null | undefined>(null, undefined, '', ' ', '\t', 'state')), ([lean, variable]) => {
+    writeFileSync(evidencePath, JSON.stringify({ ...receipt, checker: lean ? 'lean' : receipt.checker, state_var: variable }));
+    assert.deepEqual(blockers(), lean || !variable?.trim() ? ['DOMAIN_STATECHART_UNVERIFIED'] : []);
+  }, { runs: 40 });
 });
 
 test('P3: state-space overflow is RESOURCE_EXHAUSTED with exit 2 and never PASS', async t => {
@@ -307,6 +374,17 @@ test('P4: review WIP backpressure blocks new non-hotfix intake exactly when the 
   }, { runs: 500 });
 });
 
+test('P5: unblocking resumes the correct phase after any number of pre-implementation pauses', t => {
+  property(t, tuple(array(int(1, 3), { maxLength: 8 }), int(1, 5), bool()), ([retries, stop, hotfix]) => {
+    const phases: WorkflowState[] = ['SCOPING', 'SPEC_EVALUATING', 'SPEC_APPROVED', 'IMPLEMENTING', 'SELF_CHECKING'];
+    const path: WorkflowState[] = hotfix ? ['HOTFIX_EXPEDITED', 'BLOCKED'] : [
+      ...retries.flatMap(length => [...phases.slice(0, length), 'BLOCKED' as const]), ...phases.slice(0, stop), 'BLOCKED',
+    ];
+    const history = path.map((to, index) => ({ from: path[index - 1] ?? null, to, actor: 'kernel', git_sha: 'a'.repeat(40), timestamp: '2026-01-01T00:00:00Z' }));
+    assert.equal(unblockTarget({ change_kind: hotfix ? 'hotfix' : 'feature', history }), hotfix ? 'RECONCILING' : stop <= 3 ? 'SCOPING' : 'SELF_CHECKING');
+  }, { runs: 100 });
+});
+
 type AdrOp =
   | { op: 'record'; irreversible: boolean; provisional: string | undefined }
   | { op: 'resolve'; target: number; choice: string }
@@ -336,22 +414,24 @@ test('P5: the Mini-ADR ledger follows its model, projects to a valid dashboard, 
     const model: Array<{ status: AdrStatus; provisional: string | null; human?: string }> = [];
     const options = [{ id: 'keep', label: 'Keep', summary: 'Keep rows' }, { id: 'drop', label: 'Drop', summary: 'Drop rows' }];
     const known = (c: string) => options.some(o => o.id === c);
-    for (const step of ops) {
+    for (const step of ops.flatMap(op => [op, op])) {
       if (step.op === 'record') {
         const { irreversible, provisional } = step;
         const expect = irreversible && provisional !== undefined ? 'IRREVERSIBLE_DECISION_REQUIRES_HUMAN'
           : !irreversible && (provisional === undefined || !known(provisional)) ? 'INVALID_ADR_CHOICE' : null;
         assert.equal(thrown(() => recordAdr(root, harness, 'CHG-001', { question: 'Drop history?', options, irreversible,
           ...(provisional !== undefined && { provisional }) })), expect);
-        if (!expect) model.push({ status: irreversible ? 'blocked' : 'provisional', provisional: irreversible ? null : provisional ?? null });
+        const status = irreversible ? 'blocked' : 'provisional';
+        const choice = provisional ?? null;
+        if (!expect && !model.some(item => item.status === status && item.provisional === choice)) model.push({ status, provisional: choice });
       } else if (step.op === 'resolve') {
         const item = model[step.target];
-        const expect = !item ? 'ADR_NOT_FOUND' : item.status === 'accepted' ? 'ADR_ALREADY_ACCEPTED' : !known(step.choice) ? 'INVALID_ADR_CHOICE' : null;
+        const expect = !item ? 'ADR_NOT_FOUND' : item.status === 'accepted' && item.human !== step.choice ? 'ADR_ALREADY_ACCEPTED' : !known(step.choice) ? 'INVALID_ADR_CHOICE' : null;
         assert.equal(thrown(() => resolveAdr(root, harness, 'CHG-001', adrId(step.target), step.choice, 'alice')), expect);
         if (!expect) Object.assign(item, { status: item.provisional === step.choice ? 'accepted' : 'overridden', human: step.choice });
       } else {
         const item = model[step.target];
-        const expect = !item ? 'ADR_NOT_FOUND' : item.status !== 'overridden' ? 'ADR_NOT_OVERRIDDEN' : null;
+        const expect = !item ? 'ADR_NOT_FOUND' : item.status !== 'overridden' && item.status !== 'accepted' ? 'ADR_NOT_OVERRIDDEN' : null;
         assert.equal(thrown(() => reconcileAdr(root, harness, 'CHG-001', adrId(step.target))), expect);
         if (!expect) Object.assign(item, { status: 'accepted', provisional: item.human });
       }
@@ -368,4 +448,36 @@ test('P5: the Mini-ADR ledger follows its model, projects to a valid dashboard, 
     assert.deepEqual(data.spec_decisions.map(d => [d.decision_id, d.status]), model.flatMap((x, i) =>
       x.status === 'accepted' ? [] : [[`CHG-001:${adrId(i)}`, x.status === 'provisional' ? 'local-draft-selected' : 'open']]));
   }, { runs: 40 });
+});
+
+test('P5: option and choice identifiers reject secrets and malformed input before persistence', t => {
+  property(t, tuple(elements('sk-live-', 'sk-test-', 'ghp_', 'invalid/'), int(20, 64)), ([prefix, length]) => {
+    const root = tempRepo(t);
+    const id = 'CHG-001';
+    ledgerThrough(root, id, ['SCOPING']);
+    const bad = prefix + 'a'.repeat(length);
+    const options = ['first', 'second'].map(name => ({ id: name, label: name, summary: name }));
+    assert.equal(thrown(() => parseAdrOption(bad + ':One')), 'INVALID_ADR_OPTION');
+    for (const input of [{ options: [{ ...options[0], id: bad }, options[1]], provisional: bad }, { options, provisional: bad }])
+      assert.equal(thrown(() => recordAdr(root, harness, id, { question: 'Keep?', ...input })), 'INVALID_ADR_OPTION');
+    recordAdr(root, harness, id, { question: 'Keep?', options, provisional: 'first' });
+    const ledger = join(root, 'changes', id, 'assumptions.yaml');
+    const before = readFileSync(ledger);
+    assert.equal(thrown(() => resolveAdr(root, harness, id, 'ADR-001', bad, 'alice')), 'INVALID_ADR_OPTION');
+    assert.deepEqual(readFileSync(ledger), before);
+    assert.deepEqual(readAdrLedger(root, harness, id).items.map(item => item.adr_id), ['ADR-001']);
+  }, { runs: 24 });
+});
+
+test('P5: the brief binds each audited receipt to the current decision trail bytes', t => {
+  property(t, tuple(bool(), bool(), bool(), int(1, 100)), ([audited, hasDigest, changed, n]) => {
+    const root = tempRepo(t);
+    const id = 'CHG-001';
+    ledgerThrough(root, id, ['SCOPING']);
+    const trail = 'review ' + n + '\n';
+    put(root, 'changes/CHG-001/decisions.tsv', changed ? trail + 'updated\n' : trail);
+    put(root, 'changes/CHG-001/trail-audit.json', { audit_status: audited ? 'AUDITED' : 'UNAUDITED',
+      ...(hasDigest && { decisions_tsv_sha256: sha256Hex(trail) }) });
+    assert.equal(writeBrief(root, harness, id).markdown.includes('要再検証（decisions.tsv 更新済み）'), audited && (!hasDigest || changed));
+  }, { runs: 24 });
 });

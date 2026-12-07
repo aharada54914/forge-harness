@@ -215,6 +215,7 @@ export const walk = (root: string, accept: (relPath: string) => boolean, skip: R
 
 // ---------- secrets ----------
 const SECRET_PATTERNS: readonly RegExp[] = [
+  /\bsk-(?:live-|test-)?[A-Za-z0-9_-]{16,}/g,
   /(?:AKIA|ASIA)[0-9A-Z]{16}/g,
   /(?<=(?:password|passwd|pwd|secret|token|apikey|api_key|aws_secret_access_key)\s*[=:]\s*)[^\s;'",]+/gi,
   /(?<=Bearer\s+)[A-Za-z0-9._~+/-]+=*/g,

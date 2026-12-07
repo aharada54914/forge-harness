@@ -260,7 +260,7 @@ SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-cont
 
 ### 回帰テストと縮小付きプロパティテスト（PBT）
 
-`npm test` は認可テスト 2 件、単体・敵対的入力・契約テスト 132 件（うち単体 116 件）、縮小付きプロパティテスト 62 件、形式検証 8 件を実行し、最後にミュータントを検査します。
+`npm test` は認可テスト 2 件、単体・敵対的入力・契約テスト 139 件（うち単体 123 件）、縮小付きプロパティテスト 68 件、形式検証 8 件を実行し、最後にミュータントを検査します。
 
 ```sh
 npm test
@@ -268,7 +268,7 @@ node --test 'tests/properties/*.property.test.ts'
 FORGE_PBT_SEED=123 FORGE_PBT_RUNS=200 node --test tests/properties/hook-guard.property.test.ts
 ```
 
-縮小付きプロパティテストは 12 スイート・62 プロパティで構成されています。失敗時は表示された `FORGE_PBT_SEED` とプロパティ名を指定して同じ反例を再現できます。[縮小 PBT 実装](../tests/properties/shrinking-pbt.ts)・[フック PBT 例](../tests/properties/hook-guard.property.test.ts)
+縮小付きプロパティテストは 12 スイート・68 プロパティで構成されています。失敗時は表示された `FORGE_PBT_SEED` とプロパティ名を指定して同じ反例を再現できます。[縮小 PBT 実装](../tests/properties/shrinking-pbt.ts)・[フック PBT 例](../tests/properties/hook-guard.property.test.ts)
 
 ### ミュータントによるテストゲート校正
 

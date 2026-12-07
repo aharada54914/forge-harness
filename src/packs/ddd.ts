@@ -349,6 +349,7 @@ const statechartFindings = (repoRoot: string, g: DomainGraph): Finding[] => {
             !Array.isArray(receipt.violations) || receipt.violations.length || !Array.isArray(receipt.mutants) ||
             !receipt.inputs?.model || !receipt.inputs?.mutations || receipt.model_sha256 !== receipt.inputs.model.sha256 ||
             !Array.isArray(receipt.terminal_states) || JSON.stringify(receipt.terminal_states) !== JSON.stringify([...(sm.terminal_states ?? [])].sort()) ||
+            ((sm.terminal_states?.length ?? 0) > 0 && (receipt.checker === 'lean' || typeof receipt.state_var !== 'string' || !receipt.state_var.trim())) ||
             (sm.state_var !== undefined && receipt.state_var !== sm.state_var)) return true;
         const root = realpathSync(repoRoot);
         for (const input of Object.values(receipt.inputs) as (ModelInput | null)[]) {
@@ -644,8 +645,17 @@ interface TlaModule {
   checkDeadlock: boolean;
 }
 
-const tlaVariables = (src: string): string[] =>
-  stripTlaComments(src).split('\n').flatMap((line) => (/^\s*VARIABLES?\s+(.+)$/.exec(line)?.[1] ?? '').split(',').map((s) => s.trim()).filter(Boolean));
+const tlaVariables = (src: string): string[] => {
+  const vars: string[] = [];
+  let declaring = false;
+  for (const line of stripTlaComments(src).split('\n')) {
+    const start = /^\s*VARIABLES?\b(.*)$/.exec(line);
+    if (start) declaring = true;
+    else if (/^\s*(?:(?:CONSTANTS?|ASSUME|THEOREM|INSTANCE|EXTENDS|LOCAL)\b|----|====|[A-Za-z_]\w*\s*(?:\([^)]*\)\s*)?==)/.test(line)) declaring = false;
+    if (declaring) vars.push(...(start?.[1] ?? line).split(/[,\s]+/).filter(name => /^[A-Za-z_]\w*$/.test(name)));
+  }
+  return vars;
+};
 
 /**
  * The variable whose value names the machine state: explicit `--state-var` / `state_var`, else the only
