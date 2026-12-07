@@ -598,7 +598,7 @@ test('Mini-ADR ledger: provisional work continues, one-way doors wait, overrides
 function isolatedForge(root: string) {
   forge(root, ['init', root], 0);
   for (const dir of ['.claude', '.codex', '.github/hooks']) rmSync(join(root, dir), { recursive: true, force: true });
-  const fixtureEnv = Object.fromEntries(Object.entries(env).filter(([key]) => /^(PATH|HOME|TMPDIR|FORGE_OS_SANDBOX_.*|FORGE_SANDBOX_.*)$/.test(key)));
+  const fixtureEnv = Object.fromEntries(Object.entries(env).filter(([key]) => /^(PATH|HOME|TMPDIR|FORGE_PEER_RUNTIME|FORGE_OS_SANDBOX_.*|FORGE_SANDBOX_.*)$/.test(key)));
   return {fixtureEnv, cli: (args: string[], expected = 0) => forge(root, args, expected, fixtureEnv)};
 }
 
