@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -12,7 +12,7 @@ import { reviewIntake } from '../../src/overdrive/engine.ts';
 import { renderStatechart, terminalTraps } from '../../src/packs/ddd.ts';
 import { auditDomainBoundary, runDomainCodegen } from '../../src/packs/domain-codegen.ts';
 import { jcsSha256 } from '../../src/pure/jcs.ts';
-import { harness, ledgerThrough, put, tempRepo } from '../unit/fixtures.ts';
+import { harness, ledgerThrough, put, schema, tempRepo } from '../unit/fixtures.ts';
 import { array, bool, constant, elements, int, oneOf, property, propertyAsync, record, subarray, tuple } from './shrinking-pbt.ts';
 
 interface Rule { from: string; event: string; to: string; guard?: string }
@@ -87,39 +87,38 @@ const oracle = (m: Machine, status: string, event: string, guards: Record<string
 };
 
 test('P1: generated machines typecheck as erasable TypeScript, decide exactly the declared guarded transitions, and expose any byte edit as drift', async t => {
-  let generation = 0;
-  await propertyAsync(t, tuple(machinesArb, array(bool(), { minLength: 3, maxLength: 3 }), int(0, 1_000_000), int(1, 255)), async ([machines, guardBits, at, flip]) => {
+  const relatedMachines = elements('order', 'rx-claim', 'refill').chain(id =>
+    tuple(machineArb(id), machineArb(id + '-terminal'), machineArb(id + '-states')));
+  await propertyAsync(t, tuple(relatedMachines, array(bool(), { minLength: 3, maxLength: 3 }), int(0, 1_000_000), int(1, 255)), async ([machines, guardBits, at, flip]) => {
     const root = tempRepo(t);
     put(root, 'domain/domain.yaml', graphOf(machines));
     const generated = runDomainCodegen(root, harness, { allowDraft: true });
     assert.deepEqual(codes(generated.diagnostic.findings), []);
     assert.equal(generated.diagnostic.exit_code, 0);
     const dir = join(root, 'domain/generated');
-    put(root, 'domain/generated/package.json', { type: 'module' });
-    put(root, 'domain/generated/consumer.ts', "import * as domain from './index.ts';\nexport const probe = domain;\n");
-    assert.deepEqual(typecheck(dir, ['index.ts', 'consumer.ts']), []);
-
-    const guards = Object.fromEntries(GUARD_POOL.map((g, i) => [g, guardBits[i]]));
-    const callable = Object.freeze(Object.fromEntries(GUARD_POOL.map(g => [g, () => guards[g]])));
+    put(root, 'package.json', { type: 'module' });
+    put(root, 'consumer.ts', "export * from './domain/generated/index.ts';\n");
+    assert.deepEqual(typecheck(root, ['consumer.ts']), []);
+    const exports = await import(pathToFileURL(join(dir, 'index.ts')).href);
+    const guards = Object.freeze(Object.fromEntries(GUARD_POOL.map((g, i) => [g, guardBits[i]])));
     for (const m of machines) {
       const source = readFileSync(join(dir, `${m.id}.machine.ts`), 'utf8');
       assert.doesNotMatch(source, /^import |\/\/|\/\*/m);
-      const copy = join(dir, `${m.id}.${generation++}.machine.ts`);
-      writeFileSync(copy, source);
-      const mod = await import(pathToFileURL(copy).href);
-      const step = mod[`transition${pascal(m.id)}`] as (...args: unknown[]) => Outcome;
+      const prefix = m.id.toUpperCase().replaceAll('-', '_');
+      assert.equal(exports[`${prefix}__MACHINE_ID`], m.id);
+      assert.deepEqual(exports[`${prefix}__STATES`], m.states);
+      assert.deepEqual(exports[`${prefix}__TERMINAL_STATES`], []);
+      const step = exports[`transition${pascal(m.id)}`] as (...args: unknown[]) => Outcome;
       const hasGuards = m.transitions.some(r => r.guard !== undefined);
       for (const status of m.states)
         for (const event of new Set(m.transitions.map(r => r.event)))
           for (const supplied of hasGuards ? [undefined, guards] : [undefined]) {
-            const args = [Object.freeze({ status }), Object.freeze({ type: event }), ...(supplied ? [callable] : [])];
-            const first = step(...args);
+            const first = step(Object.freeze({ status }), Object.freeze({ type: event }), supplied);
             assert.deepEqual(first, oracle(m, status, event, supplied));
-            assert.deepEqual(step(...args), first);
+            assert.deepEqual(step({ status }, { type: event }, supplied && { ...supplied }), first);
           }
     }
 
-    runDomainCodegen(root, harness, { allowDraft: true });
     assert.deepEqual(codes(runDomainCodegen(root, harness, { allowDraft: true, check: true }).diagnostic.findings), []);
     const names = generated.files.map(f => f.path);
     const target = names[at % names.length];
@@ -129,6 +128,33 @@ test('P1: generated machines typecheck as erasable TypeScript, decide exactly th
     const drift = runDomainCodegen(root, harness, { allowDraft: true, check: true }).diagnostic;
     assert.equal(drift.exit_code, 1);
     assert.deepEqual(drift.findings.map(f => [f.code, f.file]), [['DOMAIN_CODEGEN_DRIFT', target]]);
+  }, { runs: 25 });
+});
+
+test('P1: codegen rejects colliding export names and invalid machine IDs before writing files', t => {
+  // The public schema rejects underscores first. Admit them in a fixture to exercise the codegen collision check itself.
+  const underscoreHarness = tempRepo(t);
+  const domainSchema = schema('domain-graph');
+  domainSchema.$defs.stateMachine.properties.id.pattern = '^[a-z][a-z0-9_-]*$';
+  put(underscoreHarness, 'schemas/domain-graph.schema.json', domainSchema);
+  property(t, tuple(elements('a', 'order', 'rx'), elements('b', 'item', 'line'), bool()), ([left, right, reverse]) => {
+    const root = tempRepo(t);
+    const base = { initial: 'Open', states: ['Open', 'Done'], transitions: [{ from: 'Open', event: 'close', to: 'Done' }] };
+    for (const [separator, schemaRoot, code] of [
+      ['--', harness, 'DOMAIN_CODEGEN_COLLISION'],
+      ['_', harness, 'DOMAIN_SCHEMA_VIOLATION'],
+      ['_', underscoreHarness, 'DOMAIN_CODEGEN_COLLISION'],
+    ]) {
+      const ids = [left + '-' + right, left + separator + right];
+      if (reverse) ids.reverse();
+      put(root, 'domain/domain.yaml', graphOf(ids.map(id => ({ ...base, id }))));
+      const result = runDomainCodegen(root, schemaRoot, { allowDraft: true });
+      assert.equal(result.diagnostic.exit_code, 1);
+      assert.deepEqual([...new Set(codes(result.diagnostic.findings))], [code]);
+      assert.deepEqual(result.files, []);
+      assert.equal(existsSync(join(root, 'domain/generated')), false);
+      assert.equal(existsSync(join(root, '.forge/domain-codegen.json')), false);
+    }
   }, { runs: 25 });
 });
 
@@ -198,6 +224,51 @@ test('P3: AG EF Terminal traps match an independent closure oracle and carry sho
   }, { runs: 300 });
 });
 
+const waitingStates = subarray(['Queued', 'Held', 'Paused']).map(extra => ['Waiting', ...extra]);
+
+function cycleSpec(root: string, waiting: string[], stateVar: string, lanes?: { sharedExit: boolean; laneFirst: boolean }) {
+  const cycle = ['Open', ...waiting];
+  const laneStep = lanes ? " /\\ lane' = lane" : '';
+  const moves = cycle.map((from, i) =>
+    `Move${i} == ${stateVar} = "${from}" /\\ ${stateVar}' = "${cycle[(i + 1) % cycle.length]}"${laneStep}`);
+  const vars = lanes ? (lanes.laneFirst ? `lane, ${stateVar}` : `${stateVar}, lane`) : stateVar;
+  const spec = put(root, 'Cycle.tla', [
+    '---- MODULE Cycle ----', `VARIABLES ${vars}`,
+    `Init == ${stateVar} = "Open"${lanes ? ' /\\ lane \\in 0..1' : ''}`,
+    ...moves,
+    `Close == ${stateVar} = "Open"${lanes && !lanes.sharedExit ? ' /\\ lane = 0' : ''} /\\ ${stateVar}' = "Done"${laneStep}`,
+    'Next == ' + [...cycle.map((_, i) => `Move${i}`), 'Close'].join(' \\/ '),
+    `TypeOK == ${stateVar} \\in {${[...cycle, 'Done'].map(s => JSON.stringify(s)).join(', ')}}`, '====', '',
+  ].join('\n'));
+  put(root, 'Cycle.cfg', 'INIT Init\nNEXT Next\nINVARIANT TypeOK\nCHECK_DEADLOCK FALSE\n');
+  return spec;
+}
+
+test('P3: cyclic TLA models keep their exit through a back-edge', async t => {
+  await propertyAsync(t, waitingStates, async waiting => {
+    const spec = cycleSpec(tempRepo(t), waiting, 'state');
+    const pass = await renderStatechart(spec, { terminalStates: ['Done'] });
+    assert.deepEqual([pass.verdict, pass.exitCode, pass.violations], ['PASS', 0, []]);
+    const trap = await renderStatechart(spec, { terminalStates: [waiting[0]] });
+    assert.deepEqual([trap.verdict, trap.exitCode, trap.violations], ['BROKEN_UNSOUND', 1, ['TerminalReachability']]);
+    assert.match(trap.markdown, /TerminalReachability\): Done — 経路 Open → Done/);
+  }, { runs: 20 });
+});
+
+test('P3: multi-variable TLA models check the selected stateVar from every reachable valuation', async t => {
+  await propertyAsync(t, tuple(waitingStates, elements('phase', 'stage'), bool(), bool()), async ([waiting, stateVar, sharedExit, laneFirst]) => {
+    const spec = cycleSpec(tempRepo(t), waiting, stateVar, { sharedExit, laneFirst });
+    const terminalStates = ['Done'];
+    const selected = await renderStatechart(spec, { terminalStates, stateVar });
+    assert.equal(selected.state_var, stateVar);
+    assert.deepEqual([selected.verdict, selected.violations], sharedExit ? ['PASS', []] : ['BROKEN_UNSOUND', ['TerminalReachability']]);
+    const other = await renderStatechart(spec, { terminalStates, stateVar: 'lane' });
+    assert.deepEqual([other.verdict, other.violations], ['BROKEN_UNSOUND', ['TerminalReachability']]);
+    const ambiguous = await renderStatechart(spec, { terminalStates });
+    assert.deepEqual([ambiguous.verdict, ambiguous.exitCode], ['INVALID_INPUT', 2]);
+  }, { runs: 30 });
+});
+
 test('P3: state-space overflow is RESOURCE_EXHAUSTED with exit 2 and never PASS', async t => {
   const jar = process.env.FORGE_TLA2TOOLS_JAR;
   delete process.env.FORGE_TLA2TOOLS_JAR;
@@ -229,7 +300,7 @@ test('P4: review WIP backpressure blocks new non-hotfix intake exactly when the 
     assert.equal(r !== null, blocks);
     if (!input.newChange || input.kind === 'hotfix') assert.equal(r, null);
     if (r) assert.deepEqual(r, {
-      status: 'BACKPRESSURE', code: 'REVIEW_WIP_CAP_REACHED', exitCode: 0, active_review_wip: input.waiting.length,
+      status: 'BACKPRESSURE', code: 'REVIEW_WIP_CAP_REACHED', exitCode: 2, active_review_wip: input.waiting.length,
       max_review_wip: input.maxReviewWip, waiting_changes: input.waiting, redirected_lane: 'wfi-and-hardening',
       recommended_commands: ['forge wfi show', 'forge domain audit-boundary', 'npm test'],
     });

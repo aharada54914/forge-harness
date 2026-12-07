@@ -55,7 +55,7 @@ const HELP = [
   'ketchup CHG-NNN [--transcript FILE] [--reviewer-model NAME]',
   '',
   'domain validate|review|lock           Validate and review domain/domain.yaml',
-  'domain statechart SPEC [--mutations FILE] [--view FILE] [--name NAME] [--terminal S1,S2]',
+  'domain statechart SPEC [--mutations FILE] [--view FILE] [--name NAME] [--terminal S1,S2] [--state-var VAR]',
   '                                      --terminal checks AG EF Terminal; exhausted exploration is RESOURCE_EXHAUSTED',
   'domain codegen [--out DIR] [--check] [--allow-draft]  Generate pure transition modules from a locked graph',
   'domain audit-boundary [--domain-dir DIR] [--app-dir DIR] [--state-field NAME]  Audit domain purity and transitions',
@@ -306,11 +306,14 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
   if (scope === 'ddd' || scope === 'all' && existsSync(join(root, 'domain/domain.yaml'))) {
     const d = (await import('./packs/ddd.ts')).validateDomain(root, HARNESS);
     checks.push({ name: 'domain', exitCode: d.diagnostic.exit_code, detail: d.diagnostic });
-    const generated = join(root, 'domain/generated');
-    watch?.(generated);
-    if (existsSync(generated) && existsSync(join(root, 'domain/domain.yaml'))) {
-      if (watch) for (const file of walk(generated, p => p.endsWith('.ts'), undefined, watch)) watch(file);
-      const c = (await import('./packs/domain-codegen.ts')).checkDomainCodegen(root, HARNESS, { outDir: 'domain/generated', allowDraft: true });
+    const codegen = await import('./packs/domain-codegen.ts');
+    watch?.(join(root, codegen.CODEGEN_MANIFEST));
+    watch?.(join(root, codegen.DEFAULT_CODEGEN_DIR));
+    if (codegen.hasDomainCodegen(root)) {
+      const c = codegen.checkDomainCodegen(root, HARNESS, { allowDraft: true });
+      const generated = join(root, c.out_dir);
+      watch?.(generated);
+      if (watch && existsSync(generated)) for (const file of walk(generated, p => p.endsWith('.ts'), undefined, watch)) watch(file);
       checks.push({ name: 'domain-codegen', exitCode: c.diagnostic.exit_code, detail: c.diagnostic });
     }
   }
@@ -621,15 +624,17 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
     case 'domain': {
       const ddd = await import('./packs/ddd.ts');
       if (sub === 'statechart') {
-        const a = argumentsFor(rest, { max: 1, strings: ['view', 'mutations', 'name', 'theorem', 'terminal'] });
+        const a = argumentsFor(rest, { max: 1, strings: ['view', 'mutations', 'name', 'theorem', 'terminal', 'state-var'] });
         const path = localFile(root, a.pos[0] ?? usage('Missing statechart file'));
         const name = a.get('name') ?? basename(path, extname(path));
         if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) usage('Invalid statechart name');
         const terminal = a.get('terminal')?.split(',').map(s => s.trim()).filter(Boolean);
         if (terminal?.length === 0) usage('--terminal expects comma-separated state names');
+        const stateVar = a.get('state-var') ?? ddd.domainStateVar(root, name);
+        if (stateVar !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(stateVar)) usage('--state-var expects a TLA+ variable name');
         const r = await ddd.renderStatechart(path, { mutationsPath: a.get('mutations') && localFile(root, a.need('mutations')),
-          viewPath: a.get('view') && localFile(root, a.need('view')), theorem: a.get('theorem'), terminalStates: terminal ?? ddd.domainTerminalStates(root, name) });
-        return send({ ...r, ...ddd.writeStatechartEvidence(root, name, r) });
+          viewPath: a.get('view') && localFile(root, a.need('view')), theorem: a.get('theorem'), terminalStates: terminal ?? ddd.domainTerminalStates(root, name), stateVar });
+        return send(ddd.attestedStatechart(r) ? { ...r, ...ddd.writeStatechartEvidence(root, name, r) } : r);
       }
       if (sub === 'lock') {
         const a = argumentsFor(rest, { flags: ['overdrive', 'governed'], strings: ['approver', 'approval-ref'] });

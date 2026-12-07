@@ -20,6 +20,7 @@ import { gateEvidence, cleanHead, inCheckCheckout, saveQualityReceipt, readQuali
 import { modelFamily } from '../pure/model-family.ts';
 import { classifyRestack, evaluateTransition, recordPremiseCheck, validateExitPredicate, validateWorkflowRunShape, type TransitionOptions } from '../pure/transitions.ts';
 import { runIsolationPreflight } from '../security/hook-guard.ts';
+import { adrBlockers } from './adr-brief.ts';
 
 export interface OverdriveOptions {
   goal: string;
@@ -40,7 +41,7 @@ export interface OverdriveOptions {
 export interface ReviewBackpressure {
   status: 'BACKPRESSURE';
   code: 'REVIEW_WIP_CAP_REACHED';
-  exitCode: 0;
+  exitCode: 2;
   active_review_wip: number;
   max_review_wip: number;
   waiting_changes: string[];
@@ -52,7 +53,7 @@ export interface ReviewBackpressure {
 export function reviewIntake(input: { newChange: boolean; kind: string; merging: boolean; waiting: readonly string[]; maxReviewWip: number | undefined }): ReviewBackpressure | null {
   if (!input.newChange || input.merging || input.kind === 'hotfix' || input.maxReviewWip === undefined || input.waiting.length < input.maxReviewWip) return null;
   return {
-    status: 'BACKPRESSURE', code: 'REVIEW_WIP_CAP_REACHED', exitCode: 0, active_review_wip: input.waiting.length, max_review_wip: input.maxReviewWip,
+    status: 'BACKPRESSURE', code: 'REVIEW_WIP_CAP_REACHED', exitCode: 2, active_review_wip: input.waiting.length, max_review_wip: input.maxReviewWip,
     waiting_changes: [...input.waiting], redirected_lane: 'wfi-and-hardening', recommended_commands: ['forge wfi show', 'forge domain audit-boundary', 'npm test'],
   };
 }
@@ -334,6 +335,18 @@ function projectHotfixDebt(root: string, harness: string, changeId: string) {
   });
 }
 
+const ADR_GATED_STATES: ReadonlySet<WorkflowState> = new Set<WorkflowState>(['SCOPING', 'SPEC_EVALUATING', 'SPEC_APPROVED', 'IMPLEMENTING', 'SELF_CHECKING', 'EVALUATING', 'READY_TO_SHIP']);
+const PAST_IMPLEMENTATION_STATES: ReadonlySet<WorkflowState> = new Set<WorkflowState>(['IMPLEMENTING', 'SELF_CHECKING', 'EVALUATING', 'READY_TO_SHIP']);
+
+/** Mini-ADR gate: a one-way door awaiting a human stops the run; a human override blocks every step past implementation until reconciled. */
+function adrGate(root: string, harness: string, run: WorkflowRun): 'IRREVERSIBLE_DECISION_REQUIRES_HUMAN' | 'ADR_OVERRIDE_UNRECONCILED' | null {
+  if (!ADR_GATED_STATES.has(run.state)) return null;
+  const blockers = adrBlockers(root, harness, run.change_id);
+  if (blockers.some(b => b.startsWith('ADR_BLOCKED_ON_HUMAN:'))) return 'IRREVERSIBLE_DECISION_REQUIRES_HUMAN';
+  if (PAST_IMPLEMENTATION_STATES.has(run.state) && blockers.some(b => b.startsWith('ADR_OVERRIDE_UNRECONCILED:'))) return 'ADR_OVERRIDE_UNRECONCILED';
+  return null;
+}
+
 function workflowResult(run: WorkflowRun, exitCode = 0, code?: string) {
   return {exitCode, code, status: exitCode === 0 ? 'PASS' : exitCode === 2 ? 'BLOCKED' : 'FAIL', state: run.state, changeId: run.change_id, run};
 }
@@ -475,6 +488,9 @@ export async function runOverdrive(root: string, harness: string, opts: Overdriv
     if (opts.crossesIrreversibleDoor && run.state !== 'INIT') {
       return workflowResult(move(root, run, 'BLOCKED', live, 'IRREVERSIBLE_BOUNDARY_PAUSE'), 2, 'IRREVERSIBLE_BOUNDARY_PAUSE');
     }
+    const adr = adrGate(root, harness, run);
+    if (adr === 'IRREVERSIBLE_DECISION_REQUIRES_HUMAN') return workflowResult(move(root, run, 'BLOCKED', live, adr), 2, adr);
+    if (adr) return workflowResult(run, 2, adr);
     switch (run.state) {
       case 'INIT':
         run = move(root, run, 'SCOPING', live, 'Recorded change and exit predicate');

@@ -123,8 +123,8 @@ function collect(root: string) {
       evidence[`assumptions/${id}`] = jcsSha256(assumptions);
       for (const item of assumptions.items.filter(a => a.status !== 'accepted')) adrDecisions.push({
         decision_id: `${id}:${item.adr_id}`,
-        question: `[${id}] ${item.question}${item.provisional_choice ? ` (仮採用: ${item.provisional_choice})` : ''}`,
-        options: item.options.map(o => `${o.id}: ${o.label}`),
+        question: scrubSecrets(`[${id}] ${item.question}${item.provisional_choice ? ` (仮採用: ${item.provisional_choice})` : ''}`),
+        options: item.options.map(o => scrubSecrets(`${o.id}: ${o.label}`)),
         status: item.status === 'provisional' ? 'local-draft-selected' : 'open',
       });
     }

@@ -160,8 +160,8 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 | `forge domain validate` | `domain/domain.yaml` の参照整合性と境界コンテキストを検証 | グラフ診断結果 |
 | `forge domain review` | 同じグラフハッシュに対する戦略・戦術 2 役の署名済みレビューを照合 | レビュー有効性と対象ハッシュ |
 | `forge domain lock [--overdrive \| --governed] [--approver NAME] [--approval-ref REF]` | 既定は `overdrive`。`governed` は人間の承認記録を照合してモデルを固定 | `meta.lock_proof` の記録 |
-| `forge domain statechart SPEC [--mutations FILE] [--view FILE] [--name NAME] [--theorem NAME] [--terminal STATE,...]` | TLA+ / Lean 4 の状態機械検証と `AG EF Terminal`（途中離脱からの終了到達性）検査。上限超過時は `VERIFICATION_RESOURCE_EXHAUSTED` | 到達性・ミュータント感度・Mermaid 出力 |
-| `forge domain codegen [--out DIR] [--check] [--allow-draft]` | `domain/domain.yaml` から判別共用体と純粋 Reducer を生成。`--check` でコードのズレ（`DOMAIN_CODEGEN_DRIFT`）を検査。`--allow-draft` は未ロック定義でも実行を許可 | 生成ファイル一覧またはドリフト診断 |
+| `forge domain statechart SPEC [--mutations FILE] [--view FILE] [--name NAME] [--theorem NAME] [--terminal STATE,...] [--state-var VAR]` | TLA+ / Lean 4 の状態機械検証と `AG EF Terminal`（途中離脱からの終了到達性）検査。`--state-var` は終了判定に使う TLA+ 変数を指定。上限超過時は `VERIFICATION_RESOURCE_EXHAUSTED` | 到達性・ミュータント感度・Mermaid 出力 |
+| `forge domain codegen [--out DIR] [--check] [--allow-draft]` | `domain/domain.yaml` から判別共用体と純粋 Reducer を生成し、出力先と生成ファイル一覧を `.forge/domain-codegen.json` に記録。`--check` でコードのズレ（`DOMAIN_CODEGEN_DRIFT`）を検査。`--allow-draft` は未ロック定義でも実行を許可 | 生成ファイル一覧またはドリフト診断 |
 | `forge domain audit-boundary [--domain-dir DIR] [--app-dir DIR] [--state-field NAME]` | TypeScript AST を走査し、純粋ドメインへの I/O 混入、散在した状態更新（`SCATTERED_STATE_TRANSITION`）、未定義遷移（`UNDOCUMENTED_CODE_TRANSITION`）を検出 | AST 境界監査の `findings` |
 | `forge sql validate` | SQL 契約とマイグレーションの expand/contract 静的検査 | 互換性・権限・制限の診断 |
 | `forge sql verify [--verifier CMD]` | 隔離 DB でマイグレーションとミュータントを実行 | 検証試行と入力ハッシュ |
@@ -260,15 +260,15 @@ SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-cont
 
 ### 回帰テストと縮小付きプロパティテスト（PBT）
 
-通常のテストに加え、ランダム入力から最小の失敗例（反例）を自動で絞り込む縮小付きプロパティテストを実行できます。
+`npm test` は認可テスト 2 件、単体・敵対的入力・契約テスト 132 件（うち単体 116 件）、縮小付きプロパティテスト 62 件、形式検証 8 件を実行し、最後にミュータントを検査します。
 
 ```sh
-node --test
+npm test
 node --test 'tests/properties/*.property.test.ts'
 FORGE_PBT_SEED=123 FORGE_PBT_RUNS=200 node --test tests/properties/hook-guard.property.test.ts
 ```
 
-縮小付きプロパティテストは 12 スイート・59 プロパティで構成されています。失敗時は表示された `FORGE_PBT_SEED` とプロパティ名を指定して同じ反例を再現できます。[縮小 PBT 実装](../tests/properties/shrinking-pbt.ts)・[フック PBT 例](../tests/properties/hook-guard.property.test.ts)
+縮小付きプロパティテストは 12 スイート・62 プロパティで構成されています。失敗時は表示された `FORGE_PBT_SEED` とプロパティ名を指定して同じ反例を再現できます。[縮小 PBT 実装](../tests/properties/shrinking-pbt.ts)・[フック PBT 例](../tests/properties/hook-guard.property.test.ts)
 
 ### ミュータントによるテストゲート校正
 

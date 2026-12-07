@@ -557,6 +557,10 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "state_var": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
         }
       }
     }

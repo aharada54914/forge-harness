@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { ForgeError, type WorkflowRun } from '../contracts.ts';
 import { readState, withChangeLock, writeStateAtomic } from '../ledger/epoch-store.ts';
 import { appendDecisionRow, readDecisionRows } from '../ledger/worktree-digest.ts';
 import type { DomainGraph, StateMachine } from '../packs/ddd.ts';
-import { nowIso, readText, writeAtomic } from '../packs/support.ts';
+import { gitHead, nowIso, readText, safeRepoOutputPath, scrubSecrets, writeAtomic } from '../packs/support.ts';
 import { parseYaml, toYaml } from '../packs/yaml.ts';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 
@@ -76,21 +76,39 @@ export const readAdrLedger = (root: string, harness: string, id: string): AdrLed
   return text === null ? { schema: 'forge-mini-adr/v1', change_id: id, items: [] } : validLedger(parseYaml(text), harness, id);
 };
 
+/** Validates the whole ledger before anything is written, so a rejected change leaves every file untouched. */
 const saveLedger = (root: string, harness: string, ledger: AdrLedger): void => {
   const text = toYaml(ledger);
   validLedger(parseYaml(text), harness, ledger.change_id);
   writeAtomic(join(root, ledgerRel(ledger.change_id)), text);
 };
 
-const trail = (root: string, run: WorkflowRun, item: MiniAdr, decision: string, why: string) =>
-  appendDecisionRow(root, run.change_id, { run_id: run.run_id, phase: run.state, decision: `${item.adr_id} ${decision}`, why,
-    evidence: `${ledgerRel(run.change_id)}#${item.adr_id}`, result: item.status });
+/** Secret-free copy of an ADR for persistence and for every rendered surface. */
+export const scrubAdr = (item: MiniAdr): MiniAdr => ({
+  ...item,
+  question: scrubSecrets(item.question),
+  ...(item.context !== undefined && { context: scrubSecrets(item.context) }),
+  options: item.options.map((o) => ({ ...o, label: scrubSecrets(o.label), summary: scrubSecrets(o.summary) })),
+  blast_radius: item.blast_radius.map(scrubSecrets),
+  ...(item.decided_by !== undefined && { decided_by: scrubSecrets(item.decided_by) }),
+});
 
-const adjustOpenQuestions = (root: string, id: string, delta: number) =>
-  writeStateAtomic(root, id, (state) => ({ ...state, open_questions_count: Math.max(0, state.open_questions_count + delta) }));
+/**
+ * Converges derived state on the ledger: `open_questions_count` is assigned from the blocked items (never moved by a
+ * delta) and the decision row is appended only when it is not already the latest row for this ADR, so a retry after a
+ * crash between the ledger write and these writes lands on exactly the same state.
+ */
+const settle = (root: string, run: WorkflowRun, ledger: AdrLedger, item: MiniAdr, decision: string, why: string): void => {
+  const blocked = ledger.items.filter((i) => i.status === 'blocked').length;
+  if (run.open_questions_count !== blocked) writeStateAtomic(root, run.change_id, (state) => ({ ...state, open_questions_count: blocked }));
+  const evidence = `${ledgerRel(run.change_id)}#${item.adr_id}`;
+  const row = { decision: `${item.adr_id} ${decision}`, evidence, result: item.status };
+  const last = readDecisionRows(root, run.change_id).filter((r) => r.evidence === evidence).at(-1);
+  if (last?.decision !== row.decision || last?.result !== row.result)
+    appendDecisionRow(root, run.change_id, { run_id: run.run_id, phase: run.state, ...row, why });
+};
 
 export const recordAdr = (root: string, harness: string, id: string, input: AdrRecordInput) => withChangeLock(root, checkedChange(id), () => {
-  const run = readState(root, id);
   const ids = new Set(input.options.map((o) => o.id));
   if (!input.question.trim()) throw new ForgeError('INVALID_ADR_QUESTION', 2, '--question must not be empty');
   if (input.options.length < 2 || ids.size !== input.options.length) throw new ForgeError('INVALID_ADR_OPTION', 2, 'provide at least two --option values with distinct IDs');
@@ -98,50 +116,59 @@ export const recordAdr = (root: string, harness: string, id: string, input: AdrR
     throw new ForgeError('IRREVERSIBLE_DECISION_REQUIRES_HUMAN', 2, 'An irreversible one-way door cannot continue on a provisional choice; record it without --provisional and wait for `forge adr resolve`.');
   if (!input.irreversible && (input.provisional === undefined || !ids.has(input.provisional)))
     throw new ForgeError('INVALID_ADR_CHOICE', 2, '--provisional must name one of the --option IDs');
+  const run = readState(root, id);
   const ledger = readAdrLedger(root, harness, id);
   const next = ledger.items.reduce((max, item) => Math.max(max, Number(item.adr_id.slice(4))), 0) + 1;
-  const item: MiniAdr = {
+  const item = scrubAdr({
     adr_id: 'ADR-' + String(next).padStart(3, '0'), question: input.question.trim(),
     ...(input.context?.trim() ? { context: input.context.trim() } : {}),
     options: input.options, provisional_choice: input.irreversible ? null : input.provisional ?? null,
     crosses_irreversible_door: input.irreversible === true, blast_radius: input.blastRadius ?? [],
     status: input.irreversible ? 'blocked' : 'provisional', created_at: nowIso(),
-  };
-  saveLedger(root, harness, { ...ledger, items: [...ledger.items, item] });
-  if (item.status === 'blocked') adjustOpenQuestions(root, id, 1);
-  trail(root, run, item, item.status === 'blocked' ? 'awaits a human decision' : `continues on ${item.provisional_choice}`, item.question);
+  });
+  const updated = { ...ledger, items: [...ledger.items, item] };
+  saveLedger(root, harness, updated);
+  settle(root, run, updated, item, item.status === 'blocked' ? 'awaits a human decision' : `continues on ${item.provisional_choice}`, item.question);
   return { status: 'PASS', exitCode: 0, change_id: id, awaiting_human: item.status === 'blocked', adr: item };
 });
 
-const updateAdr = (root: string, harness: string, id: string, adrId: string, change: (item: MiniAdr) => MiniAdr) => {
-  const ledger = readAdrLedger(root, harness, id);
-  const prior = ledger.items.find((item) => item.adr_id === adrId);
-  if (!prior) throw new ForgeError('ADR_NOT_FOUND', 2, `${adrId} is not recorded in ${ledgerRel(id)}`);
-  const item = change(prior);
-  saveLedger(root, harness, { ...ledger, items: ledger.items.map((x) => (x.adr_id === adrId ? item : x)) });
-  return { prior, item };
+const findAdr = (ledger: AdrLedger, adrId: string): MiniAdr => {
+  const item = ledger.items.find((x) => x.adr_id === adrId);
+  if (!item) throw new ForgeError('ADR_NOT_FOUND', 2, `${adrId} is not recorded in ${ledgerRel(ledger.change_id)}`);
+  return item;
 };
 
+const replaceAdr = (ledger: AdrLedger, item: MiniAdr): AdrLedger => ({ ...ledger, items: ledger.items.map((x) => (x.adr_id === item.adr_id ? item : x)) });
+
 export const resolveAdr = (root: string, harness: string, id: string, adrId: string, choice: string, actor: string) => withChangeLock(root, checkedChange(id), () => {
+  const by = scrubSecrets(actor.trim());
+  if (!by) throw new ForgeError('INVALID_ADR_ACTOR', 2, '--by must name the deciding human');
   const run = readState(root, id);
-  if (!actor.trim()) throw new ForgeError('INVALID_ADR_ACTOR', 2, '--by must name the deciding human');
-  const { prior, item } = updateAdr(root, harness, id, adrId, (adr) => {
-    if (adr.status === 'accepted') throw new ForgeError('ADR_ALREADY_ACCEPTED', 2, `${adrId} is already accepted`);
-    if (!adr.options.some((o) => o.id === choice)) throw new ForgeError('INVALID_ADR_CHOICE', 2, `--choice must be one of ${adr.options.map((o) => o.id).join(', ')}`);
-    return { ...adr, human_choice: choice, decided_by: actor.trim(), decided_at: nowIso(), status: adr.provisional_choice === choice ? 'accepted' : 'overridden' };
-  });
-  if (prior.status === 'blocked') adjustOpenQuestions(root, id, -1);
-  trail(root, run, item, `${item.status} by ${item.decided_by}: ${choice}`, item.question);
-  return { status: 'PASS', exitCode: 0, change_id: id, adr: item };
+  const ledger = readAdrLedger(root, harness, id);
+  const prior = findAdr(ledger, adrId);
+  const status: AdrStatus = prior.provisional_choice === choice ? 'accepted' : 'overridden';
+  const settled = (item: MiniAdr, next: AdrLedger) => {
+    settle(root, run, next, item, `${item.status} by ${item.decided_by}: ${choice}`, item.question);
+    return { status: 'PASS', exitCode: 0, change_id: id, adr: item };
+  };
+  if (prior.human_choice === choice && prior.decided_by === by && prior.status === status) return settled(prior, ledger);
+  if (prior.status === 'accepted') throw new ForgeError('ADR_ALREADY_ACCEPTED', 2, `${adrId} is already accepted`);
+  if (!prior.options.some((o) => o.id === choice)) throw new ForgeError('INVALID_ADR_CHOICE', 2, `--choice must be one of ${prior.options.map((o) => o.id).join(', ')}`);
+  const item: MiniAdr = { ...prior, human_choice: choice, decided_by: by, decided_at: nowIso(), status };
+  const updated = replaceAdr(ledger, item);
+  saveLedger(root, harness, updated);
+  return settled(item, updated);
 });
 
 export const reconcileAdr = (root: string, harness: string, id: string, adrId: string) => withChangeLock(root, checkedChange(id), () => {
   const run = readState(root, id);
-  const { item } = updateAdr(root, harness, id, adrId, (adr) => {
-    if (adr.status !== 'overridden' || adr.human_choice === undefined) throw new ForgeError('ADR_NOT_OVERRIDDEN', 2, `${adrId} has no human override to reconcile`);
-    return { ...adr, provisional_choice: adr.human_choice, status: 'accepted' };
-  });
-  trail(root, run, item, `reconciled to ${item.human_choice}`, item.question);
+  const ledger = readAdrLedger(root, harness, id);
+  const prior = findAdr(ledger, adrId);
+  if (prior.status !== 'overridden' || prior.human_choice === undefined) throw new ForgeError('ADR_NOT_OVERRIDDEN', 2, `${adrId} has no human override to reconcile`);
+  const item: MiniAdr = { ...prior, provisional_choice: prior.human_choice, status: 'accepted' };
+  const updated = replaceAdr(ledger, item);
+  saveLedger(root, harness, updated);
+  settle(root, run, updated, item, `reconciled to ${item.human_choice}`, item.question);
   return { status: 'PASS', exitCode: 0, change_id: id, adr: item };
 });
 
@@ -149,7 +176,10 @@ export const listAdrs = (root: string, harness: string, id?: string) => {
   const dir = join(root, 'changes');
   const ids = id !== undefined ? [checkedChange(id)]
     : existsSync(dir) ? readdirSync(dir).filter((name) => CHANGE_ID.test(name) && existsSync(join(dir, name, 'assumptions.yaml'))).sort() : [];
-  return { status: 'PASS', exitCode: 0, changes: ids.map((change) => readAdrLedger(root, harness, change)) };
+  return { status: 'PASS', exitCode: 0, changes: ids.map((change) => {
+    const ledger = readAdrLedger(root, harness, change);
+    return { ...ledger, items: ledger.items.map(scrubAdr) };
+  }) };
 };
 
 /** Messages that keep `forge verify` failing until every human override is reconciled and every one-way door is decided. */
@@ -168,8 +198,8 @@ const PHASE_JA: Readonly<Record<string, string>> = {
 };
 const STATUS_JA: Readonly<Record<AdrStatus, string>> = { provisional: '仮採用で続行', accepted: '確定', overridden: '人が上書き（未整合）', blocked: '人の判断待ち' };
 
-const cell = (v: unknown): string => String(v ?? '—').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|') || '—';
-const mermaidText = (s: string): string => s.replace(/["\n\r]/g, "'").replace(/[<>]/g, ' ');
+const cell = (v: unknown): string => scrubSecrets(String(v ?? '—')).replace(/\r?\n/g, ' ').replace(/\|/g, '\\|') || '—';
+const mermaidText = (s: string): string => scrubSecrets(s).replace(/["\n\r]/g, "'").replace(/[<>]/g, ' ');
 
 const workflowFlow = (state: string, hotfix: boolean): string[] => {
   const lane = hotfix ? HOTFIX_PHASES : PHASES;
@@ -207,24 +237,28 @@ interface ChangeDeclaration {
   blast_radius?: { affected_contexts?: string[]; affected_layers?: string[]; breaking_change?: boolean };
 }
 
-const receiptRow = (root: string, id: string, file: string): [string, string] => {
-  const text = readText(join(root, 'changes', id, file));
+const STALE_RECEIPT = '· 要再検証（古いコミット/実行の証跡）';
+
+/** One evidence row; a receipt bound to another commit or another run of this change is marked for re-verification. */
+const receiptRow = (root: string, run: WorkflowRun, head: string | null, file: string): [string, string] => {
+  const text = readText(join(root, 'changes', run.change_id, file));
   if (text === null) return [file, '未実行'];
   try {
-    const r = JSON.parse(text) as { status?: string; exitCode?: number; exit_code?: number; audit_status?: string; code?: string };
+    const r = JSON.parse(text) as {
+      status?: string; exitCode?: number; exit_code?: number; audit_status?: string; code?: string; head_sha?: unknown; run_id?: unknown; audited_run_ids?: unknown;
+    };
     const exit = r.exitCode ?? r.exit_code;
-    return [file, [r.audit_status ?? r.status ?? '記録あり', exit === undefined ? '' : `(exit ${exit})`, r.code ? `· ${r.code}` : ''].filter(Boolean).join(' ')];
+    const stale = (typeof r.head_sha === 'string' && head !== null && r.head_sha !== head) || (typeof r.run_id === 'string' && r.run_id !== run.run_id) ||
+      (Array.isArray(r.audited_run_ids) && !r.audited_run_ids.includes(run.run_id));
+    return [file, [r.audit_status ?? r.status ?? '記録あり', exit === undefined ? '' : `(exit ${exit})`, r.code ? `· ${r.code}` : '', stale ? STALE_RECEIPT : ''].filter(Boolean).join(' ')];
   } catch {
     return [file, '読み取り不能'];
   }
 };
 
 const briefTarget = (root: string, id: string, out: string | undefined): string => {
-  const base = realpathSync(root);
-  const path = resolve(base, out ?? `changes/${id}/brief.md`);
-  const relPath = relative(base, path);
-  if (relPath === '..' || relPath.startsWith('..' + sep) || isAbsolute(relPath) || relPath.split(sep).some((p) => p.startsWith('.env')) || !relPath.endsWith('.md'))
-    throw new ForgeError('INVALID_BRIEF_PATH', 2, '--out must be a Markdown file inside the repository');
+  const path = safeRepoOutputPath(root, out ?? `changes/${id}/brief.md`);
+  if (path === null || !path.endsWith('.md')) throw new ForgeError('INVALID_BRIEF_PATH', 2, '--out must be a Markdown file inside the repository');
   return path;
 };
 
@@ -234,14 +268,15 @@ export const writeBrief = (root: string, harness: string, id: string, out?: stri
   const change = (parseYaml(readText(join(root, 'changes', id, 'change.yaml')) ?? '{}') ?? {}) as ChangeDeclaration;
   const domainText = readText(join(root, 'domain/domain.yaml'));
   const graph = domainText === null ? null : (parseYaml(domainText) as DomainGraph);
-  const adrs = readAdrLedger(root, harness, id).items;
+  const adrs = readAdrLedger(root, harness, id).items.map(scrubAdr);
   const blast = change.blast_radius ?? {};
   const summary = run.exit_predicate?.summary;
   const title = change.title ?? summary;
   const { scope, machines } = affectedMachines(graph, blast.affected_contexts ?? []);
   const evidenceDir = join(root, 'changes', id, 'evidence');
   const evals = existsSync(evidenceDir) ? readdirSync(evidenceDir).filter((f) => /^eval-[a-z]+\.json$/.test(f)).sort() : [];
-  const receipts = [...['verify.json', ...evals, 'interrogate.json'].map((f) => receiptRow(root, id, `evidence/${f}`)), receiptRow(root, id, 'trail-audit.json')];
+  const head = gitHead(root);
+  const receipts = [...['verify.json', ...evals, 'interrogate.json'].map((f) => receiptRow(root, run, head, `evidence/${f}`)), receiptRow(root, run, head, 'trail-audit.json')];
   const decisions = readDecisionRows(root, id).length;
   const md = [
     `# PR レビュー解説: ${id} — ${cell(title)}`,

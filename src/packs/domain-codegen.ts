@@ -1,26 +1,23 @@
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import type TS from 'typescript';
-import { validateDomain, type DomainGraph, type StateMachine } from './ddd.ts';
-import { finding, makeDiagnostic, rel, sha256, walk, writeAtomic, type Diagnostic, type Finding, type FindingExtra } from './support.ts';
+import { jcsSha256 } from '../pure/jcs.ts';
+import { referentialFindings, validateDomain, type DomainGraph, type StateMachine } from './ddd.ts';
+import { finding, makeDiagnostic, readText, rel, safeRepoOutputPath, sha256, walk, writeAtomic, type Diagnostic, type Finding, type FindingExtra } from './support.ts';
 
 const ENGINE = 'domain-codegen';
 const DOC = 'docs/spec/specs/02-pack-ddd.md';
 export const DEFAULT_CODEGEN_DIR = 'domain/generated';
+export const CODEGEN_MANIFEST = '.forge/domain-codegen.json';
+const MANIFEST_SCHEMA = 'forge-domain-codegen/v1';
 const LOCKED: ReadonlySet<string> = new Set(['Verified-Locked', 'Locked']);
+const MACHINE_FILE = /^[a-z][a-z0-9-]*\.machine\.ts$/;
 
 const f = (code: string, message: string, remediation: string, extra: Partial<FindingExtra> = {}): Finding =>
   finding(code, message, remediation, { engine: ENGINE, doc_ref: DOC, ...extra });
 
-const insideRepo = (repoRoot: string, path: string): string | null => {
-  const root = realpathSync(repoRoot);
-  const target = resolve(root, path);
-  const relPath = relative(root, target);
-  if (relPath === '..' || relPath.startsWith('..' + sep) || isAbsolute(relPath) || relPath.split(sep).some((part) => part.startsWith('.env'))) return null;
-  if (existsSync(target) && relative(root, realpathSync(target)).startsWith('..')) return null;
-  return target;
-};
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 // ============================================================ codegen
 const lit = (s: string): string => `'${JSON.stringify(s).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`;
@@ -28,54 +25,50 @@ const propertyKey = (s: string): string => (/^[A-Za-z_$][\w$]*$/.test(s) ? s : l
 const constPrefix = (id: string): string => id.toUpperCase().replace(/-/g, '_');
 const pascal = (id: string): string => id.split('-').filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join('');
 const unionType = (members: string[]): string => members.map((m) => `\n  | ${m}`).join('');
+const CONST_SUFFIXES = ['DOMAIN_SHA256', 'MACHINE_ID', 'INITIAL_STATE', 'STATES', 'TERMINAL_STATES', 'TRANSITIONS'] as const;
+const constName = (sm: StateMachine, suffix: typeof CONST_SUFFIXES[number]): string => `${constPrefix(sm.id)}__${suffix}`;
+const hasGuards = (sm: StateMachine): boolean => sm.transitions.some((t) => t.guard !== undefined);
+
+/** Every identifier one machine module exports; codegen refuses a graph where two machines share any of them. */
+const exportedNames = (sm: StateMachine): string[] => {
+  const P = pascal(sm.id);
+  return [...CONST_SUFFIXES.map((s) => constName(sm, s)), ...['Status', 'State', 'Event', ...(hasGuards(sm) ? ['Guards'] : []), 'TransitionResult'].map((s) => P + s), `transition${P}`];
+};
 
 const renderMachine = (sm: StateMachine, contentSha256: string): string => {
-  const C = constPrefix(sm.id);
   const P = pascal(sm.id);
+  const table = constName(sm, 'TRANSITIONS');
   const events = [...new Set(sm.transitions.map((t) => t.event))];
   const guards = [...new Set(sm.transitions.flatMap((t) => (t.guard === undefined ? [] : [t.guard])))];
-  const groups = new Map<string, StateMachine['transitions']>();
-  for (const t of sm.transitions) {
-    const key = JSON.stringify([t.from, t.event]);
-    groups.set(key, [...(groups.get(key) ?? []), t]);
-  }
-  const rejected = `{ ok: false, code: 'GUARD_REJECTED', from: state.status, event: event.type }`;
-  const body: string[] = [];
-  for (const candidates of groups.values()) {
-    const { from, event } = candidates[0];
-    body.push(`  if (state.status === ${lit(from)} && event.type === ${lit(event)}) {`);
-    const unguarded = candidates.findIndex((t) => t.guard === undefined);
-    for (const t of unguarded === -1 ? candidates : candidates.slice(0, unguarded + 1)) {
-      const accepted = `return { ok: true, state: { status: ${lit(t.to)} } };`;
-      body.push(t.guard === undefined ? `    ${accepted}` : `    if (guards?.[${lit(t.guard)}]() === true) ${accepted}`);
-    }
-    if (unguarded === -1) body.push(`    return ${rejected};`);
-    body.push('  }');
-  }
+  const accept = `return { ok: true, state: { status: row.to } as ${P}State };`;
   const list = (items: readonly string[]) => `[${items.map(lit).join(', ')}]`;
   return [
-    `export const ${C}_DOMAIN_SHA256 = ${lit(contentSha256)} as const;`,
-    `export const ${C}_MACHINE_ID = ${lit(sm.id)} as const;`,
-    `export const ${C}_INITIAL_STATE = ${lit(sm.initial)} as const;`,
-    `export const ${C}_STATES = ${list(sm.states)} as const;`,
-    `export const ${C}_TERMINAL_STATES = ${list(sm.terminal_states ?? [])} as const;`,
+    `export const ${constName(sm, 'DOMAIN_SHA256')} = ${lit(contentSha256)} as const;`,
+    `export const ${constName(sm, 'MACHINE_ID')} = ${lit(sm.id)} as const;`,
+    `export const ${constName(sm, 'INITIAL_STATE')} = ${lit(sm.initial)} as const;`,
+    `export const ${constName(sm, 'STATES')} = ${list(sm.states)} as const;`,
+    `export const ${constName(sm, 'TERMINAL_STATES')} = ${list(sm.terminal_states ?? [])} as const;`,
     '',
-    `export type ${P}Status = (typeof ${C}_STATES)[number];`,
+    `export type ${P}Status = (typeof ${constName(sm, 'STATES')})[number];`,
     `export type ${P}State =${unionType(sm.states.map((s) => `{ readonly status: ${lit(s)} }`))};`,
     `export type ${P}Event =${unionType(events.map((e) => `{ readonly type: ${lit(e)} }`))};`,
-    ...(guards.length ? [`export interface ${P}Guards {`, ...guards.map((g) => `  readonly ${propertyKey(g)}: () => boolean;`), '}'] : []),
+    ...(guards.length ? [`export interface ${P}Guards {`, ...guards.map((g) => `  readonly ${propertyKey(g)}: boolean;`), '}'] : []),
     `export type ${P}TransitionResult =${unionType([
       `{ readonly ok: true; readonly state: ${P}State }`,
       `{ readonly ok: false; readonly code: 'INVALID_TRANSITION' | 'GUARD_REJECTED'; readonly from: ${P}Status; readonly event: ${P}Event['type'] }`,
     ])};`,
     '',
-    `export const ${C}_TRANSITIONS = [`,
+    `export const ${table} = [`,
     ...sm.transitions.map((t) => `  { from: ${lit(t.from)}, event: ${lit(t.event)}, to: ${lit(t.to)}${t.guard === undefined ? '' : `, guard: ${lit(t.guard)}`} },`),
     '] as const;',
     '',
     `export function transition${P}(state: ${P}State, event: ${P}Event${guards.length ? `, guards?: ${P}Guards` : ''}): ${P}TransitionResult {`,
-    ...body,
-    `  return { ok: false, code: 'INVALID_TRANSITION', from: state.status, event: event.type };`,
+    ...(guards.length ? ['  let guarded = false;'] : []),
+    `  for (const row of ${table}) {`,
+    '    if (row.from !== state.status || row.event !== event.type) continue;',
+    ...(guards.length ? [`    if (!('guard' in row) || guards?.[row.guard] === true) ${accept}`, '    guarded = true;'] : [`    ${accept}`]),
+    '  }',
+    `  return { ok: false, code: ${guards.length ? "guarded ? 'GUARD_REJECTED' : 'INVALID_TRANSITION'" : "'INVALID_TRANSITION'"}, from: state.status, event: event.type };`,
     '}',
     '',
   ].join('\n');
@@ -83,24 +76,61 @@ const renderMachine = (sm: StateMachine, contentSha256: string): string => {
 
 /** Deterministic file map (name -> UTF-8 text) for every declared state machine plus the index. */
 export const generateDomainMachines = (graph: DomainGraph, contentSha256: string): ReadonlyMap<string, string> => {
-  const machines = [...(graph.state_machines ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const machines = [...(graph.state_machines ?? [])].sort((a, b) => byCodeUnit(a.id, b.id));
   const files = new Map<string, string>();
   for (const sm of machines) files.set(`${sm.id}.machine.ts`, renderMachine(sm, contentSha256));
   files.set('index.ts', machines.length ? machines.map((sm) => `export * from './${sm.id}.machine.ts';\n`).join('') : 'export {};\n');
   return files;
 };
 
-const namingFindings = (graph: DomainGraph): Finding[] => {
-  const out: Finding[] = [];
-  for (const naming of [pascal, constPrefix]) {
+const collisionFindings = (graph: DomainGraph): Finding[] => {
+  const out = new Map<string, Finding>();
+  const collide = (a: string, b: string, name: string) => {
+    const key = JSON.stringify([a, b, name]);
+    if (!out.has(key)) out.set(key, f('DOMAIN_CODEGEN_COLLISION', `State machines "${a}" and "${b}" both generate the identifier "${name}".`, 'Rename one state machine id so every generated export stays unique.'));
+  };
+  const machines = graph.state_machines ?? [];
+  for (const stem of [pascal, constPrefix]) {
     const owners = new Map<string, string>();
-    for (const sm of graph.state_machines ?? []) {
-      const prior = owners.get(naming(sm.id));
-      if (prior !== undefined) out.push(f('DOMAIN_CODEGEN_NAME_COLLISION', `State machines "${prior}" and "${sm.id}" generate the same identifier "${naming(sm.id)}".`, 'Rename one state machine id.'));
-      owners.set(naming(sm.id), sm.id);
+    for (const sm of machines) {
+      const prior = owners.get(stem(sm.id));
+      if (prior !== undefined) collide(prior, sm.id, stem(sm.id));
+      else owners.set(stem(sm.id), sm.id);
     }
   }
-  return out;
+  const owners = new Map<string, string>();
+  for (const sm of machines)
+    for (const name of exportedNames(sm)) {
+      const prior = owners.get(name);
+      if (prior !== undefined && prior !== sm.id) collide(prior, sm.id, name);
+      else owners.set(name, sm.id);
+    }
+  return [...out.values()];
+};
+
+// ============================================================ manifest
+interface CodegenManifest {
+  schema: typeof MANIFEST_SCHEMA;
+  out_dir: string;
+  domain_content_sha256: string;
+  files: string[];
+}
+
+const manifestOf = (outRel: string, contentSha256: string, files: ReadonlyMap<string, string>): CodegenManifest =>
+  ({ schema: MANIFEST_SCHEMA, out_dir: outRel, domain_content_sha256: contentSha256, files: [...files.keys()].sort(byCodeUnit) });
+
+const readManifest = (repoRoot: string): { manifest: CodegenManifest | null; error?: string } => {
+  const text = readText(join(repoRoot, CODEGEN_MANIFEST));
+  if (text === null) return { manifest: null };
+  try {
+    const m = JSON.parse(text) as Partial<CodegenManifest>;
+    if (m.schema !== MANIFEST_SCHEMA || typeof m.out_dir !== 'string' || !m.out_dir || typeof m.domain_content_sha256 !== 'string' ||
+        !Array.isArray(m.files) || !m.files.every((x) => typeof x === 'string' && (x === 'index.ts' || MACHINE_FILE.test(x))))
+      return { manifest: null, error: `${CODEGEN_MANIFEST} is not a ${MANIFEST_SCHEMA} manifest` };
+    return { manifest: m as CodegenManifest };
+  } catch (e) {
+    return { manifest: null, error: `${CODEGEN_MANIFEST}: ${e instanceof Error ? e.message : String(e)}` };
+  }
 };
 
 const codegenDrift = (outDir: string, outRel: string, expected: ReadonlyMap<string, string>): Finding[] => {
@@ -117,6 +147,13 @@ const codegenDrift = (outDir: string, outRel: string, expected: ReadonlyMap<stri
   return out;
 };
 
+const manifestDrift = (recorded: ReturnType<typeof readManifest>, expected: CodegenManifest): Finding[] => {
+  const drift = (why: string) => [f('DOMAIN_CODEGEN_DRIFT', `${CODEGEN_MANIFEST} ${why}.`, 'Regenerate with `forge domain codegen` and commit the manifest with the output.', { file: CODEGEN_MANIFEST })];
+  if (recorded.error) return drift(`is unreadable (${recorded.error})`);
+  if (!recorded.manifest) return drift('is missing');
+  return jcsSha256(recorded.manifest) === jcsSha256(expected) ? [] : drift('does not match the code generated from domain/domain.yaml');
+};
+
 export interface CodegenOptions {
   outDir?: string;
   check?: boolean;
@@ -129,31 +166,49 @@ export interface CodegenResult {
   files: Array<{ path: string; sha256: string }>;
 }
 
+/** True when a repository carries generated domain code that `forge verify` must keep in sync. */
+export const hasDomainCodegen = (repoRoot: string): boolean =>
+  existsSync(join(repoRoot, CODEGEN_MANIFEST)) || existsSync(join(repoRoot, DEFAULT_CODEGEN_DIR));
+
 export const runDomainCodegen = (repoRoot: string, harnessRoot: string, opts: CodegenOptions = {}): CodegenResult => {
   const started = performance.now();
   const command = opts.check ? 'forge domain codegen --check' : 'forge domain codegen';
-  const outRel = opts.outDir ?? DEFAULT_CODEGEN_DIR;
+  const recorded = readManifest(repoRoot);
+  const outRel = opts.outDir ?? recorded.manifest?.out_dir ?? DEFAULT_CODEGEN_DIR;
   const result = (findings: Finding[], files: CodegenResult['files'] = [], status?: 'BLOCKED') =>
     ({ diagnostic: makeDiagnostic(command, 'eval', findings, repoRoot, { startedAt: started, ...(status && { status }) }), out_dir: outRel, files });
-  const outDir = insideRepo(repoRoot, outRel);
+  const outDir = safeRepoOutputPath(repoRoot, outRel);
+  const manifestPath = safeRepoOutputPath(repoRoot, CODEGEN_MANIFEST);
   if (!outDir) return result([f('DOMAIN_CODEGEN_OUT_OF_REPO', `--out ${outRel} leaves the repository.`, 'Choose an output directory inside the repository.')], [], 'BLOCKED');
+  if (!manifestPath) return result([f('DOMAIN_CODEGEN_OUT_OF_REPO', `${CODEGEN_MANIFEST} leaves the repository.`, 'Make .forge a real directory inside the repository.')], [], 'BLOCKED');
   const validation = validateDomain(repoRoot, harnessRoot);
   if (validation.diagnostic.exit_code !== 0 || !validation.graph || !validation.contentSha256)
     return { diagnostic: { ...validation.diagnostic, command }, out_dir: outRel, files: [] };
   if (!opts.allowDraft && !LOCKED.has(validation.effectiveStatus ?? ''))
     return result([f('DOMAIN_NOT_LOCKED', `domain/domain.yaml is ${validation.effectiveStatus ?? 'unknown'}; codegen reads only a locked graph.`, 'Lock the graph with `forge domain lock`, or pass --allow-draft for a local preview.')], [], 'BLOCKED');
-  const naming = namingFindings(validation.graph);
-  if (naming.length) return result(naming);
+  const collisions = collisionFindings(validation.graph);
+  if (collisions.length) return result(collisions);
   const files = generateDomainMachines(validation.graph, validation.contentSha256);
-  const listing = [...files].map(([name, text]) => ({ path: `${outRel}/${name}`, sha256: sha256(text) }));
-  if (opts.check) return result(codegenDrift(outDir, outRel, files), listing);
+  const posixOut = rel(realpathSync.native(repoRoot), outDir);
+  const listing = [...files].map(([name, text]) => ({ path: `${posixOut}/${name}`, sha256: sha256(text) }));
+  const manifest = manifestOf(posixOut, validation.contentSha256, files);
+  if (opts.check)
+    return result(existsSync(outDir) ? [...codegenDrift(outDir, posixOut, files), ...manifestDrift(recorded, manifest)] : codegenDrift(outDir, posixOut, files), listing);
+  const recordedFiles = new Set(recorded.manifest?.out_dir === posixOut ? recorded.manifest.files : []);
+  const present = existsSync(outDir) ? readdirSync(outDir, { withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => e.name) : [];
+  const unmanaged = present.filter((name) => !files.has(name) && !(recordedFiles.has(name) && MACHINE_FILE.test(name)));
+  if (unmanaged.length)
+    return result(unmanaged.map((name) => f('DOMAIN_CODEGEN_UNMANAGED_FILE', `${posixOut}/${name} was not written by \`forge domain codegen\`; refusing to overwrite or delete it.`,
+      'Move hand-written code out of the generated directory, then re-run `forge domain codegen`.', { file: `${posixOut}/${name}` })), [], 'BLOCKED');
   mkdirSync(outDir, { recursive: true });
-  for (const entry of readdirSync(outDir, { withFileTypes: true }))
-    if (entry.isFile() && entry.name.endsWith('.ts') && !files.has(entry.name)) rmSync(join(outDir, entry.name));
+  for (const name of present) if (!files.has(name)) rmSync(join(outDir, name));
   for (const [name, text] of files) {
     const path = join(outDir, name);
     if (!existsSync(path) || readFileSync(path, 'utf8') !== text) writeAtomic(path, text);
   }
+  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
+  mkdirSync(dirname(manifestPath), { recursive: true });
+  if (readText(manifestPath) !== manifestText) writeAtomic(manifestPath, manifestText);
   return result([], listing);
 };
 
@@ -169,11 +224,19 @@ const IMPURE_MODULES: ReadonlySet<string> = new Set([
   'pg', 'mysql', 'mysql2', 'better-sqlite3', 'sqlite3', '@prisma/client', 'drizzle-orm', 'typeorm', 'knex', 'redis', 'ioredis', 'axios', 'undici',
 ]);
 const IMPURE_PREFIXES = ['@aws-sdk/', '@azure/', '@google-cloud/'];
+const IMPURE_CALLS: ReadonlySet<string> = new Set([
+  'fetch', 'Date', 'Date.now', 'performance.now', 'Math.random', 'crypto.randomUUID', 'crypto.randomBytes', 'crypto.getRandomValues',
+  'setTimeout', 'setInterval', 'setImmediate', 'XMLHttpRequest', 'WebSocket',
+]);
+const IMPURE_CONSTRUCTORS: ReadonlySet<string> = new Set(['Date', 'XMLHttpRequest', 'WebSocket']);
+const GLOBAL_OBJECTS = ['globalThis.', 'window.', 'self.'];
 const packageOf = (m: string): string => m.split('/').slice(0, m.startsWith('@') ? 2 : 1).join('/');
 const impureModule = (m: string): boolean => IMPURE_MODULES.has(m) || IMPURE_MODULES.has(packageOf(m)) || IMPURE_PREFIXES.some((p) => m.startsWith(p));
 const SOURCE = /\.tsx?$/;
 const TEST_FILE = /\.(?:test|spec)\.tsx?$/;
-const SQL_PREDICATE = /\b(?:WHERE|AND|OR|SET)\b/i;
+const SQL_PREDICATE = /\b(?:WHERE|AND|OR|SET|HAVING)\b/i;
+const ORM_CLAUSES: ReadonlySet<string> = new Set(['where', 'data', 'set']);
+const isTableName = (name: string): boolean => name.endsWith('_TRANSITIONS');
 
 export interface Triple {
   machine_id: string | null;
@@ -198,6 +261,16 @@ export interface BoundaryAudit {
 interface Context {
   from?: string[];
   event?: string[];
+  tableDriven?: boolean;
+}
+
+/** One domain source file: transition tables, transitions decided by executable reducer code, and the tables reducers look up. */
+interface ModuleScan {
+  machineId?: string;
+  tables: Map<string, CodeTransition[]>;
+  reducers: CodeTransition[];
+  tableLookups: Set<string>;
+  findings: Finding[];
 }
 
 const parseSource = (ts: typeof TS, file: string, text: string): TS.SourceFile =>
@@ -229,14 +302,84 @@ const accessName = (ts: typeof TS, e: TS.Expression): string | undefined => {
   return undefined;
 };
 
-/** Transition triples written either as `*_TRANSITIONS` tables or as pure functions guarded on the state field and `event.type`. */
-const extractTransitions = (ts: typeof TS, sf: TS.SourceFile, file: string, stateField: string): { machineId?: string; transitions: CodeTransition[] } => {
-  let machineId: string | undefined;
-  const found = new Map<string, CodeTransition>();
+/** `a.b.c` for identifier / property-access chains, with a leading `globalThis.` / `window.` / `self.` removed. */
+const dottedName = (ts: typeof TS, e: TS.Expression): string | undefined => {
+  const x = unwrap(ts, e);
+  let name: string | undefined;
+  if (ts.isIdentifier(x)) name = x.text;
+  else if (ts.isPropertyAccessExpression(x)) {
+    const head = dottedName(ts, x.expression);
+    name = head === undefined ? undefined : `${head}.${x.name.text}`;
+  }
+  const global = name === undefined ? undefined : GLOBAL_OBJECTS.find((g) => name!.startsWith(g));
+  return global ? name!.slice(global.length) : name;
+};
+
+/** A `*_TRANSITIONS` identifier used as a lookup: iterated, indexed, or the receiver of a method call such as `.find(...)`. */
+const tableLookup = (ts: typeof TS, node: TS.Node): string | undefined => {
+  if (!ts.isIdentifier(node) || !isTableName(node.text)) return undefined;
+  const parent = node.parent;
+  if (ts.isForOfStatement(parent) && parent.expression === node) return node.text;
+  if (ts.isElementAccessExpression(parent) && parent.expression === node) return node.text;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === node && ts.isCallExpression(parent.parent) && parent.parent.expression === parent) return node.text;
+  return undefined;
+};
+
+const looksUpTable = (ts: typeof TS, fn: TS.Node, found?: Set<string>): boolean => {
+  let hit = false;
+  const visit = (node: TS.Node): void => {
+    const name = tableLookup(ts, node);
+    if (name !== undefined) {
+      hit = true;
+      found?.add(name);
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(fn, visit);
+  return hit;
+};
+
+/** Transition tables, reducer transitions guarded on the state field and `event.type`, and fail-closed findings for non-literal state targets. */
+const scanModule = (ts: typeof TS, sf: TS.SourceFile, file: string, stateField: string): ModuleScan => {
+  const scan: ModuleScan = { tables: new Map(), reducers: [], tableLookups: new Set(), findings: [] };
   const lineOf = (n: TS.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
-  const add = (from: string, event: string, to: string, node: TS.Node) => {
+  const reducerKeys = new Set<string>();
+  const addReducer = (from: string, event: string, to: string, node: TS.Node) => {
     const key = JSON.stringify([from, event, to]);
-    if (!found.has(key)) found.set(key, { machine_id: null, from, event, to, file, line: lineOf(node) });
+    if (!reducerKeys.has(key)) {
+      reducerKeys.add(key);
+      scan.reducers.push({ machine_id: null, from, event, to, file, line: lineOf(node) });
+    }
+  };
+  const constStrings = new Map<string, string>();
+  const collectConsts = (node: TS.Node): void => {
+    if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Const) !== 0)
+      for (const d of node.declarations) {
+        const value = ts.isIdentifier(d.name) ? stringValue(ts, d.initializer) : undefined;
+        if (value !== undefined) constStrings.set((d.name as TS.Identifier).text, value);
+      }
+    ts.forEachChild(node, collectConsts);
+  };
+  collectConsts(sf);
+  /** Literal targets, `'copy'` for a value that keeps the current state (or a table row target in a table-driven reducer), or null when unanalyzable. */
+  const targetsOf = (e: TS.Expression, tableDriven: boolean): string[] | 'copy' | null => {
+    const x = unwrap(ts, e);
+    if (ts.isStringLiteralLike(x)) return [x.text];
+    if (ts.isIdentifier(x) && constStrings.has(x.text)) return [constStrings.get(x.text)!];
+    if (ts.isConditionalExpression(x)) {
+      const branches = [targetsOf(x.whenTrue, tableDriven), targetsOf(x.whenFalse, tableDriven)];
+      if (branches.includes(null)) return null;
+      const literal = branches.flatMap((b) => (Array.isArray(b) ? b : []));
+      return literal.length ? literal : 'copy';
+    }
+    const name = accessName(ts, x);
+    if (name === stateField || (tableDriven && name === 'to')) return 'copy';
+    return null;
+  };
+  const dynamic = (node: TS.Node, value: TS.Expression, tableDriven: boolean) => {
+    if (targetsOf(value, tableDriven) === null)
+      scan.findings.push(f('UNANALYZABLE_DYNAMIC_TRANSITION', `${file}: ${stateField} is set from "${value.getText(sf).slice(0, 80)}", which cannot be resolved to a declared state.`,
+        `Write each target as a string literal (or look it up from the generated *__TRANSITIONS table) so the audit can compare it with domain/domain.yaml.`, { file, line: lineOf(node) }));
   };
   const literalsOf = (e: TS.Expression, field: string): string[] | undefined => {
     const x = unwrap(ts, e);
@@ -257,7 +400,7 @@ const extractTransitions = (ts: typeof TS, sf: TS.SourceFile, file: string, stat
     if (ts.isBinaryExpression(x) && x.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return narrow(x.right, narrow(x.left, ctx));
     const from = literalsOf(x, stateField);
     const event = literalsOf(x, 'type');
-    return { from: from ?? ctx.from, event: event ?? ctx.event };
+    return { ...ctx, from: from ?? ctx.from, event: event ?? ctx.event };
   };
   const emit = (e: TS.Expression, ctx: Context): void => {
     const x = unwrap(ts, e);
@@ -272,25 +415,33 @@ const extractTransitions = (ts: typeof TS, sf: TS.SourceFile, file: string, stat
     const nested = property(ts, x, 'state');
     const inner = nested && unwrap(ts, nested);
     const target = inner && ts.isObjectLiteralExpression(inner) ? inner : x;
-    const to = stringValue(ts, property(ts, target, stateField));
-    if (to === undefined) return;
-    for (const from of ctx.from) for (const event of ctx.event) add(from, event, to, x);
+    const value = property(ts, target, stateField);
+    const to = value === undefined ? null : targetsOf(value, ctx.tableDriven === true);
+    if (!Array.isArray(to)) return;
+    for (const from of ctx.from) for (const event of ctx.event) for (const t of to) addReducer(from, event, t, x);
   };
   const visit = (node: TS.Node, ctx: Context): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       const init = unwrap(ts, node.initializer);
-      if (node.name.text.endsWith('_MACHINE_ID') && ts.isStringLiteralLike(init)) machineId = init.text;
-      if (node.name.text.endsWith('_TRANSITIONS') && ts.isArrayLiteralExpression(init))
+      if (node.name.text.endsWith('_MACHINE_ID') && ts.isStringLiteralLike(init)) scan.machineId = init.text;
+      if (isTableName(node.name.text) && ts.isArrayLiteralExpression(init)) {
+        const rows: CodeTransition[] = [];
         for (const el of init.elements) {
           const row = unwrap(ts, el);
           if (!ts.isObjectLiteralExpression(row)) continue;
           const [from, event, to] = ['from', 'event', 'to'].map((k) => stringValue(ts, property(ts, row, k)));
-          if (from !== undefined && event !== undefined && to !== undefined) add(from, event, to, row);
+          if (from !== undefined && event !== undefined && to !== undefined) rows.push({ machine_id: null, from, event, to, file, line: lineOf(row) });
         }
+        scan.tables.set(node.name.text, rows);
+      }
     }
+    if (ts.isPropertyAssignment(node) && propertyName(ts, node.name) === stateField) dynamic(node, node.initializer, ctx.tableDriven === true);
+    if (ts.isShorthandPropertyAssignment(node) && node.name.text === stateField) dynamic(node, node.name, ctx.tableDriven === true);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && accessName(ts, node.left) === stateField) dynamic(node, node.right, ctx.tableDriven === true);
     if (ts.isFunctionLike(node)) {
-      if (ts.isArrowFunction(node) && !ts.isBlock(node.body)) emit(node.body, {});
-      ts.forEachChild(node, (child) => visit(child, {}));
+      const inner: Context = { tableDriven: looksUpTable(ts, node, scan.tableLookups) };
+      if (ts.isArrowFunction(node) && !ts.isBlock(node.body)) emit(node.body, inner);
+      ts.forEachChild(node, (child) => visit(child, inner));
       return;
     }
     if (ts.isIfStatement(node)) {
@@ -317,8 +468,9 @@ const extractTransitions = (ts: typeof TS, sf: TS.SourceFile, file: string, stat
     ts.forEachChild(node, (child) => visit(child, ctx));
   };
   visit(sf, {});
-  const machine = machineId ?? null;
-  return { machineId, transitions: [...found.values()].map((t) => ({ ...t, machine_id: machine })) };
+  const machine = scan.machineId ?? null;
+  for (const t of [...scan.reducers, ...[...scan.tables.values()].flat()]) t.machine_id = machine;
+  return scan;
 };
 
 const purityFindings = (ts: typeof TS, sf: TS.SourceFile, file: string): Finding[] => {
@@ -329,9 +481,7 @@ const purityFindings = (ts: typeof TS, sf: TS.SourceFile, file: string): Finding
     else if (impureModule(spec)) out.push(f('IMPURE_DOMAIN_IMPORT', `${file}: the pure domain layer imports effectful module "${spec}".`, 'Move I/O to an adapter outside the domain directory; import only `import type` from effectful modules.', at(n)));
   };
   const callHit = (n: TS.Node, what: string) =>
-    out.push(f('IMPURE_DOMAIN_CALL', `${file}: the pure domain layer uses ${what}.`, 'Pass the value (time, randomness, configuration, fetched data) in as an argument from the application shell.', at(n)));
-  const is = (e: TS.Expression, object: string, name: string) =>
-    ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === object && e.name.text === name;
+    out.push(f('IMPURE_DOMAIN_CALL', `${file}: the pure domain layer uses ${what}.`, 'Pass the value (time, randomness, configuration, fetched data, scheduling) in as an argument from the application shell.', at(n)));
   const visit = (node: TS.Node): void => {
     if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) importHit(node, stringValue(ts, node.moduleSpecifier));
     else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier) importHit(node, stringValue(ts, node.moduleSpecifier));
@@ -339,13 +489,14 @@ const purityFindings = (ts: typeof TS, sf: TS.SourceFile, file: string): Finding
       importHit(node, stringValue(ts, node.moduleReference.expression));
     else if (ts.isCallExpression(node)) {
       const callee = unwrap(ts, node.expression);
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require')) importHit(node, stringValue(ts, node.arguments[0]));
-      else if ((ts.isIdentifier(callee) && callee.text === 'fetch') || is(callee, 'globalThis', 'fetch')) callHit(node, 'fetch(...)');
-      else if (is(callee, 'Date', 'now')) callHit(node, 'Date.now()');
-      else if (is(callee, 'Math', 'random')) callHit(node, 'Math.random()');
-    } else if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Date') callHit(node, 'new Date(...)');
-    else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && ts.isIdentifier(node.expression) &&
-             node.expression.text === 'process' && accessName(ts, node) === 'env') callHit(node, 'process.env');
+      const name = dottedName(ts, callee);
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword || name === 'require') importHit(node, stringValue(ts, node.arguments[0]));
+      else if (name !== undefined && IMPURE_CALLS.has(name)) callHit(node, `${name}(...)`);
+    } else if (ts.isNewExpression(node)) {
+      const name = dottedName(ts, node.expression);
+      if (name !== undefined && IMPURE_CONSTRUCTORS.has(name)) callHit(node, `new ${name}(...)`);
+    } else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && dottedName(ts, node.expression) === 'process' && accessName(ts, node) === 'env')
+      callHit(node, 'process.env');
     ts.forEachChild(node, visit);
   };
   visit(sf);
@@ -357,17 +508,32 @@ const scatteredFindings = (ts: typeof TS, sf: TS.SourceFile, file: string, state
   const field = new RegExp(`\\b${stateField.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
   const at = (n: TS.Node) => ({ file, line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1 });
   const quoted = (text: string) => [...states].find((s) => text.includes(`'${s}'`) || text.includes(`"${s}"`));
+  const stateLiterals = (e: TS.Expression): string[] => {
+    const x = unwrap(ts, e);
+    if (ts.isStringLiteralLike(x)) return states.has(x.text) ? [x.text] : [];
+    if (ts.isArrayLiteralExpression(x)) return x.elements.flatMap((el) => stateLiterals(el));
+    if (ts.isObjectLiteralExpression(x)) return x.properties.flatMap((p) => (ts.isPropertyAssignment(p) ? stateLiterals(p.initializer) : []));
+    return [];
+  };
   const visit = (node: TS.Node): void => {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && accessName(ts, node.left) === stateField) {
       const value = stringValue(ts, node.right);
       if (value !== undefined && states.has(value))
         out.push(f('SCATTERED_STATE_TRANSITION', `${file}: assigns ${stateField} = '${value}' outside the domain transition function.`, 'Call the generated pure transition function and persist its resulting state.', at(node)));
     }
+    if (ts.isPropertyAssignment(node) && ORM_CLAUSES.has(propertyName(ts, node.name) ?? '')) {
+      const clause = unwrap(ts, node.initializer);
+      const value = ts.isObjectLiteralExpression(clause) ? property(ts, clause, stateField) : undefined;
+      const leaked = value === undefined ? [] : stateLiterals(value);
+      if (leaked.length)
+        out.push(f('SCATTERED_STATE_TRANSITION', `${file}: an ORM ${propertyName(ts, node.name)} clause hard-codes ${stateField} '${leaked[0]}', leaking the state machine into the repository layer.`,
+          'Derive the state from the generated domain module (transition results / *__STATES) and pass it in as a value.', at(node)));
+    }
     const text = ts.isStringLiteralLike(node) ? node.text
       : ts.isTemplateExpression(node) ? node.head.text + node.templateSpans.map((span) => '${}' + span.literal.text).join('') : undefined;
     const leaked = text !== undefined && SQL_PREDICATE.test(text) && field.test(text) ? quoted(text) : undefined;
     if (leaked !== undefined)
-      out.push(f('SCATTERED_STATE_TRANSITION', `${file}: a query hard-codes ${stateField} '${leaked}', leaking the state machine into the repository layer.`, 'Derive the state set from the generated domain module (e.g. *_STATES / transition results) and bind it as a parameter.', at(node)));
+      out.push(f('SCATTERED_STATE_TRANSITION', `${file}: a query hard-codes ${stateField} '${leaked}', leaking the state machine into the repository layer.`, 'Derive the state set from the generated domain module (e.g. *__STATES / transition results) and bind it as a parameter.', at(node)));
     if (!ts.isTemplateExpression(node)) ts.forEachChild(node, visit);
   };
   visit(sf);
@@ -382,8 +548,8 @@ export const auditDomainBoundary = (repoRoot: string, harnessRoot: string, opts:
   const empty = { matched: [], undocumented_in_code: [], missing_in_code: [] };
   const stateField = opts.stateField ?? 'status';
   const appRel = opts.appDir ?? 'src';
-  const dirs = (opts.domainDir !== undefined ? [opts.domainDir] : [DEFAULT_CODEGEN_DIR, 'src/domain']).map((d) => ({ rel: d, abs: insideRepo(repoRoot, d) }));
-  const appAbs = insideRepo(repoRoot, appRel);
+  const dirs = (opts.domainDir !== undefined ? [opts.domainDir] : [DEFAULT_CODEGEN_DIR, 'src/domain']).map((d) => ({ rel: d, abs: safeRepoOutputPath(repoRoot, d) }));
+  const appAbs = safeRepoOutputPath(repoRoot, appRel);
   const escaped = [...dirs.filter((d) => !d.abs).map((d) => d.rel), ...(appAbs ? [] : [appRel])];
   if (escaped.length)
     return { diagnostic: makeDiagnostic(command, 'eval', escaped.map((d) => f('DOMAIN_AUDIT_OUT_OF_REPO', `${d} leaves the repository.`, 'Audit directories inside the repository.')), repoRoot, { status: 'BLOCKED', startedAt: started }), alignment: empty };
@@ -394,14 +560,16 @@ export const auditDomainBoundary = (repoRoot: string, harnessRoot: string, opts:
   const root = realpathSync(repoRoot);
   const domainRoots = dirs.flatMap((d) => (d.abs && existsSync(d.abs) ? [realpathSync(d.abs)] : []));
   const inDomain = (file: string) => domainRoots.some((d) => file === d || file.startsWith(d + sep));
-  const findings: Finding[] = [];
-  const modules: Array<{ machineId?: string; transitions: CodeTransition[] }> = [];
+  const findings: Finding[] = [...referentialFindings(validation.graph)];
+  const modules: ModuleScan[] = [];
   for (const dir of domainRoots)
     for (const file of walk(dir, (p) => SOURCE.test(p))) {
       const name = rel(root, file);
       const sf = parseSource(ts, name, readFileSync(file, 'utf8'));
       findings.push(...purityFindings(ts, sf, name));
-      modules.push(extractTransitions(ts, sf, name, stateField));
+      const scan = scanModule(ts, sf, name, stateField);
+      findings.push(...scan.findings);
+      modules.push(scan);
     }
   const states = new Set(machines.flatMap((sm) => sm.states));
   if (appAbs && existsSync(appAbs))
@@ -410,9 +578,11 @@ export const auditDomainBoundary = (repoRoot: string, harnessRoot: string, opts:
       if (inDomain(realpathSync(file)) || TEST_FILE.test(basename(file)) || name.split('/').some((part) => part === 'tests' || part === '__tests__')) continue;
       findings.push(...scatteredFindings(ts, parseSource(ts, name, readFileSync(file, 'utf8')), name, stateField, states));
     }
+  const lookedUp = new Set(modules.flatMap((m) => [...m.tableLookups]));
+  const executable = (m: ModuleScan): CodeTransition[] => [...m.reducers, ...[...m.tables].filter(([name]) => lookedUp.has(name)).flatMap(([, rows]) => rows)];
   const declared = new Map(machines.map((sm) => [sm.id, new Set(sm.transitions.map(tripleKey))]));
   const undocumented: CodeTransition[] = [];
-  for (const t of modules.flatMap((m) => m.transitions)) {
+  for (const t of modules.flatMap((m) => [...m.reducers, ...[...m.tables.values()].flat()])) {
     const known = t.machine_id !== null ? declared.get(t.machine_id)?.has(tripleKey(t)) === true : [...declared.values()].some((keys) => keys.has(tripleKey(t)));
     if (known) continue;
     undocumented.push(t);
@@ -423,16 +593,16 @@ export const auditDomainBoundary = (repoRoot: string, harnessRoot: string, opts:
   const missing: Triple[] = [];
   for (const sm of machines) {
     const own = new Set(sm.states);
-    const implementing = modules.filter((m) => m.machineId === sm.id || (m.machineId === undefined && m.transitions.some((t) => own.has(t.from) && own.has(t.to))));
-    if (!implementing.length) continue;
-    const coded = new Set(implementing.flatMap((m) => m.transitions).map(tripleKey));
+    const implementing = modules.filter((m) => m.machineId === sm.id || (m.machineId === undefined && executable(m).some((t) => own.has(t.from) && own.has(t.to))));
+    const coded = new Set(implementing.flatMap(executable).map(tripleKey));
+    const where = coded.size ? 'has no implementation in the domain layer' : 'has no executable reducer in the domain layer (a transition table alone is not an implementation)';
     for (const t of sm.transitions) {
       const triple = { machine_id: sm.id, from: t.from, event: t.event, to: t.to };
       if (coded.has(tripleKey(t))) matched.push(triple);
       else {
         missing.push(triple);
-        findings.push(f('MISSING_CODE_TRANSITION', `State machine "${sm.id}": declared transition ${t.from} --${t.event}--> ${t.to} has no implementation in the domain layer.`,
-          'Regenerate with `forge domain codegen` or implement the transition in the pure domain function.'));
+        findings.push(f('MISSING_CODE_TRANSITION', `State machine "${sm.id}": declared transition ${t.from} --${t.event}--> ${t.to} ${where}.`,
+          'Regenerate with `forge domain codegen` or implement the transition in a pure reducer function.'));
       }
     }
   }

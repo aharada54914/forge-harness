@@ -231,7 +231,7 @@ flowchart TD
 
 業務の状態遷移を `domain/domain.yaml` 1 か所に集約し、コードとのズレを構造的に防ぎます。
 
-1. **定義と到達性の検証**: `forge domain validate` がコンテキスト・概念・関連・状態機械の参照整合性を検査します。続いて `forge domain statechart` が `AG EF Terminal`（どの到達可能状態からでも終了状態へ辿り着けること＝途中離脱や行き止まりがないこと）を検証します。状態空間が大きすぎて探索上限に達した場合は、曖昧に合格させず `VERIFICATION_RESOURCE_EXHAUSTED` で fail-closed（安全側で失敗）にします。
+1. **定義と到達性の検証**: `forge domain validate` がコンテキスト・概念・関連・状態機械の参照整合性を検査します。続いて `forge domain statechart` が `AG EF Terminal` を検証します。途中離脱を含むどの到達可能状態からでも、少なくとも 1 つの終了状態へ進む経路が残っていることを確かめます。終了状態に進めない行き止まりは検出できますが、無限ループに入らないことまでは保証しません。状態空間が大きすぎて探索上限に達した場合は、曖昧に合格させず `VERIFICATION_RESOURCE_EXHAUSTED` で fail-closed（安全側で失敗）にします。
 2. **純粋 Reducer の自動生成**: `forge domain codegen` が `domain/domain.yaml` から TypeScript の判別共用体（discriminated union）と純粋関数 Reducer を生成します。生成物と定義がズレていれば `--check` が `DOMAIN_CODEGEN_DRIFT` を返します。
 3. **AST による境界監査**: `forge domain audit-boundary` が TypeScript の構文木（AST）を検査し、純粋ドメイン領域への I/O インポート混入、アプリ各所に散らばった `status` カラムの直接更新・SQL 書き換え（`SCATTERED_STATE_TRANSITION`）、および `domain.yaml` に書かれていない状態遷移（`UNDOCUMENTED_CODE_TRANSITION`）を検出します。
 4. **独立レビューと固定**: 戦略・戦術の 2 視点レビュー（`domain review`）を通過すると、`domain lock` が `meta.lock_proof` にハッシュを刻んでモデルを固定します。[DDD パックの実装](../src/packs/ddd.ts)

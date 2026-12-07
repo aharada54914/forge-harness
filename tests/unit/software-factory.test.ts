@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +9,7 @@ import { readDecisionRows } from '../../src/ledger/worktree-digest.ts';
 import { validateAgainstSchemaFile } from '../../src/pure/schema-validator.ts';
 import { parseYaml } from '../../src/packs/yaml.ts';
 import { adrBlockers } from '../../src/overdrive/adr-brief.ts';
+import { lockDomain, renderStatechart, writeStatechartEvidence } from '../../src/packs/ddd.ts';
 import { harness, put, readyToShip, tempRepo } from './fixtures.ts';
 
 const entry = join(harness, 'bin/forge.mjs');
@@ -90,23 +91,62 @@ test('domain codegen fails closed on a draft graph, generates pure modules, and 
   const source = readFileSync(file, 'utf8');
   assert.doesNotMatch(source, /^import |\/\/|\/\*/m);
   const machine = await import(pathToFileURL(file).href);
-  assert.deepEqual(machine.PRESCRIPTION_TERMINAL_STATES, ['DISPENSED', 'VOIDED']);
+  assert.deepEqual(machine.PRESCRIPTION__TERMINAL_STATES, ['DISPENSED', 'VOIDED']);
   assert.deepEqual(machine.transitionPrescription({ status: 'DRAFT' }, { type: 'issue' }), { ok: true, state: { status: 'ISSUED' } });
   assert.deepEqual(machine.transitionPrescription({ status: 'ISSUED' }, { type: 'dispense' }),
     { ok: false, code: 'GUARD_REJECTED', from: 'ISSUED', event: 'dispense' });
-  assert.deepEqual(machine.transitionPrescription({ status: 'ISSUED' }, { type: 'dispense' }, { 'stock-available': () => true }),
+  assert.deepEqual(machine.transitionPrescription({ status: 'ISSUED' }, { type: 'dispense' }, { 'stock-available': true }),
     { ok: true, state: { status: 'DISPENSED' } });
+  assert.deepEqual(machine.transitionPrescription({ status: 'ISSUED' }, { type: 'dispense' }, { 'stock-available': false }),
+    { ok: false, code: 'GUARD_REJECTED', from: 'ISSUED', event: 'dispense' });
   assert.deepEqual(machine.transitionPrescription({ status: 'VOIDED' }, { type: 'issue' }),
     { ok: false, code: 'INVALID_TRANSITION', from: 'VOIDED', event: 'issue' });
+  assert.match(source, /export interface PrescriptionGuards \{\n {2}readonly 'stock-available': boolean;\n\}/);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, '.forge/domain-codegen.json'), 'utf8')), {
+    schema: 'forge-domain-codegen/v1', out_dir: 'domain/generated', domain_content_sha256: machine.PRESCRIPTION__DOMAIN_SHA256,
+    files: ['index.ts', 'prescription.machine.ts'],
+  });
   writeFileSync(file, source.replace("'ISSUED'", "'ISSUEd'"));
   const drift = forge(root, ['domain', 'codegen', '--check', '--allow-draft'], 1);
   assert.deepEqual(drift.diagnostic.findings.map((f: { file: string }) => f.file), ['domain/generated/prescription.machine.ts']);
   forge(root, ['domain', 'codegen', '--allow-draft'], 0);
   put(root, 'domain/generated/handwritten.ts', 'export const x = 1;\n');
   assert.deepEqual(codes(forge(root, ['domain', 'codegen', '--check', '--allow-draft'], 1)), ['DOMAIN_CODEGEN_DRIFT']);
-  forge(root, ['domain', 'codegen', '--allow-draft'], 0);
-  assert.equal(existsSync(join(root, 'domain/generated/handwritten.ts')), false);
+  assert.deepEqual(codes(forge(root, ['domain', 'codegen', '--allow-draft'], 2)), ['DOMAIN_CODEGEN_UNMANAGED_FILE']);
+  assert.equal(readFileSync(join(root, 'domain/generated/handwritten.ts'), 'utf8'), 'export const x = 1;\n');
   assert.deepEqual(codes(forge(root, ['domain', 'codegen', '--out', '../escape', '--allow-draft'], 2)), ['DOMAIN_CODEGEN_OUT_OF_REPO']);
+});
+
+test('codegen deletes only stale machine files its manifest recorded and refuses to touch hand-written code', t => {
+  const root = tempRepo(t);
+  const base = pharmacy().state_machines[0];
+  put(root, 'domain/domain.yaml', { ...pharmacy(), state_machines: [base, { ...base, id: 'refill' }] });
+  forge(root, ['domain', 'codegen', '--allow-draft'], 0);
+  put(root, 'domain/domain.yaml', pharmacy());
+  forge(root, ['domain', 'codegen', '--allow-draft'], 0);
+  assert.equal(existsSync(join(root, 'domain/generated/refill.machine.ts')), false);
+  put(root, 'domain/generated/orphan.machine.ts', 'export const kept = 1;\n');
+  assert.deepEqual(codes(forge(root, ['domain', 'codegen', '--allow-draft'], 2)), ['DOMAIN_CODEGEN_UNMANAGED_FILE']);
+  assert.equal(existsSync(join(root, 'domain/generated/orphan.machine.ts')), true);
+});
+
+test('codegen and brief refuse an --out whose existing ancestor is a symlink leaving the repository', t => {
+  const root = gitRepo(t);
+  const outside = tempRepo(t);
+  symlinkSync(outside, join(root, 'escape'));
+  symlinkSync(join(root, '.git'), join(root, 'gitlink'));
+  put(root, 'domain/domain.yaml', pharmacy());
+  for (const out of ['escape/generated', 'escape', 'gitlink/hooks', '.git/x', '.env.local/x'])
+    assert.deepEqual(codes(forge(root, ['domain', 'codegen', '--out', out, '--allow-draft'], 2)), ['DOMAIN_CODEGEN_OUT_OF_REPO'], out);
+  assert.deepEqual(readdirSync(outside), []);
+  forge(root, ['plan', 'Dispense'], 0);
+  for (const out of ['escape/brief.md', 'gitlink/brief.md', 'notes.txt'])
+    assert.equal(forge(root, ['brief', 'CHG-001', '--out', out], 2).code, 'INVALID_BRIEF_PATH', out);
+  assert.deepEqual(readdirSync(outside), []);
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  symlinkSync(join(root, 'docs'), join(root, 'docs-link'));
+  forge(root, ['brief', 'CHG-001', '--out', 'docs-link/inside.md'], 0);
+  assert.ok(existsSync(join(root, 'docs/inside.md')));
 });
 
 test('verify --scope ddd includes the generated-code drift gate', t => {
@@ -118,6 +158,36 @@ test('verify --scope ddd includes the generated-code drift gate', t => {
   put(root, 'domain/generated/index.ts', 'export {};\n');
   const drifted = forge(root, ['verify', '--scope', 'ddd'], 1);
   assert.equal(drifted.checks.find((c: { name: string }) => c.name === 'domain-codegen').exitCode, 1);
+});
+
+test('verify keeps failing after the generated directory is deleted, following the out_dir recorded in the manifest', t => {
+  const root = tempRepo(t);
+  put(root, 'domain/domain.yaml', pharmacy());
+  forge(root, ['domain', 'codegen', '--allow-draft', '--out', 'src/domain/gen'], 0);
+  assert.equal(JSON.parse(readFileSync(join(root, '.forge/domain-codegen.json'), 'utf8')).out_dir, 'src/domain/gen');
+  forge(root, ['domain', 'codegen', '--check', '--allow-draft'], 0);
+  assert.equal(forge(root, ['verify', '--scope', 'ddd'], 0).checks.find((c: { name: string }) => c.name === 'domain-codegen').exitCode, 0);
+  rmSync(join(root, 'src/domain/gen'), { recursive: true });
+  const gone = forge(root, ['verify', '--scope', 'ddd'], 1).checks.find((c: { name: string }) => c.name === 'domain-codegen');
+  assert.deepEqual(gone.detail.findings.map((f: { code: string; file: string }) => [f.code, f.file]), [['DOMAIN_CODEGEN_DRIFT', 'src/domain/gen']]);
+  assert.deepEqual(codes(forge(root, ['domain', 'codegen', '--check', '--allow-draft'], 1)), ['DOMAIN_CODEGEN_DRIFT']);
+  forge(root, ['domain', 'codegen', '--allow-draft'], 0);
+  rmSync(join(root, 'src/domain/gen/prescription.machine.ts'));
+  assert.deepEqual(codes(forge(root, ['domain', 'codegen', '--check', '--allow-draft'], 1)), ['DOMAIN_CODEGEN_DRIFT']);
+  forge(root, ['domain', 'codegen', '--allow-draft'], 0);
+  rmSync(join(root, '.forge/domain-codegen.json'));
+  forge(root, ['domain', 'codegen', '--check', '--allow-draft', '--out', 'src/domain/gen'], 1);
+});
+
+test('the codegen manifest is not hidden by the local workflow git excludes', t => {
+  const root = gitRepo(t);
+  put(root, 'domain/domain.yaml', pharmacy());
+  forge(root, ['plan', 'Generate code'], 0);
+  forge(root, ['domain', 'codegen', '--allow-draft'], 0);
+  writeFileSync(join(root, '.gitignore'), '');
+  const ignored = (path: string) => spawnSync('git', ['-C', root, 'check-ignore', '--no-index', '-q', path]).status;
+  assert.equal(ignored('.forge/evidence/x.json'), 0);
+  assert.equal(ignored('.forge/domain-codegen.json'), 1);
 });
 
 test('audit-boundary passes generated modules and catches the pharmacy repository-layer state leak', t => {
@@ -177,6 +247,70 @@ test('audit-boundary flags impure domain code and transitions that disagree with
   assert.deepEqual(audit.alignment.matched.map((t: { event: string; from: string }) => t.from + ':' + t.event), ['DRAFT:issue', 'DRAFT:void']);
 });
 
+test('audit-boundary fails closed on a broken graph, missing domain code, a dead transition table and dynamic targets', t => {
+  const root = tempRepo(t);
+  put(root, 'domain/domain.yaml', pharmacy());
+  const none = forge(root, ['domain', 'audit-boundary'], 1);
+  assert.deepEqual(codes(none), Array(4).fill('MISSING_CODE_TRANSITION'));
+  assert.match(none.diagnostic.findings[0].message, /no executable reducer/);
+
+  forge(root, ['domain', 'codegen', '--allow-draft'], 0);
+  forge(root, ['domain', 'audit-boundary'], 0);
+  put(root, 'domain/domain.yaml', pharmacy({ terminal_states: ['DISPENSED'] }));
+  assert.deepEqual(codes(forge(root, ['domain', 'audit-boundary'], 1)), ['DOMAIN_TERMINAL_UNREACHABLE']);
+  put(root, 'domain/domain.yaml', { ...pharmacy(), state_machines: [{ ...pharmacy().state_machines[0], aggregate_id: 'ghost' }] });
+  assert.deepEqual(codes(forge(root, ['domain', 'audit-boundary'], 1)), ['DOMAIN_UNKNOWN_AGGREGATE_REF']);
+  put(root, 'domain/domain.yaml', pharmacy());
+
+  rmSync(join(root, 'domain/generated'), { recursive: true });
+  const rows = pharmacy().state_machines[0].transitions.map(r => `  { from: '${r.from}', event: '${r.event}', to: '${r.to}' },`);
+  put(root, 'src/domain/table.ts', ['export const PRESCRIPTION__MACHINE_ID = \'prescription\';', 'export const PRESCRIPTION__TRANSITIONS = [', ...rows, '] as const;', ''].join('\n'));
+  const dead = forge(root, ['domain', 'audit-boundary'], 1);
+  assert.deepEqual(codes(dead), Array(4).fill('MISSING_CODE_TRANSITION'));
+  assert.deepEqual(dead.alignment.matched, []);
+  put(root, 'src/domain/step.ts', 'import { PRESCRIPTION__TRANSITIONS } from \'./table.ts\';\n' +
+    'export const step = (s: { status: string }, e: { type: string }) => PRESCRIPTION__TRANSITIONS.find(r => r.from === s.status && r.event === e.type)?.to;\n');
+  assert.equal(forge(root, ['domain', 'audit-boundary'], 0).alignment.matched.length, 4);
+  rmSync(join(root, 'src/domain'), { recursive: true });
+
+  put(root, 'src/domain/handwritten.ts', [
+    "export const PRESCRIPTION_MACHINE_ID = 'prescription';",
+    "const ISSUED = 'ISSUED';",
+    'export function next(state: { status: string }, event: { type: string }, target: string) {',
+    "  if (state.status === 'DRAFT' && event.type === 'issue') return { status: ISSUED };",
+    "  if (state.status === 'ISSUED' && event.type === 'dispense') return { status: 'DISPENSED' };",
+    "  if (state.status === 'DRAFT' && event.type === 'void') return { status: event.type === 'void' ? 'VOIDED' : state.status };",
+    "  if (state.status === 'ISSUED' && event.type === 'void') return { status: target };",
+    '  return state;',
+    '}',
+  ].join('\n'));
+  const audit = forge(root, ['domain', 'audit-boundary'], 1);
+  assert.deepEqual(codes(audit).sort(), ['MISSING_CODE_TRANSITION', 'UNANALYZABLE_DYNAMIC_TRANSITION']);
+  assert.equal(audit.diagnostic.findings.find((f: { code: string }) => f.code === 'UNANALYZABLE_DYNAMIC_TRANSITION').line, 7);
+  assert.deepEqual(audit.alignment.missing_in_code.map((m: { from: string; event: string }) => m.from + ':' + m.event), ['ISSUED:void']);
+});
+
+test('audit-boundary names every impure global and every ORM or SQL state predicate', t => {
+  const root = tempRepo(t);
+  put(root, 'domain/domain.yaml', pharmacy());
+  forge(root, ['domain', 'codegen', '--allow-draft'], 0);
+  const impure = ['globalThis.fetch("/x")', 'performance.now()', 'crypto.randomUUID()', 'globalThis.crypto.randomBytes(8)', 'setTimeout(() => 0, 1)',
+    'setInterval(() => 0, 1)', 'new XMLHttpRequest()', 'new WebSocket("ws://x")', 'Date()', 'window.Math.random()'];
+  put(root, 'src/domain/clock.ts', impure.map((call, i) => `export const effect${i} = () => ${call};`).join('\n') + '\n');
+  const calls = forge(root, ['domain', 'audit-boundary'], 1).diagnostic.findings;
+  assert.deepEqual(calls.map((f: { code: string; line: number }) => [f.code, f.line]), impure.map((_, i) => ['IMPURE_DOMAIN_CALL', i + 1]));
+  rmSync(join(root, 'src/domain'), { recursive: true });
+  put(root, 'src/repositories/orm.ts', [
+    "export const drafts = (db: any) => db.rx.findMany({ where: { status: 'DRAFT', clinic: 1 } });",
+    "export const voidAll = (db: any) => db.rx.updateMany({ data: { status: 'VOIDED' } });",
+    "export const both = (db: any) => db.rx.update({ set: { status: { in: ['ISSUED'] } } });",
+    "export const report = 'SELECT clinic FROM rx GROUP BY clinic HAVING status = \\'ISSUED\\'';",
+    "export const harmless = (db: any) => db.rx.findMany({ where: { status: 'UNKNOWN' }, select: { status: true } });",
+  ].join('\n'));
+  const leaks = forge(root, ['domain', 'audit-boundary'], 1).diagnostic.findings;
+  assert.deepEqual(leaks.map((f: { code: string; line: number }) => [f.code, f.line]), [1, 2, 3, 4].map(line => ['SCATTERED_STATE_TRANSITION', line]));
+});
+
 const RX_TLA = (extra = '') => [
   '---- MODULE Rx ----',
   'VARIABLE state',
@@ -218,6 +352,108 @@ test('statechart resource exhaustion fails closed as RESOURCE_EXHAUSTED and neve
   assert.equal(r.verdict, 'RESOURCE_EXHAUSTED');
   assert.deepEqual(codes(r), ['VERIFICATION_RESOURCE_EXHAUSTED']);
   assert.equal(r.gateCalibrationVerified, false);
+});
+
+const tla = (name: string, vars: string, body: string[]) => [`---- MODULE ${name} ----`, `VARIABLES ${vars}`, ...body, '====', ''].join('\n');
+const NO_DEADLOCK = 'INIT Init\nNEXT Next\nINVARIANT TypeOK\nCHECK_DEADLOCK FALSE\n';
+
+test('statechart AG EF Terminal follows cycles: Open -> Waiting -> Open with Open -> Done passes', async t => {
+  const root = tempRepo(t);
+  const spec = put(root, 'specs/loop.tla', tla('Loop', 'state', [
+    'Init == state = "Open"', 'Wait == state = "Open" /\\ state\' = "Waiting"', 'Back == state = "Waiting" /\\ state\' = "Open"',
+    'Close == state = "Open" /\\ state\' = "Done"', 'Next == Wait \\/ Back \\/ Close', 'TypeOK == state \\in {"Open", "Waiting", "Done"}',
+  ]));
+  put(root, 'specs/loop.cfg', NO_DEADLOCK);
+  const pass = await renderStatechart(spec, { terminalStates: ['Done'] });
+  assert.deepEqual([pass.verdict, pass.violations, pass.terminal_states, pass.state_var], ['PASS', [], ['Done'], 'state']);
+  const trapped = await renderStatechart(spec, { terminalStates: ['Never'] });
+  assert.deepEqual([trapped.verdict, trapped.violations], ['BROKEN_UNSOUND', ['TerminalReachability']]);
+  assert.match(trapped.markdown, /終端に到達不能 \(TerminalReachability\): Waiting — 経路 Open → Waiting/);
+});
+
+test('statechart resolves the state variable explicitly on multi-variable models and fails closed when it cannot', async t => {
+  const root = tempRepo(t);
+  const body = (v: string) => [
+    `Init == ${v} = "Open" /\\ n = 0`, `Wait == ${v} = "Open" /\\ ${v}' = "Waiting" /\\ n' = 1 - n`, `Back == ${v} = "Waiting" /\\ ${v}' = "Open" /\\ n' = n`,
+    `Close == ${v} = "Open" /\\ n = 1 /\\ ${v}' = "Done" /\\ n' = n`, 'Next == Wait \\/ Back \\/ Close', `TypeOK == ${v} \\in {"Open", "Waiting", "Done"}`,
+  ];
+  const named = put(root, 'specs/named.tla', tla('Named', 'n, state', body('state')));
+  put(root, 'specs/named.cfg', NO_DEADLOCK);
+  const r = await renderStatechart(named, { terminalStates: ['Done'] });
+  assert.deepEqual([r.verdict, r.state_var], ['PASS', 'state']);
+  const phase = put(root, 'specs/phase.tla', tla('Phase', 'n, phase', body('phase')));
+  put(root, 'specs/phase.cfg', NO_DEADLOCK);
+  const ambiguous = await renderStatechart(phase, { terminalStates: ['Done'] });
+  assert.deepEqual([ambiguous.verdict, ambiguous.exitCode], ['INVALID_INPUT', 2]);
+  assert.match(ambiguous.findings[0].message, /requires --state-var or state_var/);
+  assert.equal((await renderStatechart(phase, { terminalStates: ['Done'], stateVar: 'phase' })).verdict, 'PASS');
+  assert.equal((await renderStatechart(phase, { terminalStates: ['Done'], stateVar: 'n' })).verdict, 'BROKEN_UNSOUND');
+  assert.equal((await renderStatechart(phase, { terminalStates: ['Done'], stateVar: 'missing' })).verdict, 'INVALID_INPUT');
+  assert.equal((await renderStatechart(phase, {})).verdict, 'PASS');
+  put(root, 'domain/domain.yaml', pharmacy({ id: 'phase', state_var: 'phase', terminal_states: ['VOIDED'] }));
+  const cli = forge(root, ['domain', 'statechart', 'specs/phase.tla', '--terminal', 'Done'], 0);
+  assert.equal(cli.state_var, 'phase');
+  assert.equal(JSON.parse(readFileSync(join(root, '.forge/evidence/statechart/phase.json'), 'utf8')).state_var, 'phase');
+  assert.equal(forge(root, ['domain', 'statechart', 'specs/phase.tla', '--terminal', 'Done', '--state-var', 'n'], 1).verdict, 'BROKEN_UNSOUND');
+});
+
+const RX_LOCKABLE = tla('Rx', 'state', [
+  'Init == state = "DRAFT"', 'Issue == state = "DRAFT" /\\ state\' = "ISSUED"', 'Dispense == state = "ISSUED" /\\ state\' = "DISPENSED"',
+  'VoidDraft == state = "DRAFT" /\\ state\' = "VOIDED"', 'VoidIssued == state = "ISSUED" /\\ state\' = "VOIDED"',
+  'Next == Issue \\/ Dispense \\/ VoidDraft \\/ VoidIssued', 'TypeOK == state \\in {"DRAFT", "ISSUED", "DISPENSED", "VOIDED"}',
+]);
+const RX_MUTANTS = [
+  { id: 'lost', find: 'state\' = "DISPENSED"', replace: 'state\' = "LOST"', expected_violated_invariant: 'TypeOK' },
+  { id: 'bogus-init', find: 'Init == state = "DRAFT"', replace: 'Init == state = "BOGUS"', expected_violated_invariant: 'TypeOK' },
+  { id: 'stuck', find: 'Next == Issue \\/ Dispense \\/ VoidDraft \\/ VoidIssued', replace: 'Next == Issue \\/ VoidDraft', expected_violated_invariant: 'TerminalReachability' },
+].map(m => JSON.stringify(m)).join('\n') + '\n';
+
+test('lock binds statechart evidence to the declared terminal_states and state_var', async t => {
+  const root = tempRepo(t);
+  const graph = pharmacy({ id: 'rx', formal_verification: 'required', state_var: 'state' });
+  put(root, 'domain/domain.yaml', { ...graph, meta: { ...graph.meta, tier: 'full' }, contexts: [{ ...graph.contexts[0], events: ['PrescriptionIssued'] }] });
+  const spec = put(root, 'specs/rx.tla', RX_LOCKABLE);
+  put(root, 'specs/rx.cfg', NO_DEADLOCK);
+  const mutations = put(root, 'specs/rx.mutations', RX_MUTANTS);
+  const blockers = () => codes(lockDomain(root, harness, { overdrive: true })).filter(c => c !== 'DOMAIN_REVIEW_MISSING');
+  assert.deepEqual(blockers(), ['DOMAIN_STATECHART_UNVERIFIED']);
+  const unverified = () => {
+    const left = blockers();
+    assert.ok(left.every(c => c === 'DOMAIN_STATECHART_UNVERIFIED'), left.join(','));
+    return left.length > 0;
+  };
+  const evidence = async (terminalStates: string[]) => {
+    const r = await renderStatechart(spec, { mutationsPath: mutations, terminalStates });
+    assert.deepEqual([r.verdict, r.gateCalibrationVerified], ['PASS', true]);
+    writeStatechartEvidence(root, 'rx', r);
+  };
+  await evidence(['VOIDED', 'DISPENSED']);
+  const receipt = JSON.parse(readFileSync(join(root, '.forge/evidence/statechart/rx.json'), 'utf8'));
+  assert.deepEqual([receipt.terminal_states, receipt.state_var], [['DISPENSED', 'VOIDED'], 'state']);
+  assert.equal(unverified(), false);
+  await evidence(['DISPENSED', 'VOIDED', 'DRAFT']);
+  assert.equal(unverified(), true);
+  await evidence(['DISPENSED', 'VOIDED']);
+  const path = join(root, '.forge/evidence/statechart/rx.json');
+  const { terminal_states: _terminal, ...unbound } = JSON.parse(readFileSync(path, 'utf8'));
+  writeFileSync(path, JSON.stringify(unbound));
+  assert.equal(unverified(), true);
+  writeFileSync(path, JSON.stringify({ ...unbound, terminal_states: ['DISPENSED', 'VOIDED'], state_var: null }));
+  assert.equal(unverified(), true);
+  writeFileSync(path, JSON.stringify({ ...unbound, terminal_states: ['DISPENSED', 'VOIDED'], state_var: 'state' }));
+  assert.equal(unverified(), false);
+});
+
+test('a mutant that exhausts the checker makes the whole run RESOURCE_EXHAUSTED and is still written as evidence', t => {
+  const root = tempRepo(t);
+  put(root, 'specs/rx.tla', RX_LOCKABLE);
+  put(root, 'specs/rx.cfg', NO_DEADLOCK);
+  put(root, 'specs/rx.mutations', RX_MUTANTS + JSON.stringify({ id: 'wide', find: 'Init == state = "DRAFT"',
+    replace: 'Init == state \\in 0..60000', expected_violated_invariant: 'TypeOK' }) + '\n');
+  const r = forge(root, ['domain', 'statechart', 'specs/rx.tla', '--mutations', 'specs/rx.mutations', '--terminal', 'DISPENSED,VOIDED'], 2);
+  assert.deepEqual([r.verdict, codes(r)], ['RESOURCE_EXHAUSTED', ['VERIFICATION_RESOURCE_EXHAUSTED']]);
+  const receipt = JSON.parse(readFileSync(r.evidencePath, 'utf8'));
+  assert.deepEqual([receipt.verdict, receipt.exit_code, receipt.gate_calibration_verified], ['RESOURCE_EXHAUSTED', 2, false]);
 });
 
 test('Mini-ADR ledger: provisional work continues, one-way doors wait, overrides block verify until reconciled', t => {
@@ -285,15 +521,15 @@ test('brief draws the affected domain state machine and an empty ADR ledger', t 
 test('review WIP cap redirects new feature intake while hotfixes and resumes proceed', t => {
   const root = gitRepo(t);
   readyToShip(root, 'CHG-001');
-  const capped = forge(root, ['overdrive', 'Add refill reminders', '--check', 'node --test', '--max-review-wip', '1'], 0);
+  const capped = forge(root, ['overdrive', 'Add refill reminders', '--check', 'node --test', '--max-review-wip', '1'], 2);
   assert.deepEqual(capped, {
-    status: 'BACKPRESSURE', code: 'REVIEW_WIP_CAP_REACHED', exitCode: 0, active_review_wip: 1, max_review_wip: 1, waiting_changes: ['CHG-001'],
+    status: 'BACKPRESSURE', code: 'REVIEW_WIP_CAP_REACHED', exitCode: 2, active_review_wip: 1, max_review_wip: 1, waiting_changes: ['CHG-001'],
     redirected_lane: 'wfi-and-hardening', recommended_commands: ['forge wfi show', 'forge domain audit-boundary', 'npm test'],
   });
   assert.equal(existsSync(join(root, 'changes/CHG-002')), false);
   assert.equal(forge(root, ['overdrive', 'x', '--max-review-wip', '0'], 2).code, 'INVALID_ARGUMENT');
   put(root, '.forge/config.json', { maxReviewWip: 1 });
-  assert.equal(forge(root, ['change', '--kind', 'refactor', 'Tidy repositories'], 0).status, 'BACKPRESSURE');
+  assert.equal(forge(root, ['change', '--kind', 'refactor', 'Tidy repositories'], 2).status, 'BACKPRESSURE');
   assert.equal(forge(root, ['hotfix', 'start', 'INC-7'], 0).state, 'HOTFIX_EXPEDITED');
   put(root, '.forge/config.json', { maxReviewWip: 3 });
   assert.equal(forge(root, ['plan', 'Below the cap'], 0).state, 'SCOPING');
