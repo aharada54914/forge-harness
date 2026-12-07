@@ -241,7 +241,7 @@ const SECRET_PATTERNS: ReadonlyArray<[string, RegExp]> = [
   ['private-key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
   ['github-token', /\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}\b/],
   ['jwt', /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/],
-  ['connection-string-password', /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s@/]+@/i],
+  ['connection-string-password', /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:(?!\[REDACTED\]@)[^\s@/]+@/i],
   ['slack-token', /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/],
 ];
 
@@ -251,6 +251,13 @@ function assertNoSecrets(values: string[]): void {
       if (re.test(v)) throw new ForgeError('SECRET_DETECTED', EXIT_CODES.FAIL, `decision row contains a ${name}; row not written`);
     }
   }
+}
+
+export function assertDecisionCellsSafe(cells: string[]): void {
+  if (cells.some((c) => typeof c !== 'string')) {
+    throw new ForgeError('INVALID_DECISION_ROW', EXIT_CODES.FAIL, 'every decision column must be a string');
+  }
+  assertNoSecrets(cells);
 }
 
 function decisionsPath(repoRoot: string, changeId: string): string {
@@ -268,10 +275,7 @@ export function appendDecisionRow(
 ): void {
   const file = decisionsPath(repoRoot, changeId);
   const cells = [row.run_id, row.phase, row.decision, row.why, row.evidence, row.result];
-  if (cells.some((c) => typeof c !== 'string')) {
-    throw new ForgeError('INVALID_DECISION_ROW', EXIT_CODES.FAIL, 'every decision column must be a string');
-  }
-  assertNoSecrets(cells);
+  assertDecisionCellsSafe(cells);
   const line = [new Date().toISOString(), ...cells].map(neutralizeTsvCell).join('\t') + '\n';
 
   withChangeLock(repoRoot, changeId, () => {

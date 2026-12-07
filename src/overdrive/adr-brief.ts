@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { ForgeError, type WorkflowRun } from '../contracts.ts';
 import { readState, withChangeLock, writeStateAtomic } from '../ledger/epoch-store.ts';
-import { appendDecisionRow, readDecisionRows } from '../ledger/worktree-digest.ts';
+import { appendDecisionRow, assertDecisionCellsSafe, readDecisionRows } from '../ledger/worktree-digest.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { DomainGraph, StateMachine } from '../packs/ddd.ts';
 import { gitHead, nowIso, readText, safeRepoOutputPath, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
@@ -109,14 +109,16 @@ export const scrubAdr = (item: MiniAdr): MiniAdr => ({
  * delta) and the decision row is appended only when it is not already the latest row for this ADR, so a retry after a
  * crash between the ledger write and these writes lands on exactly the same state.
  */
-const settle = (root: string, run: WorkflowRun, ledger: AdrLedger, item: MiniAdr, decision: string, why: string): void => {
+const settle = (root: string, harness: string, run: WorkflowRun, prior: AdrLedger, ledger: AdrLedger, item: MiniAdr, decision: string): void => {
+  const evidence = `${ledgerRel(run.change_id)}#${item.adr_id}`;
+  const row = { run_id: run.run_id, phase: run.state, decision: `${item.adr_id} ${decision}`, why: item.question, evidence, result: item.status };
+  assertDecisionCellsSafe([row.run_id, row.phase, row.decision, row.why, row.evidence, row.result]);
+  if (ledger !== prior) saveLedger(root, harness, ledger);
   const blocked = ledger.items.filter((i) => i.status === 'blocked').length;
   if (run.open_questions_count !== blocked) writeStateAtomic(root, run.change_id, (state) => ({ ...state, open_questions_count: blocked }));
-  const evidence = `${ledgerRel(run.change_id)}#${item.adr_id}`;
-  const row = { decision: `${item.adr_id} ${decision}`, evidence, result: item.status };
   const last = readDecisionRows(root, run.change_id).filter((r) => r.evidence === evidence).at(-1);
   if (last?.result !== row.result || (row.result !== 'accepted' && last.decision !== row.decision))
-    appendDecisionRow(root, run.change_id, { run_id: run.run_id, phase: run.state, ...row, why });
+    appendDecisionRow(root, run.change_id, row);
 };
 
 export const recordAdr = (root: string, harness: string, id: string, input: AdrRecordInput) => withChangeLock(root, checkedChange(id), () => {
@@ -142,13 +144,13 @@ export const recordAdr = (root: string, harness: string, id: string, input: AdrR
     prior.question === fields.question && prior.context === fields.context && prior.provisional_choice === fields.provisional_choice &&
     prior.crosses_irreversible_door === fields.crosses_irreversible_door && isDeepStrictEqual(prior.options, fields.options) &&
     isDeepStrictEqual(prior.blast_radius, fields.blast_radius));
+  let updated = ledger;
   if (!item) {
     const next = ledger.items.reduce((max, adr) => Math.max(max, Number(adr.adr_id.slice(4))), 0) + 1;
     item = { ...fields, adr_id: 'ADR-' + String(next).padStart(3, '0'), status: input.irreversible ? 'blocked' : 'provisional', created_at: nowIso() };
-    ledger.items.push(item);
-    saveLedger(root, harness, ledger);
+    updated = { ...ledger, items: [...ledger.items, item] };
   }
-  settle(root, run, ledger, item, item.status === 'blocked' ? 'awaits a human decision' : `continues on ${item.provisional_choice}`, item.question);
+  settle(root, harness, run, ledger, updated, item, item.status === 'blocked' ? 'awaits a human decision' : `continues on ${item.provisional_choice}`);
   return { status: 'PASS', exitCode: 0, change_id: id, awaiting_human: item.status === 'blocked', adr: item };
 });
 
@@ -169,31 +171,29 @@ export const resolveAdr = (root: string, harness: string, id: string, adrId: str
   const prior = findAdr(ledger, adrId);
   const status: AdrStatus = prior.provisional_choice === choice ? 'accepted' : 'overridden';
   const settled = (item: MiniAdr, next: AdrLedger) => {
-    settle(root, run, next, item, `${item.status} by ${item.decided_by}: ${choice}`, item.question);
+    settle(root, harness, run, ledger, next, item, `${item.status} by ${item.decided_by}: ${choice}`);
     return { status: 'PASS', exitCode: 0, change_id: id, adr: item };
   };
   if (prior.human_choice === choice && prior.decided_by === by && prior.status === status) return settled(prior, ledger);
   if (prior.status === 'accepted') throw new ForgeError('ADR_ALREADY_ACCEPTED', 2, `${adrId} is already accepted`);
   if (!prior.options.some((o) => o.id === choice)) throw new ForgeError('INVALID_ADR_CHOICE', 2, `--choice must be one of ${prior.options.map((o) => o.id).join(', ')}`);
   const item: MiniAdr = { ...prior, human_choice: choice, decided_by: by, decided_at: nowIso(), status };
-  const updated = replaceAdr(ledger, item);
-  saveLedger(root, harness, updated);
-  return settled(item, updated);
+  return settled(item, replaceAdr(ledger, item));
 });
 
 export const reconcileAdr = (root: string, harness: string, id: string, adrId: string) => withChangeLock(root, checkedChange(id), () => {
   const run = readState(root, id);
-  let ledger = readAdrLedger(root, harness, id);
+  const ledger = readAdrLedger(root, harness, id);
+  let updated = ledger;
   const prior = findAdr(ledger, adrId);
   let item = prior;
   if (prior.status === 'overridden' && prior.human_choice !== undefined) {
     item = { ...prior, provisional_choice: prior.human_choice, status: 'accepted' };
-    ledger = replaceAdr(ledger, item);
-    saveLedger(root, harness, ledger);
+    updated = replaceAdr(ledger, item);
   } else if (prior.status !== 'accepted' || prior.human_choice === undefined || prior.provisional_choice !== prior.human_choice) {
     throw new ForgeError('ADR_NOT_OVERRIDDEN', 2, adrId + ' has no human override to reconcile');
   }
-  settle(root, run, ledger, item, 'reconciled to ' + item.human_choice, item.question);
+  settle(root, harness, run, ledger, updated, item, 'reconciled to ' + item.human_choice);
   return { status: 'PASS', exitCode: 0, change_id: id, adr: item };
 });
 

@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { readState } from '../../src/ledger/epoch-store.ts';
-import { readDecisionRows } from '../../src/ledger/worktree-digest.ts';
+import { assertDecisionCellsSafe, readDecisionRows } from '../../src/ledger/worktree-digest.ts';
 import { validateAgainstSchemaFile } from '../../src/pure/schema-validator.ts';
 import { parseYaml } from '../../src/packs/yaml.ts';
 import { adrBlockers, readAdrLedger, recordAdr, type MiniAdr } from '../../src/overdrive/adr-brief.ts';
-import { sha256 } from '../../src/packs/support.ts';
+import { scrubSecrets, sha256 } from '../../src/packs/support.ts';
 import { lockDomain, renderStatechart, writeStatechartEvidence } from '../../src/packs/ddd.ts';
 import { harness, put, readyToShip, tempRepo } from './fixtures.ts';
 
@@ -316,6 +316,45 @@ test('audit-boundary fails closed on a broken graph, missing domain code, a dead
   assert.deepEqual(codes(audit).sort(), ['MISSING_CODE_TRANSITION', 'UNANALYZABLE_DYNAMIC_TRANSITION']);
   assert.equal(audit.diagnostic.findings.find((f: { code: string }) => f.code === 'UNANALYZABLE_DYNAMIC_TRANSITION').line, 7);
   assert.deepEqual(audit.alignment.missing_in_code.map((m: { from: string; event: string }) => m.from + ':' + m.event), ['ISSUED:void']);
+});
+
+test('audit-boundary follows the declaring module of each executable transition table', t => {
+  const root = tempRepo(t);
+  const machine = (id: string) => pharmacy({ id, initial: 'OPEN', states: ['OPEN', 'DONE'], terminal_states: ['DONE'],
+    transitions: [{ from: 'OPEN', event: 'finish', to: 'DONE' }] }).state_machines[0];
+  const machines = [machine('a'), machine('b')];
+  put(root, 'domain/domain.yaml', { ...pharmacy(), state_machines: machines });
+  const table = (id: string, name: string) => `export const ID_MACHINE_ID = '${id}';\nexport const ${name} = ${JSON.stringify(machines[0].transitions)};\n`;
+  const reducer = (name: string) => `export const step = (s, e) => ({ status: ${name}.find(r => r.from === s.status && r.event === e.type)?.to });`;
+  put(root, 'src/domain/a.ts', table('a', 'SHARED__TRANSITIONS') + reducer('SHARED__TRANSITIONS'));
+  put(root, 'src/domain/b.ts', table('b', 'SHARED__TRANSITIONS'));
+  const audit = (exit: number) => forge(root, ['domain', 'audit-boundary'], exit);
+  const initial = audit(1);
+  assert.deepEqual(codes(initial), ['MISSING_CODE_TRANSITION']);
+  const triple = { from: 'OPEN', event: 'finish', to: 'DONE' };
+  assert.deepEqual(initial.alignment.matched, [{ machine_id: 'a', ...triple }]);
+  assert.deepEqual(initial.alignment.missing_in_code, [{ machine_id: 'b', ...triple }]);
+
+  put(root, 'src/domain/b-table.ts', table('b', 'B__TRANSITIONS'));
+  const step = (binding: string) => put(root, 'src/domain/reducer.ts', binding + '\n' + reducer('rows'));
+  step("import { B__TRANSITIONS as rows } from './b-table.ts';");
+  assert.equal(audit(0).alignment.matched.length, 2);
+  put(root, 'src/domain/tables/index.ts', "export { B__TRANSITIONS as transitions } from '../b-table.js';");
+  step("import { transitions as rows } from './tables';");
+  assert.equal(audit(0).alignment.matched.length, 2);
+  for (const binding of ["import type { B__TRANSITIONS as rows } from './b-table';",
+    "import { type B__TRANSITIONS as rows } from './b-table';", "import { B__TRANSITIONS as rows } from './missing';",
+    "import { B__TRANSITIONS as rows } from '/src/domain/b-table.ts';"]) {
+    step(binding);
+    assert.deepEqual(audit(1).alignment.missing_in_code, initial.alignment.missing_in_code);
+  }
+  put(root, 'src/domain/b-table.ts', table('b', 'B__TRANSITIONS').replace('export const B__', 'const B__'));
+  step("import { B__TRANSITIONS as rows } from './b-table';");
+  assert.deepEqual(audit(1).alignment.missing_in_code, initial.alignment.missing_in_code);
+  put(root, 'src/domain/b-table.ts', table('b', 'B__TRANSITIONS'));
+  put(root, 'src/domain/tables/index.ts', "export type { B__TRANSITIONS as transitions } from '../b-table.js';");
+  step("import { transitions as rows } from './tables';");
+  assert.deepEqual(audit(1).alignment.missing_in_code, initial.alignment.missing_in_code);
 });
 
 test('counting invoice transitions cannot replace transitionInvoice', t => {
@@ -627,6 +666,80 @@ test('secret-like ADR IDs and choices are refused before persistence and redacte
     items: [{ ...stored, options, provisional_choice: secret, human_choice: secret }] });
   for (const result of [readAdrLedger(root, harness, id), forge(root, ['brief', id], 0), forge(root, ['adr', 'list'], 0)])
     assert.ok(!JSON.stringify(result).includes(secret));
+});
+
+test('scrubbed samples from every secret pattern are safe decision cells', () => {
+  const samples = [
+    'sk-test-' + 'a'.repeat(20), 'AKIA' + 'A'.repeat(16), 'token=sample-token', 'Bearer sample-token',
+    'postgres://admin:s3cr3t@db.internal:5432/rx', 'ghp_' + 'a'.repeat(20), 'xoxb-' + 'a'.repeat(12),
+    ['eyJabcdefgh', 'eyJabcdefgh', 'abcdefgh'].join('.'),
+    '-----BEGIN PRIVATE KEY-----\nsample\n-----END PRIVATE KEY-----', 'credential="sample token"',
+  ];
+  for (const sample of samples) {
+    const safe = scrubSecrets(sample);
+    assert.ok(safe.includes('[REDACTED]'));
+    assert.doesNotThrow(() => assertDecisionCellsSafe([safe]));
+  }
+  for (const password of ['s3cr3t', '[REDACTED]extra']) {
+    assert.throws(() => assertDecisionCellsSafe([`postgres://admin:${password}@db/rx`]), { code: 'SECRET_DETECTED' });
+  }
+});
+
+test('ADR commands redact connection strings and retries preserve both files byte for byte', t => {
+  const root = gitRepo(t);
+  const id = 'CHG-001';
+  forge(root, ['plan', 'Choose database'], 0);
+  const uri = 'postgres://admin:s3cr3t@db.internal:5432/rx';
+  const redacted = uri.replace('s3cr3t', '[REDACTED]');
+  const files = () => ['assumptions.yaml', 'decisions.tsv'].map(name => readFileSync(join(root, 'changes', id, name), 'utf8'));
+  const steps = [
+    ['record', id, '--question', 'Use ' + uri, '--context', 'Store ' + uri, '--option', 'a:First', '--option', 'b:Second', '--provisional', 'a'],
+    ['resolve', id, '--id', 'ADR-001', '--choice', 'b', '--by', 'alice'],
+    ['reconcile', id, '--id', 'ADR-001'],
+  ];
+  const statuses = ['provisional', 'overridden', 'accepted'];
+  for (const [index, args] of steps.entries()) {
+    const run = () => forge(root, ['adr', ...args], 0).adr;
+    const item = run();
+    assert.deepEqual([item.question, item.context, item.status], ['Use ' + redacted, 'Store ' + redacted, statuses[index]]);
+    const saved = files();
+    for (const contents of saved) {
+      assert.ok(contents.includes(redacted));
+      assert.ok(!contents.includes('s3cr3t'));
+    }
+    assert.deepEqual(readAdrLedger(root, harness, id).items, [item]);
+    const rows = readDecisionRows(root, id).filter(row => row.evidence.endsWith('#ADR-001'));
+    assert.deepEqual(rows.map(row => [row.why, row.result]), statuses.slice(0, index + 1).map(status => [item.question, status]));
+    assert.deepEqual(run(), item);
+    assert.deepEqual(files(), saved);
+  }
+});
+
+test('ADR row rejection precedes ledger writes for record, resolve and reconcile', t => {
+  const root = gitRepo(t);
+  const id = 'CHG-001';
+  const dir = join(root, 'changes', id);
+  forge(root, ['plan', 'Choose database'], 0);
+  const rejected = (args: string[]) => {
+    const snapshot = () => ['assumptions.yaml', 'decisions.tsv', 'state.json'].map(name => {
+      const path = join(dir, name);
+      return existsSync(path) ? readFileSync(path, 'utf8') : null;
+    });
+    const before = snapshot();
+    assert.equal(forge(root, ['adr', ...args], 1).code, 'SECRET_DETECTED');
+    assert.deepEqual(snapshot(), before);
+  };
+  const incompleteKey = 'Incomplete PEM: -----BEGIN PRIVATE KEY-----';
+  const record = ['record', id, '--option', 'a:First', '--option', 'b:Second', '--irreversible', '--question'];
+  rejected([...record, incompleteKey]);
+  forge(root, ['adr', ...record, 'Choose?'], 0);
+  const resolve = ['resolve', id, '--id', 'ADR-001', '--choice', 'b', '--by'];
+  rejected([...resolve, incompleteKey]);
+  forge(root, ['adr', ...resolve, 'alice'], 0);
+  const ledger = readAdrLedger(root, harness, id);
+  ledger.items[0].question = incompleteKey;
+  put(root, 'changes/CHG-001/assumptions.yaml', ledger);
+  rejected(['reconcile', id, '--id', 'ADR-001']);
 });
 
 test('brief marks only audited decision trails with changed bytes as stale', t => {

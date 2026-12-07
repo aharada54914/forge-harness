@@ -266,6 +266,7 @@ interface Context {
 
 /** One domain source file: transition tables, transitions decided by executable reducer code, and the tables reducers look up. */
 interface ModuleScan {
+  file: string;
   machineId?: string;
   tables: Map<string, CodeTransition[]>;
   reducers: CodeTransition[];
@@ -320,7 +321,45 @@ const dottedName = (ts: typeof TS, e: TS.Expression): string | undefined => {
   return global ? name!.slice(global.length) : name;
 };
 
-const looksUpTable = (ts: typeof TS, fn: TS.SignatureDeclaration, stateField: string, constants: ReadonlyMap<string, string>, found: Set<string>): boolean => {
+/** Bind only the audited sources, so relative imports resolve without reading the application's dependencies. */
+const domainProgram = (ts: typeof TS, sources: ReadonlyMap<string, string>): TS.Program => {
+  const options = { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+    moduleDetection: ts.ModuleDetectionKind.Force, noLib: true, types: [] };
+  const files = { fileExists: (file: string) => sources.has(file), readFile: (file: string) => sources.get(file) };
+  return ts.createProgram([...sources.keys()], options, {
+    ...files,
+    resolveModuleNames: (names, from) => names.map(name => name.startsWith('./') || name.startsWith('../')
+      ? ts.resolveModuleName(name, from, options, files).resolvedModule : undefined),
+    getSourceFile(file, options) {
+      const source = sources.get(file);
+      return source === undefined ? undefined : ts.createSourceFile(file, source, options, true);
+    },
+    getCurrentDirectory: () => '/',
+    getDefaultLibFileName: () => 'lib.d.ts',
+    getCanonicalFileName: file => file,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => '\n',
+    writeFile: () => {},
+  });
+};
+
+const tableKey = (ts: typeof TS, checker: TS.TypeChecker, ref: TS.Identifier): string | undefined => {
+  let symbol = checker.getSymbolAtLocation(ref);
+  const seen = new Set<TS.Symbol>();
+  while (symbol && (symbol.flags & ts.SymbolFlags.Alias)) {
+    if (seen.has(symbol) || symbol.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration)) return;
+    seen.add(symbol);
+    symbol = checker.getImmediateAliasedSymbol(symbol);
+  }
+  const decl = symbol?.valueDeclaration;
+  if (!decl || !ts.isVariableDeclaration(decl) || !ts.isIdentifier(decl.name) || !isTableName(decl.name.text) ||
+      !decl.initializer || !ts.isArrayLiteralExpression(unwrap(ts, decl.initializer))) return;
+  const owner = decl.getSourceFile();
+  if (!seen.size && owner !== ref.getSourceFile()) return;
+  return owner.fileName.slice(1) + '::' + decl.name.text;
+};
+
+const looksUpTable = (ts: typeof TS, checker: TS.TypeChecker, fn: TS.SignatureDeclaration, stateField: string, constants: ReadonlyMap<string, string>, found: Set<string>): boolean => {
   if (!(ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.body) return false;
   const [state, event] = fn.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : undefined);
   if (!state || !event) return false;
@@ -347,11 +386,11 @@ const looksUpTable = (ts: typeof TS, fn: TS.SignatureDeclaration, stateField: st
     if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== method) return;
     const table = call.expression.expression;
     const cb = call.arguments[0];
-    if (!ts.isIdentifier(table) || !isTableName(table.text) || !cb || !(ts.isArrowFunction(cb) || ts.isFunctionExpression(cb))) return;
+    if (!ts.isIdentifier(table) || !cb || !(ts.isArrowFunction(cb) || ts.isFunctionExpression(cb))) return;
     const row = cb.parameters[0]?.name;
     const only = ts.isBlock(cb.body) && cb.body.statements.length === 1 ? cb.body.statements[0] : undefined;
     const predicate = ts.isBlock(cb.body) ? (only && ts.isReturnStatement(only) ? only.expression : undefined) : cb.body;
-    if (row && ts.isIdentifier(row) && predicate && matchesBoth(row.text, [[predicate, true]])) return table.text;
+    if (row && ts.isIdentifier(row) && predicate && matchesBoth(row.text, [[predicate, true]])) return tableKey(ts, checker, table);
     return undefined;
   };
   const searchedRow = (expr: TS.Expression): string | undefined => {
@@ -401,8 +440,8 @@ const looksUpTable = (ts: typeof TS, fn: TS.SignatureDeclaration, stateField: st
       const row = node.initializer.declarations[0]?.name;
       if (!row || !ts.isIdentifier(row)) return;
       const iterable = unwrap(ts, node.expression);
-      const direct = ts.isIdentifier(iterable) && isTableName(iterable.text);
-      const table = direct ? iterable.text : search(iterable, 'filter');
+      const direct = ts.isIdentifier(iterable);
+      const table = direct ? tableKey(ts, checker, iterable) : search(iterable, 'filter');
       walkBody(node.statement, new Map(bindings).set(row.text, table ? { table, loop: direct ? node : undefined } : undefined));
       return;
     }
@@ -420,8 +459,8 @@ const looksUpTable = (ts: typeof TS, fn: TS.SignatureDeclaration, stateField: st
 };
 
 /** Transition tables, reducer transitions guarded on the state field and `event.type`, and fail-closed findings for non-literal state targets. */
-const scanModule = (ts: typeof TS, sf: TS.SourceFile, file: string, stateField: string): ModuleScan => {
-  const scan: ModuleScan = { tables: new Map(), reducers: [], tableLookups: new Set(), findings: [] };
+const scanModule = (ts: typeof TS, checker: TS.TypeChecker, sf: TS.SourceFile, file: string, stateField: string): ModuleScan => {
+  const scan: ModuleScan = { file, tables: new Map(), reducers: [], tableLookups: new Set(), findings: [] };
   const lineOf = (n: TS.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
   const reducerKeys = new Set<string>();
   const addReducer = (from: string, event: string, to: string, node: TS.Node) => {
@@ -519,7 +558,7 @@ const scanModule = (ts: typeof TS, sf: TS.SourceFile, file: string, stateField: 
     if (ts.isShorthandPropertyAssignment(node) && node.name.text === stateField) dynamic(node, node.name, ctx.tableDriven === true);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && accessName(ts, node.left) === stateField) dynamic(node, node.right, ctx.tableDriven === true);
     if (ts.isFunctionLike(node)) {
-      const inner: Context = { tableDriven: looksUpTable(ts, node, stateField, constStrings, scan.tableLookups) };
+      const inner: Context = { tableDriven: looksUpTable(ts, checker, node, stateField, constStrings, scan.tableLookups) };
       if (ts.isArrowFunction(node) && !ts.isBlock(node.body)) emit(node.body, inner);
       ts.forEachChild(node, (child) => visit(child, inner));
       return;
@@ -641,16 +680,20 @@ export const auditDomainBoundary = (repoRoot: string, harnessRoot: string, opts:
   const domainRoots = dirs.flatMap((d) => (d.abs && existsSync(d.abs) ? [realpathSync(d.abs)] : []));
   const inDomain = (file: string) => domainRoots.some((d) => file === d || file.startsWith(d + sep));
   const findings: Finding[] = [...referentialFindings(validation.graph)];
-  const modules: ModuleScan[] = [];
+  const sources = new Map<string, string>();
   for (const dir of domainRoots)
     for (const file of walk(dir, (p) => SOURCE.test(p))) {
-      const name = rel(root, file);
-      const sf = parseSource(ts, name, readFileSync(file, 'utf8'));
-      findings.push(...purityFindings(ts, sf, name));
-      const scan = scanModule(ts, sf, name, stateField);
-      findings.push(...scan.findings);
-      modules.push(scan);
+      const name = '/' + rel(root, file);
+      sources.set(name, readFileSync(file, 'utf8'));
     }
+  const program = domainProgram(ts, sources);
+  const checker = program.getTypeChecker();
+  const modules = program.getSourceFiles().map(sf => {
+    const name = sf.fileName.slice(1);
+    const scan = scanModule(ts, checker, sf, name, stateField);
+    findings.push(...purityFindings(ts, sf, name), ...scan.findings);
+    return scan;
+  });
   const states = new Set(machines.flatMap((sm) => sm.states));
   if (appAbs && existsSync(appAbs))
     for (const file of walk(appAbs, (p) => SOURCE.test(p))) {
@@ -659,7 +702,7 @@ export const auditDomainBoundary = (repoRoot: string, harnessRoot: string, opts:
       findings.push(...scatteredFindings(ts, parseSource(ts, name, readFileSync(file, 'utf8')), name, stateField, states));
     }
   const lookedUp = new Set(modules.flatMap((m) => [...m.tableLookups]));
-  const executable = (m: ModuleScan): CodeTransition[] => [...m.reducers, ...[...m.tables].filter(([name]) => lookedUp.has(name)).flatMap(([, rows]) => rows)];
+  const executable = (m: ModuleScan): CodeTransition[] => [...m.reducers, ...[...m.tables].filter(([name]) => lookedUp.has(m.file + '::' + name)).flatMap(([, rows]) => rows)];
   const declared = new Map(machines.map((sm) => [sm.id, new Set(sm.transitions.map(tripleKey))]));
   const undocumented: CodeTransition[] = [];
   for (const t of modules.flatMap((m) => [...m.reducers, ...[...m.tables.values()].flat()])) {
