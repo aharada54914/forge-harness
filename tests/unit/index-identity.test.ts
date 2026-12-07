@@ -40,6 +40,8 @@ for (const format of ['sha1', 'sha256']) test(`index-only changes invalidate rec
   git('add', '--', name);
   const staged = digest();
   assert.equal(new Set([untracked, intent, staged]).size, 3);
+  git('config', 'diff.orderFile', 'nonexistent-order-file');
+  assert.equal(digest(), staged, 'local diff ordering must not affect empty staged files');
   for (const flag of ['skip-worktree', 'assume-unchanged']) {
     git('update-index', '--' + flag, '--', name);
     assert.notEqual(digest(), staged, flag);

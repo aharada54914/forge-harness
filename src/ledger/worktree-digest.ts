@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { gitWorktree } from './git-head.ts';
 import { hash, randomUUID } from 'node:crypto';
-import { devNull } from 'node:os';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { EXIT_CODES, ForgeError } from '../contracts.ts';
@@ -195,7 +194,7 @@ function stagedIndexDigest(root: string, indexPath: string) {
     const empty = emptyObjects.find(({blob}) => blob.length === hashLength + 4 && entries.includes(blob));
     if (!empty) return sha256Hex(entries);
     const staged = git('diff', '--cached', '--name-only', '-z', '--no-renames', '--no-ext-diff',
-      '--ignore-submodules=none', '--ita-invisible-in-index', '-O' + devNull, empty.tree, '--');
+      '--ignore-submodules=none', '--ita-invisible-in-index', '-O/dev/null', empty.tree, '--');
     return sha256Hex(sha256Hex(entries) + sha256Hex(staged));
   } catch {
     throw new ForgeError('INVALID_GIT_METADATA', EXIT_CODES.BLOCKED, 'Cannot read staged Git entries');

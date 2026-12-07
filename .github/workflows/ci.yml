@@ -162,7 +162,7 @@ jobs:
           $otherProperties = (Get-ChildItem tests/properties/*.property.test.ts -Exclude input-scope.property.test.ts).FullName
           node --test tests/adversarial/redteam.test.ts tests/unit/dashboard.test.ts tests/unit/hook-dev-commands.test.ts `
             tests/unit/epochs.test.ts tests/unit/packs.test.ts tests/unit/path-order.test.ts tests/unit/schemas.test.ts tests/unit/trail-audit.test.ts `
-            tests/unit/transitions.test.ts tests/properties/input-scope.property.test.ts $otherProperties
+            tests/unit/transitions.test.ts tests/unit/index-identity.test.ts tests/properties/input-scope.property.test.ts $otherProperties
 
       - name: Run scanner and waiver unit tests
         shell: pwsh
