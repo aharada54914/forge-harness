@@ -22,6 +22,8 @@ Drive every change through the `forge` CLI. Never edit `changes/*/state.json`,
 ## 2. Loop contract (Overdrive)
 1. Read the JSON result of `forge overdrive`. `next_command` tells you the single next action.
 2. Ambiguous but measurable choice (`OQ-*`)? Settle it: `forge arena "<question>" --candidates <file.json>`.
+   Unmeasurable spec choice: `forge adr record CHG-NNN ... --provisional ID` and continue (`--irreversible` waits); humans `adr resolve`, you `adr reconcile`; `forge brief CHG-NNN` writes the review guide.
+   `--max-review-wip N` returns `BACKPRESSURE` while N changes await review: work the WFI/hardening lane instead.
 3. Implement only inside the change worktree reported in the result.
 4. Self-check: `forge verify`. On FAIL fix the root cause, then re-run `forge overdrive --resume CHG-NNN`.
 5. Two consecutive failures of the same gate return `PREMISE_ATTACK_REQUIRED`:

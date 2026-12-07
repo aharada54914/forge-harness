@@ -5,6 +5,8 @@ import { canonicalizeJcs, sha256Hex } from '../../src/pure/jcs.ts';
 import os, { tmpdir } from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { copyWorkingInputs } from '../../src/ledger/quality-evidence.ts';
+import { evaluateTransition } from '../../src/pure/transitions.ts';
+import { initChangeLedger, writeStateAtomic } from '../../src/ledger/epoch-store.ts';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
@@ -47,6 +49,40 @@ export function runFixture(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     exit_predicate: { summary: 'Orders pass the acceptance suite', check_commands: ['node --test'] },
     history: [], ...overrides,
   };
+}
+
+export const readyToShip = (root: string, changeId: string): WorkflowRun =>
+  ledgerThrough(root, changeId, ['SCOPING', 'SPEC_APPROVED', 'IMPLEMENTING', 'SELF_CHECKING', 'READY_TO_SHIP']);
+
+export function ledgerThrough(root: string, changeId: string, path: readonly WorkflowRun['state'][]): WorkflowRun {
+  const advance = (run: WorkflowRun, to: WorkflowRun['state']): WorkflowRun => {
+    const receipt = JSON.stringify({ run_id: run.run_id, change_id: changeId, previous_epoch: run.history.length ? run.fencing_token : 0,
+      head_sha: sha, from: run.state, phase: to });
+    const digest = sha256Hex(receipt);
+    put(root, `changes/${changeId}/evidence/${digest}.json`, receipt);
+    return { ...run, state: to, coverage_complete: true,
+      history: [...run.history, { from: run.state, to, timestamp: date, actor: 'kernel', git_sha: sha, evidence_sha256: digest }] };
+  };
+  const start = runFixture({ change_id: changeId, execution_mode: 'governed', risk_tier: 'tier-0' });
+  let run = initChangeLedger(root, advance(start, path[0]));
+  for (const to of path.slice(1)) {
+    run = writeStateAtomic(root, changeId, current => advance(current, to));
+  }
+  return run;
+}
+
+// Place a tier-0 CLI fixture at the approval boundary, before overdrive takes its next step.
+export function approveTierZero(root: string, id: string) {
+  writeStateAtomic(root, id, current => {
+    const head = current.history[0].git_sha;
+    const receipt = JSON.stringify({ run_id: current.run_id, change_id: id, previous_epoch: current.fencing_token,
+      head_sha: head, from: current.state, phase: 'SPEC_APPROVED', gate_receipts: {} });
+    const digest = sha256Hex(receipt);
+    put(root, 'changes/' + id + '/evidence/' + digest + '.json', receipt);
+    const result = evaluateTransition(current, 'SPEC_APPROVED', { actor: 'kernel', gitSha: head, evidenceSha256: digest, issueFreshGrant: true });
+    if (!result.ok) throw new Error(result.reason);
+    return result.next;
+  });
 }
 
 // Receipt validation uses the account database. Give the verifier and its fixture

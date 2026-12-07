@@ -7,8 +7,8 @@ import { excludedWorktreeInput, seatbeltInputMask, toPosix } from '../ledger/wor
 // shell-free process execution with process-tree reaping.
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, createPublicKey, verify } from 'node:crypto';
-import { type Dirent, closeSync, constants, existsSync, fstatSync, openSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { type Dirent, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { canonicalizeJcs, jcsSha256 } from '../pure/jcs.ts';
@@ -161,6 +161,35 @@ export const gitHead = (cwd: string): string | null => {
 // ---------- files ----------
 export const DEFAULT_SKIP: ReadonlySet<string> = new Set(['.git', 'node_modules', '.forge', 'cdk.out', 'dist', '.venv']);
 
+const forbiddenRepoPart = (part: string): boolean => part === '.git' || part.startsWith('.env');
+const repoRelative = (root: string, path: string): string[] | null => {
+  const relPath = relative(root, path);
+  if (relPath === '..' || relPath.startsWith('..' + sep) || isAbsolute(relPath)) return null;
+  const parts = relPath === '' ? [] : relPath.split(sep);
+  return parts.some(forbiddenRepoPart) ? null : parts;
+};
+
+/** Output path inside `root`: every existing component (symlinks included) must resolve inside the repository and never touch `.git` or `.env*`. */
+export const safeRepoOutputPath = (root: string, target: string): string | null => {
+  const base = realpathSync.native(root);
+  const path = resolve(base, target);
+  const parts = repoRelative(base, path);
+  if (parts === null) return null;
+  let existing = base;
+  for (const part of parts) {
+    const next = join(existing, part);
+    let link: boolean;
+    try { link = lstatSync(next).isSymbolicLink(); } catch { break; }
+    if (link) {
+      let real: string;
+      try { real = realpathSync.native(next); } catch { return null; }
+      if (repoRelative(base, real) === null) return null;
+    }
+    existing = next;
+  }
+  return repoRelative(base, realpathSync.native(existing)) === null ? null : path;
+};
+
 export const readText = (path: string): string | null => (existsSync(path) ? readFileSync(path, 'utf8') : null);
 export const readYamlFile = (path: string): unknown => parseYaml(readFileSync(path, 'utf8'));
 export const mtimeMs = (p: string): number => (existsSync(p) ? statSync(p).mtimeMs : 0);
@@ -186,6 +215,7 @@ export const walk = (root: string, accept: (relPath: string) => boolean, skip: R
 
 // ---------- secrets ----------
 const SECRET_PATTERNS: readonly RegExp[] = [
+  /\bsk-(?:live-|test-)?[A-Za-z0-9_-]{16,}/g,
   /(?:AKIA|ASIA)[0-9A-Z]{16}/g,
   /(?<=(?:password|passwd|pwd|secret|token|apikey|api_key|aws_secret_access_key)\s*[=:]\s*)[^\s;'",]+/gi,
   /(?<=Bearer\s+)[A-Za-z0-9._~+/-]+=*/g,

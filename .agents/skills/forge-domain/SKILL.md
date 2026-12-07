@@ -49,6 +49,8 @@ Never hand-edit `meta.status`, `meta.lock_proof` or `meta.approval`.
 - `.mutations` (JSON Lines, >= 3 valid): `{"id","kind","find","replace","expected_violated_invariant"}`.
   KILLED only when the expected invariant breaks; syntax errors are INVALID_MUTANT;
   any SURVIVED mutant means GATE_INSENSITIVE (exit `1`).
+- `--terminal S1,S2` (else `terminal_states`, else TLA `TERMINAL_STATES`) proves `AG EF Terminal`; overflow is `RESOURCE_EXHAUSTED` (exit `2`), never PASS.
+- `forge domain codegen [--check]` writes pure `domain/generated/*.machine.ts` from a locked graph; `forge domain audit-boundary` flags impure domain code, scattered status writes and spec/code transition drift.
 
 ## Exit codes
 `0` pass · `1` validation/review/mutation failure · `2` invalid input, missing tool, governed approval missing.

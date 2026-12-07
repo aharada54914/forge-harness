@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/mini-adr.schema.json",
+  "title": "Forge Mini-ADR ledger",
+  "description": "Non-blocking decision ledger stored at changes/CHG-NNN/assumptions.yaml. A reversible question continues on a provisional choice; a question that crosses an irreversible one-way door is blocked until a human decides.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "change_id",
+    "items"
+  ],
+  "properties": {
+    "schema": {
+      "const": "forge-mini-adr/v1"
+    },
+    "change_id": {
+      "type": "string",
+      "pattern": "^CHG-[0-9]{3,}$"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "option": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "summary"
+      ],
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adr_id",
+        "question",
+        "options",
+        "crosses_irreversible_door",
+        "blast_radius",
+        "status",
+        "created_at"
+      ],
+      "properties": {
+        "adr_id": {
+          "type": "string",
+          "pattern": "^ADR-[0-9]{3,}$"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1
+        },
+        "context": {
+          "type": "string",
+          "minLength": 1
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/option"
+          }
+        },
+        "provisional_choice": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "crosses_irreversible_door": {
+          "type": "boolean"
+        },
+        "blast_radius": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "enum": [
+            "provisional",
+            "accepted",
+            "overridden",
+            "blocked"
+          ]
+        },
+        "human_choice": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "decided_by": {
+          "type": "string"
+        },
+        "decided_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "An irreversible one-way door never continues on a provisional choice.",
+          "if": {
+            "properties": {
+              "crosses_irreversible_door": {
+                "const": true
+              },
+              "status": {
+                "const": "provisional"
+              }
+            },
+            "required": [
+              "crosses_irreversible_door",
+              "status"
+            ]
+          },
+          "then": false
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "provisional"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "provisional_choice"
+            ],
+            "properties": {
+              "provisional_choice": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "accepted",
+                  "overridden"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "human_choice",
+              "decided_by",
+              "decided_at"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "schema": "forge-mini-adr/v1",
+      "change_id": "CHG-007",
+      "items": [
+        {
+          "adr_id": "ADR-001",
+          "question": "処方箋の取消を論理削除と物理削除のどちらにするか",
+          "options": [
+            { "id": "soft", "label": "論理削除", "summary": "VOIDED 状態へ遷移し履歴を保持する" },
+            { "id": "hard", "label": "物理削除", "summary": "行を削除する" }
+          ],
+          "provisional_choice": "soft",
+          "crosses_irreversible_door": false,
+          "blast_radius": ["src/domain/prescription.ts"],
+          "status": "provisional",
+          "created_at": "2026-12-07T00:00:00Z"
+        },
+        {
+          "adr_id": "ADR-002",
+          "question": "既存の調剤履歴テーブルを削除して移行するか",
+          "options": [
+            { "id": "drop", "label": "削除して移行", "summary": "旧テーブルを DROP する" },
+            { "id": "keep", "label": "併存", "summary": "旧テーブルを読み取り専用で残す" }
+          ],
+          "provisional_choice": null,
+          "crosses_irreversible_door": true,
+          "blast_radius": ["db/migrations"],
+          "status": "blocked",
+          "created_at": "2026-12-07T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

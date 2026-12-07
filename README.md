@@ -4,84 +4,102 @@
 
 **Overdrive Autonomous Verification Factory**
 
-「注文数を変えれば合計も変わる」。この目標をテストコマンドと一緒に渡すと、Forge は変更に ID を付け、どの版で何を実行し、誰が評価したかを記録します。
-Claude Code、OpenAI Codex、GitHub Copilot、Google Antigravity（agy）から同じ変更を扱えます。macOS・Linux・Windows のホスト別手順は下のセットアップにあります。
-翌朝、別のホストで同じ変更を開いても、残っている作業と配送済みの版を区別できます。
+Forge Harness v6.0 は、Claude Code・OpenAI Codex・GitHub Copilot・Google Antigravity（`agy`）の 4 つの AI 開発環境で使える自律検証ハーネスです。実装担当の AI（ワーカー）にコードを直させ、別のベンダーの AI に独立レビューさせる自律ループ（`Overdrive`）を回しながら、すべてのテスト実行を OS サンドボックス（macOS Seatbelt / Linux `bwrap`）に閉じ込めます。さらに、わざと仕込んだバグ（ミュータント）でテストの検出力を証明し、着手から PR マージまでの全判断を変更台帳に記録します。
 
 ```sh
 forge overdrive "注文合計に数量を反映する" --check "node --test test/order.test.ts"
 ```
 
-**入口は目標と完了条件、途中の判断は変更台帳、出口は確認済みのマージと監査記録です。**
-著者が修正を作り、ハーネスが受け入れ条件を実行し、独立した評価者が結果を読みます。
-テストが緑になった時点と、利用者に届けるブランチへ変更が入った時点は、台帳で別々に記録します。
+AI エージェントに開発を任せると、テストを緩めて強引に合格させたり、古いコミットのテスト結果を使い回したり、仕様の曖昧な部分を勝手な思い込みで進めてしまう事故が起きます。Forge Harness は「目標と完了条件」を入口で固定し、途中の判断と検証結果を変更台帳（`changes/CHG-NNN/`）に積み上げ、人が確認してマージした事実までを切り分けて記録します。別の AI ホストや翌朝のセッションから同じ変更を開いても、どこまで検証済みで何が未完了なのかを一目で把握できます。
 
 | まず知りたいこと | 読む場所 |
 | --- | --- |
-| 手元の Git プロジェクトで始めたい | [60秒クイックスタート](#quickstart) |
-| どこで止まり、どう再開するか | [Overdrive の進み方](#overdrive) |
-| 自分のホストに組み込みたい | [ホスト別セットアップ](#hosts) |
-| 入力と証跡の結び付きを追いたい | [アーキテクチャ](docs/architecture.md) |
-| 引数、終了コード、スキーマを引きたい | [リファレンス](docs/reference.md) |
+| 手元の Git プロジェクトで試したい | [60秒クイックスタート](#quickstart) |
+| 自律ループがどこで止まり、どう再開するか知りたい | [Overdrive の進み方](#overdrive) |
+| 業務ロジックの純粋化やレビュー負荷対策を知りたい | [Software Factory ループ](#software-factory) |
+| 使っている AI ホストに組み込みたい | [ホスト別セットアップ](#hosts) |
+| ハッシュ検証・台帳復旧・OS 隔離の仕組みを知りたい | [アーキテクチャ](docs/architecture.md) |
+| コマンド・フラグ・終了コード・スキーマを引きたい | [リファレンス](docs/reference.md) |
 
-## 全体像
+## 全体の仕組み
 
-Node.js が TypeScript を直接実行し、POSIX では C11 の `forge-fast` がホストイベントをウォームデーモンに渡します。
-導入時のトランスパイルは不要です。JS/TS のコメント検査は npm パッケージ `typescript` を実行時に読み込むため、チェックアウトで `npm ci` を実行します。 [依存宣言](package.json)・[字句解析器](src/security/anti-alibi.ts)
+Forge Harness は、Node.js で TypeScript を直接実行します。導入時のビルドやトランスパイルは不要です。POSIX 環境（macOS / Linux）では C11 で書かれた軽量クライアント `forge-fast` がフックイベントを常駐デーモン（Warm Kernel Daemon）へ中継し、繰り返し検査の起動コストを抑えます。JS/TS のコメント検査は npm パッケージ `typescript` を実行時に読み込むため、初回のみチェックアウト先で `npm ci` を実行します。[依存宣言](package.json)・[コメント検査の実装](src/security/anti-alibi.ts)
 
 ```mermaid
 flowchart TD
-    goal["利用者の目標と Exit Predicate"]
-    hosts["4 ホストのアダプター .claude / .codex / .github / .agents"]
-    hook["Layer 1 · PreToolUse · C11 forge-fast または Node"]
-    kernel["Warm Kernel Daemon · Unix peer UID / Win32 DACL pipe"]
+    goal["目標と Exit Predicate (完了条件となるテストや数値目標)"]
+    hosts["4 ホスト用アダプター (.claude / .codex / .github / .agents)"]
+    hook["PreToolUse フック (C11 forge-fast または Node)"]
+    kernel["Warm Kernel Daemon (Unix peer UID / Win32 DACL pipe)"]
     cli["forge CLI"]
     ledger["Overdrive 状態機械と fenced epoch 台帳"]
-    packs["ドメイン契約 DDD / SQL / Cloud"]
-    sandbox["隔離実行 Seatbelt と親 broker / Linux bwrap"]
-    evidence["変異をすべて検出したゲートと独立評価"]
-    ready["READY_TO_SHIP"]
-    shipped["DELIVERED"]
-    views["読み取り専用の 7 ビュー"]
+    packs["ドメイン契約パック (DDD / SQL / Cloud)"]
+    sandbox["OS サンドボックス (macOS Seatbelt と親 broker / Linux bwrap)"]
+    evidence["ミュータント検証済みゲートと別ベンダー AI の独立レビュー"]
+    ready["READY_TO_SHIP (マージ待ち)"]
+    shipped["DELIVERED (マージ・監査完了)"]
+    views["読み取り専用の 7 ビュー (ダッシュボード)"]
+
     goal --> hosts --> hook --> kernel
     goal --> cli --> ledger
-    kernel -->|"検査 RPC"| evidence
+    kernel -->|"ツール実行前の検査 RPC"| evidence
     ledger --> packs --> sandbox --> evidence
-    evidence --> ready -->|"マージと監査を確認"| shipped
+    evidence --> ready -->|"人の承認とマージ確認"| shipped
     ledger --> views
     shipped --> views
 ```
 
-フックはツール実行前に呼ばれます。デーモンは繰り返し検査の起動コストを減らし、CLI は台帳の遷移を担当します。
-すべての CLI 操作がデーモンを経由するわけではありません。サブミリ秒は軽量経路の設計目標です。保存された計測ではクライアント起動込みの native ping 中央値は 1.83 ms です。
+この図は上から下へ、1 つの変更が完了するまでの流れを示しています。左側のルートでは、AI ホストがツールを呼び出す直前に `PreToolUse` フックと常駐デーモンが危険なコマンドや境界違反を止めます。右側のルートでは、`forge CLI` が変更台帳（`fenced epoch`：古いプロセスによる上書きを防ぐ通し番号付きの記録）を進め、OS サンドボックスでのテストと別ベンダー AI のレビューが揃った時点で `READY_TO_SHIP` へ進みます。
 
-### sdd-forge・pstack から何を引き継いだか
+### sdd-forge・pstack との違い
 
-比較の対象は `sdd-forge`、Cursor 向け上流 pstack と多ホスト移植版 `pstack-claude` です。
-速度を実測した組み合わせは Forge と sdd-forge です。各セルはここで比較した機能・資料の範囲を表します。 [設計時の比較](docs/spec/specs/09-sdd-forge-diff-and-nfr.md)・[測定条件](benchmarks/latest-report.json)
+Forge Harness v6.0 は、`sdd-forge` の仕様駆動の規律と、`pstack` の実践的なプレイブックを取り込み、実行速度と安全性の境界を強化しています。速度比較は同一の Orders サンプルを使い、Forge Harness と `sdd-forge` の実測値を並べています。[設計時の比較](docs/spec/specs/09-sdd-forge-diff-and-nfr.md)・[ベンチマーク生データ](benchmarks/latest-report.json)
 
 | 観点 | sdd-forge | pstack | Forge Harness v6.0 |
 | --- | --- | --- | --- |
-| 作業の入口 | 仕様、タスク、品質ゲート | モードと用途別プレイブック | 目標＋実行可能な完了条件 |
-| 同じ入力の差分 QA | Orders 基準値 828.40 ms | このベンチの対象外 | 7.59 ms、109.12 倍 |
-| ホストのツール名 | ホスト別の配布設定 | 上流は対応表、移植版は生成時置換 | 生成時に刻印し、実行時の名前翻訳は 0 回 |
-| OS 隔離 | 比較ランは本番 CLI のフックを起動 | 各ホストの実行環境を利用 | Seatbelt / bwrap、入れ子の broker が祖先の制約を継承 |
-| 状態の正本 | 仕様・タスク単位の成果物 | プレイブックごとの作業記録 | `linkSync` で確定した epoch と `prev_epoch_sha256` |
-| 言い訳・未承認の抑制 | 品質監査 | `comment-sicko` のレビュー | JS/TS、Python、Go、Rust、PowerShell、SQL などの字句検査＋基点の CODEOWNERS に結び付いた署名済み免除 |
-| 評価者の独立性 | 実装とゲートの役割分離 | 別セッション・複数モデルのレビュー | anthropic / google / openai を識別し、著者との独立性を評価 |
-| 検証手法 | タスクと受入基準に沿った検証 | 変異での感度確認や形式検証のスキル | カーネルの TLA+ 8 モデル、縮小付きプロパティ 53 件 |
+| 作業の入口 | 仕様、タスク、品質ゲート | モードと用途別プレイブック | 目標と実行可能な完了条件（`Exit Predicate`） |
+| 同一入力の差分 QA 速度 | 828.40 ms（Orders 基準値） | ベンチ対象外 | 7.59 ms（109.12 倍高速） |
+| ホストごとのツール名 | ホスト別に個別設定 | 対応表または生成時置換 | 設定ファイルの生成時に書き込むため、実行時の変換は不要 |
+| OS 隔離 | 本番 CLI のフックを起動 | 各ホストの実行環境に依存 | macOS Seatbelt / Linux `bwrap`。入れ子の子プロセスも親の制限を継承 |
+| 状態の正本 | 仕様・タスク単位の成果物 | プレイブックごとの記録 | `linkSync` で確定したエポック記録と 1 つ前の記録ハッシュの連鎖 |
+| 言い訳コメント・未承認の抑制 | 品質監査で検出 | `comment-sicko` レビュー | JS/TS・Python・Go・Rust・PowerShell・SQL の字句検査＋基点 `CODEOWNERS` に紐付く署名付き免除 |
+| レビューの独立性 | 実装とゲートの役割分離 | 別セッション・複数モデル | `anthropic` / `google` / `openai` の系統を判別し、実装担当との独立性を機械判定 |
+| 検証の厚み | 受入基準に沿ったテスト | 変異テストや形式検証スキル | カーネルの TLA+ 8 モデル、縮小付きプロパティテスト 68 件 |
+
+<a id="software-factory"></a>
+
+## Software Factory ループ（業務ロジックの純粋化とレビュー負荷の制御）
+
+AI エージェントが大量の PR を高速に生成できるようになると、2 つの新しい問題が起きます。1 つ目は、状態遷移のロジックが画面・API・SQL に散らばり、仕様とコードの食い違いを人間が追えなくなる問題です。2 つ目は、仕様の細かな確認のたびに作業が止まったり、未レビューの PR が山積みになって人間の判断力が追いつかなくなる問題です。
+
+Forge Harness v6.0 は、この 2 つの問題を次のループで解決します。
+
+```mermaid
+flowchart LR
+    yaml["domain/domain.yaml (業務状態の正本)"]
+    sc["forge domain statechart (AG EF Terminal 到達性検証)"]
+    cg["forge domain codegen (純粋 Reducer と判別共用体を生成)"]
+    ab["forge domain audit-boundary (I/O 混入と未定義遷移を AST 検出)"]
+    adr["assumptions.yaml (Mini-ADR で仮決定し自律継続)"]
+    wip["maxReviewWip (未レビュー PR の上限で流量制御)"]
+    brief["forge brief (図解付き PR ガイドを生成)"]
+
+    yaml --> sc --> cg --> ab
+    ab --> adr --> wip --> brief
+```
+
+左側から順に見てください。まず `domain/domain.yaml` に業務の状態と遷移を書き、`forge domain statechart` で `AG EF Terminal` を検査します。途中離脱を含むどの到達可能状態からでも、少なくとも 1 つの終了状態へ進む経路が残っているかを調べます。終了状態に進めない行き止まりを検出できますが、無限ループに入らないことまでは保証しません。次に `forge domain codegen` で副作用のない純粋関数（Reducer）を生成し、`forge domain audit-boundary` が TypeScript の構文木（AST）を走査して、純粋領域への DB・HTTP 呼び出しの混入や、定義ファイルにない勝手な状態変更を弾きます。
+
+右側は人間の認知負荷を守る仕組みです。仕様に曖昧な点が見つかっても、取り返しがつく判断なら `assumptions.yaml`（Mini-ADR）に仮決定と代替案を記録して実装を止めずに進め、取り返しがつかない判断（データ削除や課金仕様など）だけを人間へ止めます。また、`forge-manifest.json` の `execution.maxReviewWip` で未レビューの PR 数を制限してレビュー待ちの渋滞を防ぎ、最後に `forge brief` が変更の意図・影響範囲・仮決定一覧を 1 ページにまとめた PR ガイドを出力します。
 
 <a id="quickstart"></a>
 
 ## 60秒クイックスタート
 
-最初の目標は、対象プロジェクトにフックを生成し、隔離診断と最初の変更記録を確認することです。
-初回のパッケージ取得、ホストの信頼承認、独立レビューの所要時間は環境によります。
+ここでは、手元の Git プロジェクトに Forge Harness のフックを入れ、隔離環境の診断と最初の変更登録を行う手順を示します。
 
-**1. ハーネスのチェックアウトで CLI を用意します。**
-対応する Node は 24 系の 24.22.3 以降、26 系の 26.13.1 以降、または 28 以降です。
-Linux のカーネル隔離には、`--bind-fd` / `--ro-bind-fd` を備えた bubblewrap 0.10.0 以降（Ubuntu 24.04 の 0.9.0-1ubuntu0.1 以降など、両オプションをバックポートした配布版を含む）、非特権ユーザー名前空間、seccomp が必要です。
-以下は POSIX シェルの例です。
+**1. Forge Harness のリポジトリで CLI を準備します。**
+対応する Node.js は 24 系（24.22.3 以降）、26 系（26.13.1 以降）、または 28 以降です。Linux で OS 隔離を使うには、`--bind-fd` と `--ro-bind-fd` に対応した `bubblewrap` 0.10.0 以降（Ubuntu 24.04 の `0.9.0-1ubuntu0.1` 以降などバックポート版を含む）、非特権ユーザー名前空間、seccomp が必要です。
 
 ```sh
 npm ci
@@ -90,9 +108,8 @@ forge() { node "$FORGE_BIN" "$@"; }
 forge --version
 ```
 
-**2. 初回コミットがある対象プロジェクトで初期化します。**
-下の例のテスト、対応する `.mutations`、利用するホストの CLI はプロジェクト側で用意します。
-Orders の入力例には受け入れテストと変異カタログが揃っています。 [Orders fixture](examples/pilot-trial/run-pilot.ts)
+**2. 初回コミット済みの対象プロジェクトを初期化し、環境を診断します。**
+テストコードとミュータント定義（`.mutations`）はプロジェクト側で用意します。すぐ試したい場合は、テストとミュータントが揃った Orders サンプルを参照してください。[Orders サンプル](examples/pilot-trial/run-pilot.ts)
 
 ```sh
 cd /path/to/project
@@ -101,32 +118,28 @@ forge doctor --json
 forge doctor --isolation-preflight --json
 ```
 
-`doctor` の `activeHookLauncher` は `native-c` または `node-esm` です。
-`doctor --isolation-preflight` の `ok` と `issues` を確認します。自律実行では、さらに OS の書き込み拒否プローブが必須です。Codex が信頼確認を求めたら、対象プロジェクトの `/hooks` で実体を確認して承認します。
+`forge doctor --json` の `activeHookLauncher` が `native-c` または `node-esm` であることを確認します。`forge doctor --isolation-preflight --json` で `ok` が `true` で、`issues` が空なら隔離環境は正常です。OpenAI Codex を使う場合、初回に信頼確認を求められたら対象プロジェクトの `/hooks` で中身を確認して承認します。
 
-**3. 対象と条件を登録します。** 新規の対象では未使用の変更 ID を選びます。
+**3. 目標と完了条件（`Exit Predicate`）を登録します。**
+未使用の変更 ID（例：`CHG-001`）を指定します。
 
 ```sh
 forge overdrive "注文合計に数量を反映する" --change CHG-001 \
   --check "node --test test/order.test.ts"
 ```
 
-既定は `tier-1` です。仕様レビューが未提出なら `SPEC_EVALUATING` で証跡を要求します。
-ホストの著者と評価者が作業を分担し、同じ `CHG-001` を再開します。CLI はこの一回の呼び出しだけでコードやレビューを作成しません。
+既定のリスク段階は `tier-1` です。仕様レビューがまだ提出されていないため、コマンドは `SPEC_EVALUATING` の状態で一時停止し、仕様レビューの証跡を要求します。`forge overdrive` 自体はコードの書き換えやレビュー生成を行わず、実装担当 AI とレビュー担当 AI の作業を台帳で管理します。
 
 ```sh
 forge eval --phase spec --change CHG-001 --print-inputs
 forge status --json
 ```
 
-### 注文金額の変更を最後まで追う
+### 注文金額の修正を最後まで通す流れ
 
-パイロットでは、単価だけを足す候補と数量を掛ける候補を同じテストで比較しました。
-最初の候補は失敗し、修正候補 `extend-line-price` が合格しました。次はその手順を自分のプロジェクトに当てはめる例です。
-`candidates.json` は候補と検査コマンド、`findings.json` は再現に使う既存テストを指定する入力です。書式は [実験コマンド](docs/reference.md#experiments) にあります。
+パイロット検証では、「単価だけを足す案」と「単価に数量を掛ける案」を同じテストで比較し、修正案 `extend-line-price` を採用しました。自分のプロジェクトで同じ流れを回す手順は次のとおりです。`candidates.json` と `findings.json` の書式は [実験コマンド](docs/reference.md#experiments) にあります。
 
-仕様を評価してから実装を始めます。次の例は Gemini が著者、ログイン済み Codex が評価者です。
-`--allow-model-cli` で外部モデル CLI を使い、`--review-file` で受け入れテストを追加で渡します。
+まず仕様レビューを通してから、候補の比較（`arena`）とバグ再現の確認（`interrogate`）を実行します。下の例は Gemini が実装担当、ログイン済み Codex がレビュー担当です。`--allow-model-cli` で外部モデル CLI を使い、`--review-file` で受入テストを追加で渡します。
 
 ```sh
 forge eval --phase spec --change CHG-001 --author-model gemini-4-neon-high --allow-model-cli --review-file test/order.test.ts
@@ -135,7 +148,7 @@ forge arena "数量を含む価格計算はどちらか" --candidates candidates
 forge interrogate --findings findings.json --change CHG-001
 ```
 
-`IMPLEMENTING` で選んだ修正を著者が適用し、機能ブランチにコミットします。修正前に欠陥が再現すれば `interrogate` は 1 を返します。コミット後の最初の再開は古い grant を検出して `BLOCKED` になります。新しい版に対して次の順に証跡を取ります。
+実装担当 AI が `IMPLEMENTING` 状態で修正を適用し、機能ブランチにコミットします。修正前にバグが再現すれば `interrogate` は終了コード `1` を返します。コミット後に `overdrive --resume` を呼ぶと、許可証（`autonomy_grant`）が古いコミットに紐付いているため `BLOCKED` になります。新しいコミットに対して次の順で検証とレビューを取り直します。
 
 ```sh
 forge overdrive --resume CHG-001
@@ -148,53 +161,54 @@ forge reconcile --prepare --change CHG-001
 forge overdrive --resume CHG-001
 ```
 
-`ketchup` は決定台帳を、証跡・実装セッションの記録・独立監査と照合します。
-監査に必要な記録が揃った段階で実行し、最後に 7 ビューを開きます。
+最後に `forge brief` で PR ガイドを作り、`forge ketchup` で判断記録と実装ログの整合性を監査し、`forge dashboard --serve` で 7 ビューを確認します。
 
 ```sh
+forge brief CHG-001
 forge ketchup CHG-001 --transcript implementation.jsonl --reviewer-model gpt-6.2-sol
 forge dashboard --serve
 ```
 
-パイロットは Claude の利用上限に達した後、Gemini が著者、Codex Sol が仕様とゲートの評価者になりました。
-2 親マージを確認して `DELIVERED`、最終の `ketchup` は決定 10/10 行を `VERIFIED` と記録しました。 [パイロットの実行記録](reports/pilot-trial-report.json)
+パイロット検証では Claude の利用上限に達した後、Gemini が実装担当、Codex Sol が仕様とゲートのレビュー担当を務めました。2 親マージを確認して `DELIVERED` に到達し、最終の `ketchup` で判断記録 10/10 行すべてが `VERIFIED` となりました。[パイロットの実行記録](reports/pilot-trial-report.json)
 
 <a id="overdrive"></a>
 
-## Overdrive の進み方
+## Overdrive の進み方（15 状態のライフサイクル）
+
+Overdrive は「取り返しがつく作業は自動で進め、取り返しがつかない境界や同じ失敗の繰り返しだけで止める」状態機械です。
 
 ```mermaid
 stateDiagram-v2
     [*] --> INIT
     INIT --> SCOPING
     SCOPING --> SPEC_EVALUATING
-    SPEC_EVALUATING --> SPEC_APPROVED : 仕様の証跡
-    SCOPING --> SPEC_APPROVED : tier-0
+    SPEC_EVALUATING --> SPEC_APPROVED : "仕様レビュー合格"
+    SCOPING --> SPEC_APPROVED : "tier-0 (低リスクは省略)"
     SPEC_APPROVED --> IMPLEMENTING
     IMPLEMENTING --> SELF_CHECKING
-    SELF_CHECKING --> EVALUATING : verify
-    SELF_CHECKING --> READY_TO_SHIP : tier-0
-    EVALUATING --> READY_TO_SHIP : ゲートと再現結果
-    READY_TO_SHIP --> DELIVERED : マージと監査
+    SELF_CHECKING --> EVALUATING : "verify 合格"
+    SELF_CHECKING --> READY_TO_SHIP : "tier-0"
+    EVALUATING --> READY_TO_SHIP : "ゲート評価と再現検証が合格"
+    READY_TO_SHIP --> DELIVERED : "人の承認とマージ確認"
     DELIVERED --> [*]
-    INIT --> HOTFIX_EXPEDITED : hotfix
+
+    INIT --> HOTFIX_EXPEDITED : "緊急 hotfix (tier-2)"
     HOTFIX_EXPEDITED --> RECONCILING
-    RECONCILING --> RECONCILED : 事後検証
+    RECONCILING --> RECONCILED : "事後検証の完了"
     RECONCILED --> [*]
-    SELF_CHECKING --> BLOCKED : PREMISE_ATTACK_REQUIRED
-    IMPLEMENTING --> BLOCKED : IRREVERSIBLE_BOUNDARY_PAUSE
-    BLOCKED --> SCOPING : 仕様承認前
-    BLOCKED --> SELF_CHECKING : unblock と再検証
-    BLOCKED --> RECONCILING : hotfix 再検証
+
+    SELF_CHECKING --> BLOCKED : "PREMISE_ATTACK_REQUIRED (同一ゲート2回失敗)"
+    IMPLEMENTING --> BLOCKED : "IRREVERSIBLE_BOUNDARY_PAUSE (不可逆な操作)"
+    BLOCKED --> SCOPING : "仕様承認前に解除"
+    BLOCKED --> SELF_CHECKING : "unblock と再検証"
+    BLOCKED --> RECONCILING : "hotfix の再検証"
 ```
 
-図は主要経路を示します。状態機械には副作用の結果が判定できない `UNKNOWN` と失敗の `FAILED` もあります。
-ホットフィックスは `tier-2` で `HOTFIX_EXPEDITED` に入り、事後検証を `RECONCILED` で閉じます。 [全15状態の遷移表](src/pure/transitions.ts)
+図の上から下へ流れるのが通常の開発ルートです。`INIT` から `EVALUATING` までのうち、可逆なテスト実行やコード修正は自律的に進みます。一方、共有ブランチへのマージや本番クラウド適用などの不可逆な操作（`IRREVERSIBLE_BOUNDARY_PAUSE`）、または同じゲートで 2 回続けて失敗したとき（`PREMISE_ATTACK_REQUIRED`）は `BLOCKED` に入って停止します。図に載せていない状態として、外部への副作用が起きたか判定できない `UNKNOWN` と、修復不能な失敗の `FAILED` を含め、全 15 状態で管理します。[全 15 状態の遷移表](src/pure/transitions.ts)
 
-### 同じゲートで2回失敗したら
+### 同じゲートで 2 回失敗したときの解除手順
 
-`state.json` の実行に対応する `last_failed_gate_id` を診断に使います（実行時フィールドは epoch から復元されます）。
-次はゲートを `order-pricing` とする例です。`--probe` には、その前提の真偽を区別できるプロジェクト内のコマンドを指定します。
+同じテストゲートで 2 回連続して失敗した場合、同じ前提のままパッチを当て続けても堂々巡りになります。Forge Harness は `PREMISE_ATTACK_REQUIRED` で停止し、`forge diagnose --attack-premise` で「何を前提にしていたのか」を検証用コマンド（`--probe`）で確かめることを要求します。
 
 ```sh
 forge diagnose "数量の扱いが期待と違う" --attack-premise --change CHG-001 \
@@ -204,99 +218,86 @@ forge unblock CHG-001 --reverify
 forge overdrive --resume CHG-001
 ```
 
-実行したプローブの結果が `premise_checks` に入り、対象ゲートの連続失敗を解除できます。
-`BLOCKED` に入ると grant は失効します。`unblock` は隔離と完了条件を検査し、承認前は `SCOPING`、承認済みの通常変更は `SELF_CHECKING` に戻します。
+プローブの実行結果が台帳の `premise_checks` に記録されると、連続失敗のブロックを解除できます。`BLOCKED` に入ると既存の許可証（`autonomy_grant`）は失効するため、`forge unblock --reverify` が隔離環境と完了条件を再確認し、仕様承認前なら `SCOPING`、承認済みの通常変更なら `SELF_CHECKING` へ戻します。
 
-### 不可逆な操作と配送
+### 不可逆な操作とマージ後の完了記録
 
-共有ブランチの履歴書き換え、クラウドの適用、隔離外 DB への書き込みなどでは、自律実行の権限に境界があります。
-`--irreversible` で宣言した境界は `IRREVERSIBLE_BOUNDARY_PAUSE` を返します。配送準備済みなら `READY_TO_SHIP` を保持します。
+共有ブランチへのマージ、クラウド環境への適用、サンドボックス外の DB への書き込みは、`--irreversible` 境界として一時停止します。準備が整っていれば状態は `READY_TO_SHIP` のまま保たれます。
 
 ```sh
 forge ship --change CHG-001 --dry-run
 forge overdrive --resume CHG-001 --merged-sha "$(git rev-parse main)" --target-branch main
 ```
 
-`ship` の通常実行は既存 PR を確認し、必要なら `gh` で PR を作成します。
-人が承認したマージ後、対象ブランチの履歴・検証済みツリー・監査証跡が揃うと配送を記録します。
-`--merged-sha` で指定したコミットも配送検証を通ります。 [配送判定](src/overdrive/engine.ts)
+`forge ship` は既存の PR を確認し、なければ `gh` コマンドで PR を作成します。人間がレビューしてマージした後、対象ブランチの履歴・検証済みファイルツリー・監査証跡が一致すると、状態が `DELIVERED` に確定します。[配送判定の実装](src/overdrive/engine.ts)
 
-## 台帳と証跡を読む
+## 変更台帳と証跡のデータ構造
+
+Forge Harness は、1 つの変更にまつわる目標・状態・判断・検証結果をすべて対象リポジトリの `changes/CHG-NNN/` 以下に保存します。
 
 ```mermaid
 erDiagram
-    CHANGE_REQUEST ||--|| EXIT_PREDICATE : declares
-    CHANGE_REQUEST ||--|| WORKFLOW_STATE : tracks
-    WORKFLOW_STATE ||--o{ EPOCH_RECORD : projects
-    WORKFLOW_STATE ||--o| AUTONOMY_GRANT : holds
-    WORKFLOW_STATE ||--o{ QUALITY_RECEIPT : consumes
-    WORKFLOW_STATE ||--o{ DECISION_ENTRY : explains
-    GATE_CALIBRATION ||--o{ QUALITY_RECEIPT : qualifies
-    WAIVER_RECORD }o--|| PR_ATTESTATION : requires
-    QUALITY_RECEIPT }o..o{ WAIVER_RECORD : checks
-    CHANGE_REQUEST }o..o{ DOMAIN_GRAPH : references
-    CHANGE_REQUEST }o..o{ SQL_CONTRACT : references
-    CHANGE_REQUEST }o..o{ CLOUD_RECEIPT : references
+    CHANGE_REQUEST ||--|| WORKFLOW_RUN : "1変更につき実行を管理"
+    WORKFLOW_RUN ||--o{ EPOCH : "確定した状態を通し番号で連鎖"
+    WORKFLOW_RUN ||--o{ MINI_ADR : "仮決定と人間判断を記録"
+    WORKFLOW_RUN ||--o{ VERIFY_RECEIPT : "テストとレビューの証跡を保持"
+    WORKFLOW_RUN ||--o| PR_BRIEF : "人間向け PR ガイドを生成"
+    CHANGE_REQUEST }o..o{ DOMAIN_GRAPH : "業務モデルを参照"
+
     CHANGE_REQUEST {
-        string change_id PK "change.yaml"
+        string change_id PK "change.yaml の変更 ID"
+        string exit_predicate "exit-predicate.json の完了条件"
+        string risk_tier "tier-0 / tier-1 / tier-2"
     }
-    EXIT_PREDICATE {
-        string summary "exit-predicate.json"
+    WORKFLOW_RUN {
+        string run_id PK "state.json の実行 ID"
+        string state "現在の 15 状態"
+        string head_sha "許可証に紐付く Git コミット"
     }
-    WORKFLOW_STATE {
-        string run_id "state.json"
+    EPOCH {
+        int fencing_token "古いプロセスの上書きを防ぐ通し番号"
+        string prev_epoch_sha256 "1つ前のエポック記録全体の JCS ハッシュ"
     }
-    EPOCH_RECORD {
-        string prev_epoch_sha256 "先行レコードの JCS SHA-256"
+    MINI_ADR {
+        string adr_id PK "assumptions.yaml の仮決定 ID"
+        string provisional_choice "AI が選んで続行した仮決定"
+        string human_choice "人間が承認または覆した最終判断"
+        string status "provisional / accepted / overridden / blocked"
     }
-    AUTONOMY_GRANT {
-        string head_sha "権限を発行した版"
-    }
-    QUALITY_RECEIPT {
-        string evidence_sha256 "証跡本文のダイジェスト"
-    }
-    GATE_CALIBRATION {
-        string mutations_sha256 "変異カタログの指紋"
-    }
-    DECISION_ENTRY {
-        string run_id "decisions.tsv"
-    }
-    WAIVER_RECORD {
-        string snippet_sha256 "免除の対象行"
-    }
-    PR_ATTESTATION {
-        string codeowners_sha256 "基点の所有者定義"
+    VERIFY_RECEIPT {
+        string worktree_digest "検証開始時のファイル内容ハッシュ"
+        string mutations_sha256 "ミュータント定義のハッシュ"
+        string evaluator_family "レビュー AI のベンダー系統"
     }
     DOMAIN_GRAPH {
-        string content_sha256 "lock_proof 内の指紋"
+        string lock_proof_sha256 "domain.yaml 固定時のハッシュ"
+        string terminal_states "終了状態の一覧"
     }
-    SQL_CONTRACT {
-        string target_product "対象製品"
-    }
-    CLOUD_RECEIPT {
-        string preview_sha256 "承認した計画"
+    PR_BRIEF {
+        string change_id "対象の変更 ID"
+        string path "changes/CHG-NNN/brief.md"
     }
 ```
 
-線はファイル間の論理関係です。ドメイン契約は変更内容に応じて参照します。
-ファイルバイトの SHA-256、構造化データを RFC 8785 JCS で正規化した SHA-256、Git コミット ID は用途が異なります。 [フィールド別の対応表](docs/architecture.md#digests)
+この ER 図は、変更台帳を構成するファイル同士の繋がりを表しています。中心にある `WORKFLOW_RUN`（`state.json`）は、改ざん防止の連鎖を持つ `EPOCH`（`.epochs/epoch-*.json`）から毎回復元できます。ファイル内容にはバイト列の SHA-256、JSON データには JCS（キー順や空白を揃えて同じ内容なら必ず同じハッシュ値になる RFC 8785 正規化方式）の SHA-256、Git の履歴にはコミット ID を使い分けます。[ハッシュ紐付けの詳細](docs/architecture.md#digests)
 
-| 読みたいもの | 対象プロジェクトからのパス |
+| 確認したい内容 | 対象プロジェクト内のパス |
 | --- | --- |
-| 目的、影響、ロールバック | `changes/CHG-NNN/change.yaml` |
-| 実行する受入コマンド、比較式 | `changes/CHG-NNN/exit-predicate.json` |
-| 確定した状態と直前の版 | `changes/CHG-NNN/.epochs/epoch-<20桁>.json` |
-| 現在の状態の投影 | `changes/CHG-NNN/state.json` |
-| 判断理由と実行 ID | `changes/CHG-NNN/decisions.tsv` |
-| 仕様、実装、敵対的検証、統合準備 | `changes/CHG-NNN/evidence/` 内の `eval-spec.json`、`verify.json`、`eval-gate.json`、`interrogate.json`、`reconcile-prepare.json` |
-| 校正した変異と実行環境 | `.mutations` と `.forge/evidence/gate-calibration.json` |
+| 変更の目的、影響範囲、ロールバック手順 | `changes/CHG-NNN/change.yaml` |
+| 完了条件となるテストコマンドや数値目標 | `changes/CHG-NNN/exit-predicate.json` |
+| 確定した状態と 1 つ前のエポック記録への連鎖 | `changes/CHG-NNN/.epochs/epoch-<20桁>.json` |
+| 現在の状態のサマリー（エポックから投影） | `changes/CHG-NNN/state.json` |
+| 判断理由と実行 ID の一覧 | `changes/CHG-NNN/decisions.tsv` |
+| 仕様の仮決定と人間による解決記録（Mini-ADR） | `changes/CHG-NNN/assumptions.yaml` |
+| 仕様・テスト・ゲート・再現検証・統合準備の証跡 | `changes/CHG-NNN/evidence/` 内の各 JSON |
+| 人間レビュー用の図解付き PR ガイド | `changes/CHG-NNN/brief.md` |
+| ミュータント定義とゲート校正の結果 | `.mutations` と `.forge/evidence/gate-calibration.json` |
 
 <a id="hosts"></a>
 
 ## ホスト別セットアップ
 
-`init` と `manifest sync` はプロジェクトにアダプターを生成します。`plugin install` はホスト CLI にプラグインを登録します。
-必要なホストだけを `--only` で選べます。`--dry-run` は呼び出し予定を返し、`--stage-only` はホスト登録の手前まで進めます。
+`forge init` と `forge manifest sync` は、対象プロジェクトに 4 ホスト分の設定ファイルを生成します。`forge plugin install` は、各ホスト CLI に Forge プラグインを登録します。使いたいホストだけ `--only` で絞り込めます。`--dry-run` で実行予定を確認し、`--stage-only` で登録直前のファイル生成だけを試せます。
 
 ```sh
 forge plugin install --only claude,codex,copilot,agy --dry-run
@@ -311,9 +312,7 @@ forge plugin install --only claude
 forge manifest sync --check
 ```
 
-Forge は `claude plugin marketplace add` と `claude plugin install` を呼びます。
-プロジェクト側のフックは `.claude/settings.json`、役割は `.claude/agents/`、スキルは `.claude/skills/` にあります。
-実行予定のツールが対象 matcher に入ると、PreToolUse が許可・拒否を返します。
+内部では `claude plugin marketplace add` と `claude plugin install` を呼び出します。プロジェクト側には `.claude/settings.json`（フック）、`.claude/agents/`（役割定義）、`.claude/skills/`（スキル）が生成されます。対象ツールが呼ばれる直前に `PreToolUse` フックが動き、許可または拒否を返します。
 
 </details>
 
@@ -324,9 +323,7 @@ forge plugin install --only codex
 forge doctor --isolation-preflight --json
 ```
 
-登録先は `.codex/hooks.json` と `.codex/agents/*.toml` です。
-対象プロジェクトで `/hooks` を開き、生成されたランチャーと引数を確認して信頼を承認します。
-ランチャーを再生成した後も同じ診断で確認できます。パイロットの `codex_trusted_hook` に信頼したハッシュが残ります。
+設定は `.codex/hooks.json` と `.codex/agents/*.toml` に生成されます。初回は対象プロジェクトで `/hooks` を開き、生成されたランチャーと引数を確認して信頼を承認してください。ランチャーを再生成したあとも `forge doctor --isolation-preflight --json` で異常がないか確認できます。
 
 </details>
 
@@ -337,8 +334,7 @@ forge plugin install --only copilot
 forge manifest sync --check
 ```
 
-インストーラーが呼ぶのは `copilot` CLI です。リポジトリには `.github/hooks/forge-hooks.json`、`.github/agents/*.agent.md`、`.github/copilot-instructions.md` を生成します。
-VS Code や Cloud Agent のようにホスト機能が異なる環境では、その環境内でフック登録と書き込み拒否を確認します。Cloud Agent 側にローカルのバイナリパスや信頼設定は引き継がれません。
+インストーラーは `copilot` CLI を呼び出します。リポジトリには `.github/hooks/forge-hooks.json`、`.github/agents/*.agent.md`、`.github/copilot-instructions.md` を生成します。VS Code や Cloud Agent のようにローカル CLI と実行環境が異なる場合は、その環境内でフック登録と書き込み拒否が効いているかを確認してください。Cloud Agent にはローカルのバイナリパスや信頼設定は引き継がれません。
 
 </details>
 
@@ -349,9 +345,19 @@ forge plugin install --only agy
 forge doctor --isolation-preflight
 ```
 
-`agy plugin install` がホスト用バンドルを登録します。プロジェクトでは `.agents/hooks.json` と `.agents/agents/` を参照します。
-拒否でもプロセス終了コードは 0 です。ホストが標準出力の ASCII JSON の `decision` を読みます。
-理由を含むフレームは改行込みで最大 512 バイトです。 [フックの応答形式](src/security/hook-guard.ts)
+`agy plugin install` でホスト用バンドルを登録します。プロジェクト側では `.agents/hooks.json` と `.agents/agents/` を使います。Antigravity のフックは拒否時でもプロセス終了コード `0` を返し、標準出力の ASCII JSON（改行込みで最大 512 バイト）の `decision` フィールドで拒否を伝えます。[フック応答の実装](src/security/hook-guard.ts)
+
+</details>
+
+<details><summary><strong>Linux（bubblewrap）の要件</strong></summary>
+
+Linux で OS サンドボックスを有効にするには、次の 3 つが必要です。
+
+- `--bind-fd` と `--ro-bind-fd` に対応した `bubblewrap` 0.10.0 以降（Ubuntu 24.04 の `0.9.0-1ubuntu0.1` 以降など、両オプションをバックポートした配布パッケージを含む）
+- 非特権ユーザー名前空間（unprivileged user namespaces）が有効であること
+- seccomp が利用可能であること
+
+確認は `forge doctor --isolation-preflight --json` で行えます。
 
 </details>
 
@@ -366,105 +372,107 @@ forge doctor --json
 forge doctor --isolation-preflight --json
 ```
 
-Windows ネイティブでは Node ランチャーと DACL 付き named pipe を使います。
-生成した PowerShell ランチャーは `exit $LASTEXITCODE` で拒否コードを親へ返します。
-Unix の隔離バックエンドに相当する Windows ネイティブの自律実行プローブは未実装です。隔離を必須とする作業は、`--bind-fd` / `--ro-bind-fd` に対応した `bwrap`（bubblewrap 0.10.0 以降またはバックポート版）と非特権ユーザー名前空間、seccomp を備えた Linux 環境（WSL2 を含む）で診断して実行します。
+Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保護された名前付きパイプ（named pipe）を使います。生成された PowerShell ランチャーは `exit $LASTEXITCODE` で拒否コードを親プロセスへ返します。Windows PowerShell 5.1 は PowerShell 7 と既定の文字コードが異なり、日本語環境の CP932 経由では非 ASCII 文字が化ける場合があります。また、macOS Seatbelt や Linux `bwrap` に相当する Windows ネイティブのプロセス隔離プローブは未実装です。OS 隔離が必須の自律実行は、上記 `bubblewrap` 要件を満たす Linux または WSL2 環境で実行してください。
 
 </details>
 
-## 一つのツール呼び出しを追う
+## 多層防御の流れ（1 回のツール実行から独立レビューまで）
+
+Forge Harness は 1 つのチェックに頼らず、フック・OS 隔離・ミュータント検証済みテスト・別ベンダー AI レビューの 4 層で守ります。
 
 ```mermaid
 sequenceDiagram
-    participant H as ホスト
-    participant F as PreToolUse ランチャー
-    participant K as 判定カーネル
-    participant B as 親 Seatbelt broker
-    participant S as 隔離した子プロセス
-    participant A as 著者 Claude または Gemini
-    participant E as 独立評価者 Codex Sol
-    H->>F: ツール名と入力
-    F->>K: ホストを固定して判定
-    alt 境界を越える操作
-        K-->>H: ホスト固有の拒否応答
-    else 許可した検証
+    participant H as AI ホスト
+    participant F as PreToolUse フック
+    participant K as 常駐カーネルデーモン
+    participant B as OS サンドボックスと親 broker
+    participant G as ミュータント検証済みテストゲート
+    participant W as 実装担当 AI (例: Claude / Gemini)
+    participant R as 独立レビュー AI (別ベンダー系統)
+
+    H->>F: ツール名と実行予定のコマンド
+    F->>K: ホスト設定を固定して安全性を判定
+    alt 境界違反や危険なコマンド
+        K-->>H: ホスト固有の形式で即座に拒否
+    else 許可された検証コマンド
         K-->>H: allow
-        H->>B: 隔離検証中の runSandboxedCommand
-        B->>B: 子の権限が祖先の範囲内か照合
-        B->>S: 制限付きプロファイルで起動
-        S-->>H: 終了値と観測結果
+        H->>B: 隔離環境でテストを実行 (runSandboxedCommand)
+        B->>B: 子プロセスの権限が親の範囲内か照合
+        B->>G: ネットワーク・機密ファイルを遮断して実行
+        G-->>H: 終了コードと検証結果ハッシュを返却
     end
-    A->>H: 修正と検証対象の版
-    H->>E: 読み取り専用の評価入力
-    E-->>H: 判断とモデル系統を記録
+    W->>H: 修正コミットを提出
+    H->>R: 読み取り専用のレビュー入力を送信
+    R-->>H: 観点別判定とモデル系統を記録
 ```
 
-## 目的から操作を選ぶ
+このシーケンス図は左から右へ、防御の層が順番に働く様子を示しています。まず `PreToolUse` フックとデーモンが危険な操作を実行前に止めます。許可されたコマンドもそのままホスト OS では走らせず、OS サンドボックスと親 broker が権限を絞った上で、ミュータントテストで検出力を証明済みのゲートを実行します。最後に、実装担当とは別ベンダーのレビュー AI が読み取り専用で結果を審査します。
 
-| やりたいこと | スキル・CLI・役割 | 後で確認できる証跡 |
+## 目的別の機能一覧
+
+| やりたいこと | 使うスキル・コマンド・役割 | 残る証跡 |
 | --- | --- | --- |
-| 着手前に影響を把握 | `forge-workflow` / `forge impact --check` | `affected_layers` と `missing_tests` |
-| 完了条件を固定 | `forge overdrive` / `spec-reviewer-a` | `exit-predicate.json` と `eval-spec.json` |
-| 設計の候補を比較 | `forge arena` | 候補ごとの合否・差分サイズ、選択した案 |
-| 異常を再現 | `adversary-breaker` / `forge interrogate` | `run_proof`、未再現件数 |
-| 言い訳・未承認の抑制を調べる | `comment-sicko` / `forge comment-sicko --diff` | ファイル、行、違反の理由 |
-| 受け入れ条件の感度を確認 | `forge gate-calibration` / `forge verify` | 検出した変異、コマンド、出力の指紋 |
-| モデルの相互監査 | `gate-evaluator-a` / `forge eval --phase gate` | `independence` と観点別 verdict |
-| 業務モデルを固定 | `forge-domain` / `forge domain lock` | `domain/domain.yaml` の `meta.lock_proof` |
-| SQL の適用状態を観測 | `forge-sql` / `forge sql observe` | `db_state` と観測時刻 |
-| Azure / AWS の変更を確かめる | `forge-cloud-azure`、`forge-cloud-aws` / `forge cloud verify` | 実リソースとの照合・receipt |
-| 何が起きたか報告 | `forge ketchup` / `forge dashboard` | 台帳監査の結果と読み取り専用スナップショット |
+| 着手前に影響範囲とテスト漏れを調べる | `forge-workflow` / `forge impact --check` | `affected_layers` と `missing_tests` |
+| 完了条件を固定し仕様をレビューする | `forge overdrive` / `spec-reviewer-a` | `exit-predicate.json` と `eval-spec.json` |
+| 業務モデルを固定し純粋 Reducer を生成する | `forge-domain` / `forge domain codegen`・`audit-boundary` | `domain/domain.yaml` の `lock_proof` と AST 診断 |
+| 仕様の仮決定を記録して止めずに進める | `forge adr record`・`resolve`・`reconcile` | `changes/CHG-NNN/assumptions.yaml` |
+| 複数の設計案を並べて比較する | `forge arena` | 候補ごとの合否・差分サイズ・勝者 |
+| 疑わしい挙動をテストで再現させる | `adversary-breaker` / `forge interrogate` | `run_proof` と未再現件数 |
+| 言い訳コメントや未承認の警告抑制を探す | `comment-sicko` / `forge comment-sicko --diff` | ファイル・行番号・違反理由 |
+| テストが本当にバグを捕まえるか確かめる | `forge gate-calibration` / `forge verify` | 検出したミュータント数と出力ハッシュ |
+| 別ベンダー AI で実装を監査する | `gate-evaluator-a` / `forge eval --phase gate` | `independence` と観点別判定 |
+| SQL の適用状態を本番・検証 DB で観測する | `forge-sql` / `forge sql observe` | `db_state` と観測時刻 |
+| Azure / AWS の実リソースと計画を照合する | `forge-cloud-azure`・`forge-cloud-aws` / `forge cloud verify` | 実リソースとの照合結果と receipt |
+| 人間レビュー用の PR ガイドと監査報告を出す | `forge brief` / `forge ketchup` / `forge dashboard` | `brief.md`、台帳監査、7 ビュー |
 
-## 数字で読む検証結果
+## 実測ベンチマークと検証実績
 
-**109.12 倍**は、同一入力に結び付いたテスト証跡を再利用する場合の中央速度比です。
-Orders fixture、macOS arm64、Node v26.13.1。各条件で先に実行する側を入れ替えて 7 回測定しました。
+同一入力に紐付いた検証結果を再利用する差分 QA（`incrementalVerifiedBatch`）では、`sdd-forge` の中央値 828.40 ms に対して Forge Harness は **7.59 ms（109.12 倍高速）** を記録しました。また、敵対的なコマンド入力 80 件に対する PreToolUse フックの遮断率は **100%（80/80 件）** です。
 
-| 条件（JSON キー） | sdd-forge 中央値 | Forge 中央値 | 速度比 |
+測定環境は Orders サンプル、macOS arm64、Node v26.13.1 です。各条件で先に実行する側を入れ替えて 7 回測定しました。[ベンチマーク生データ](benchmarks/latest-report.json)
+
+| 測定条件（JSON キー） | sdd-forge 中央値 | Forge 中央値 | 速度比 |
 | --- | ---: | ---: | ---: |
-| 証跡を再利用 `incrementalVerifiedBatch` | 828.40 ms | 7.59 ms | **109.12×** |
+| 検証済み結果を再利用 `incrementalVerifiedBatch` | 828.40 ms | 7.59 ms | **109.12×** |
 | まとめて実検証 `pureHarnessEngineBatch` | 807.05 ms | 19.89 ms | **40.57×** |
 | 未ステージ変更後に実検証 `coldMutatedSandboxedCycle` | 830.21 ms | 49.24 ms | **16.86×** |
 | クライアントを個別起動 `pureHarnessEnginePerSpawn` | 803.50 ms | 54.83 ms | **14.65×** |
 
-図の縦軸は同じ条件の sdd-forge に対する速度比です。差分条件だけが検証済み入力のテスト結果を再利用します。
-
 ```mermaid
 xychart-beta
-    x-axis ["差分 QA", "一括実検証", "変更後の実検証", "個別起動"]
-    y-axis "速度比（倍）" 0 --> 120
+    title "sdd-forge に対する処理速度比 (倍)"
+    x-axis ["差分 QA (7.59 ms)", "一括実検証 (19.89 ms)", "変更後の実検証 (49.24 ms)", "個別起動 (54.83 ms)"]
+    y-axis "速度比 (倍)" 0 --> 120
     bar [109.12, 40.57, 16.86, 14.65]
 ```
 
-直前の記録 `570a72c` の同じ順序での速度比は **106.23× / 41.99× / 16.59× / 14.96×** でした。上表は 4 条件とも同一の最新レポートから取得しています。 [前回の測定 JSON](https://github.com/aharada54914/forge-harness/blob/570a72cb52b4e692bbdd374a65f32f5e2163fecc/benchmarks/latest-report.json)
+この棒グラフは、同じテスト条件で `sdd-forge` と比べたときの速度比を表しています。一番左の「差分 QA」は、ファイル内容や依存パッケージが変わっていないときに過去の検証済み証跡を再利用するため 109.12 倍になります。ファイル変更後にサンドボックス内でテストをやり直す「変更後の実検証」でも 16.86 倍の速度を維持しています。
 
-1 バッチは 30 操作で、読み取り 20 件と書き込み判定 5 件を含みます。cold 条件の再校正は計測外です。
-`sandbox-exec` で `true` を起動するだけで 8.03 ms、28 回のプロセス起動が 20.24 ms、隔離した受入処理は 32.15 ms でした。
-各条件の生データ・交互実行順・上限の計算法を確認できます。 [ベンチマーク JSON](benchmarks/latest-report.json)
+直前の記録（`570a72c`）での速度比は 106.23× / 41.99× / 16.59× / 14.96× でした。[前回の測定 JSON](https://github.com/aharada54914/forge-harness/blob/570a72cb52b4e692bbdd374a65f32f5e2163fecc/benchmarks/latest-report.json)
 
-| 検証層 | 記録された結果 | 読み方 |
+| 検証層 | 記録された結果 | 内容 |
 | --- | --- | --- |
-| 回帰テスト | 167/167 合格 | 形式検証を導入した統合時の実行記録 |
-| 縮小付き PBT | 53 プロパティ、21,928 ケース | 生成した入力から失敗例を縮小 |
-| 変異校正 | ハーネスの意味変異 14/14 を検出 | 無効変異は対照群として分母から除外 |
-| TS 有限モデル | 8 モデル、14,649 状態、85,238 遷移 | 探索した範囲で違反・デッドロック 0 |
-| TLA+ | 対応する 8 仕様を TLC 2.19 で完走 | 表現が異なるため TS と TLC の状態数は別集計 |
+| 回帰テスト | 単体・敵対的入力・契約 143 件（うち単体 127 件）、認可 2 件、形式 8 件 | 3 OS マトリクスで継続検証 |
+| 敵対的コマンド遮断テスト | 80/80 遮断（100%） | 境界突破・危険コマンドをフックで確実に拒否 |
+| 縮小付きプロパティテスト（PBT） | 68 プロパティ（12 スイート） | 自動生成した入力から最小の反例を探索 |
+| ミュータント校正 | ハーネス本体の意味変異 14/14 検出 | 無効変異は対照群として分母から除外 |
+| TypeScript 有限モデル検証 | 8 モデル、14,649 状態、85,238 遷移 | 探索範囲で不変条件違反・デッドロック 0 件 |
+| TLA+ / TLC 2.19 | 対応する 8 仕様すべて完走 | 状態表現が異なるため TS と TLC は別集計 |
 
-8 モデルの対象は、配送・再開、epoch、権限の包含、フック応答、入力範囲、副作用観測、waiver の所有者、JCS 正規化です。
-検証中に見つけて修正した 5 件の反例と、実 DB・Linux 実機など未照合の範囲も記録しています。 [形式検証報告](formal/PROOF_REPORT.md)・[テスト実行記録](https://github.com/aharada54914/forge-harness/pull/1)
+8 つの形式モデルの対象は、配送と再開、エポック台帳、サンドボックス権限の包含、フック応答、入力範囲、副作用観測、免除の所有者、JCS 正規化です。検証中に見つけて修正した 5 件の反例や、実 DB・Linux 実機などの未照合範囲も公開しています。[形式検証報告](formal/PROOF_REPORT.md)・[テスト実行記録](https://github.com/aharada54914/forge-harness/pull/1)
 
-## データの扱いと適用範囲
+## データの扱いとセキュリティ上の注意
 
-- 台帳と証跡は対象リポジトリに置きます。コマンド、ファイル名、理由、出力抜粋は記録に残り得ます。診断は既知の機密値をマスクします。
-- モデルを使う評価では、指定した入力が選択したモデル CLI に渡ります。パイロットは合成データを使いました。SQL/Cloud の観測・PR 作成・ホスト登録にはそれぞれ外部との境界があります。
-- ダッシュボードのサーバーは `127.0.0.1` にバインドします。表示された一回限りの URL を開くと、トークンがセッション Cookie に交換されます。
-- 静的なスナップショットを残すには `forge dashboard --export forge-status.html` を使います。共有する場合は出力に含まれるプロジェクト情報を確認します。
+- 変更台帳と検証証跡は対象リポジトリ内に保存されます。実行コマンド、ファイル名、判断理由、出力の抜粋が記録に残るため、診断処理では既知の機密値を自動でマスクします。
+- モデル CLI を使ったレビューでは、指定したファイルや差分が選択したモデル CLI へ送信されます。SQL / Cloud の観測、PR 作成、ホスト登録にはそれぞれ外部との通信境界があります。
+- ダッシュボードサーバー（`forge dashboard --serve`）は `127.0.0.1` のみに待ち受けます。起動時に表示される一回限りの URL を開くと、トークンがセッション Cookie に交換されます。
+- 静的な HTML レポートを出力するには `forge dashboard --export forge-status.html` を使います。外部へ共有する前に、出力内容に機密情報が含まれていないか確認してください。
 
-## ドキュメント案内
+## 関連ドキュメント
 
-| 資料 | 開く場面 |
+| 資料 | 読む場面 |
 | --- | --- |
-| [アーキテクチャ](docs/architecture.md) | 台帳の復旧、証跡の失効、隔離とドメインパックの境界を追う |
-| [リファレンス](docs/reference.md) | コマンド、フラグ、役割、エラー、スキーマを引く |
-| [形式検証報告](formal/PROOF_REPORT.md) | 8 モデルの有限境界・証明書・再現手順を確認する |
-| [仕様の目次](docs/spec/README.md) | 設計意図、互換性、Day 2 の運用まで読む |
+| [アーキテクチャ](docs/architecture.md) | 純粋コアと境界の分離、ハッシュ失効、台帳復旧、OS 隔離、ドメインパックの仕組みを知る |
+| [リファレンス](docs/reference.md) | 全コマンド、フラグ、役割、終了コード、JSON Schema、テスト実行手順を引く |
+| [形式検証報告](formal/PROOF_REPORT.md) | 8 モデルの探索範囲、反例修正、再現コマンドを確認する |
+| [仕様の目次](docs/spec/README.md) | 設計意図、互換性マトリクス、Day 2 運用まで詳しく読む |

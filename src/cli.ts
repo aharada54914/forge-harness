@@ -38,7 +38,8 @@ const HELP = [
   'plan, change, reconcile, impact, worktree, retro, hotfix, ship, drift',
   'gate-calibration                      Measure the mandatory gate mutants',
   'spec-baseline [--check]               Record or compare specification files',
-  'overdrive <goal> --check CMD... [--change CHG-NNN] [--merged-sha SHA]',
+  'overdrive <goal> --check CMD... [--change CHG-NNN] [--merged-sha SHA] [--max-review-wip N]',
+  '                                      With N changes in READY_TO_SHIP, new non-hotfix work returns BACKPRESSURE',
   'overdrive --resume CHG-NNN            Continue the stored exit predicate',
   'unblock CHG-NNN --reverify            Recheck isolation and refresh a blocked grant',
   'verify [--scope all|app|ddd|sql|cloud] [--force]  Run sensors and optionally repeat the sandboxed tests',
@@ -54,7 +55,14 @@ const HELP = [
   'ketchup CHG-NNN [--transcript FILE] [--reviewer-model NAME]',
   '',
   'domain validate|review|lock           Validate and review domain/domain.yaml',
-  'domain statechart SPEC [--mutations FILE] [--view FILE] [--name NAME]',
+  'domain statechart SPEC [--mutations FILE] [--view FILE] [--name NAME] [--terminal S1,S2] [--state-var VAR]',
+  '                                      --terminal checks AG EF Terminal; exhausted exploration is RESOURCE_EXHAUSTED',
+  'domain codegen [--out DIR] [--check] [--allow-draft]  Generate pure transition modules from a locked graph',
+  'domain audit-boundary [--domain-dir DIR] [--app-dir DIR] [--state-field NAME]  Audit domain purity and transitions',
+  'adr record CHG-NNN --question TEXT --option ID:LABEL[:SUMMARY]... (--provisional ID | --irreversible)',
+  'adr resolve CHG-NNN --id ADR-NNN --choice ID --by ACTOR    Record the human decision',
+  'adr reconcile CHG-NNN --id ADR-NNN | adr list [CHG-NNN]   Close an applied override or list Mini-ADRs',
+  'brief CHG-NNN [--out FILE]            Write the Japanese visual PR review brief',
   'sql validate|verify|observe|handoff [--contract FILE] [--migrations DIR] [--baseline-ref REF]',
   'sql verify [--verifier CMD]            Run the isolated target-engine verifier',
   'sql observe [--db FILE | --observer-cmd CMD | --observation-file FILE] [--since ISO]  Observe the database state read-only before any retry',
@@ -205,7 +213,7 @@ const sourceFile = isScannableSource;
 
 type WatchInput = (path: string) => void;
 
-function verifyChange(root: string, id: string, projections: Map<string, WorkflowRun>, watch?: WatchInput) {
+async function verifyChange(root: string, id: string, projections: Map<string, WorkflowRun>, watch?: WatchInput) {
   const name = 'ledger:' + id;
   const dir = join(root, 'changes', id);
   try {
@@ -234,6 +242,9 @@ function verifyChange(root: string, id: string, projections: Map<string, Workflo
       watch?.(resolve(root, ref.path));
       if (sha256File(localFile(root, ref.path)) !== ref.baseline_sha256) throw new Error('SPEC_DRIFT: ' + ref.path);
     }
+    watch?.(join(dir, 'assumptions.yaml'));
+    const adrs = (await import('./overdrive/adr-brief.ts')).adrBlockers(root, HARNESS, id);
+    if (adrs.length) throw new Error(adrs.join('; '));
     return { name, exitCode: 0, detail: {state: run.state, fencing_token: run.fencing_token, spec_refs: refs.length} };
   } catch (error) {
     return { name, exitCode: 1, detail: scrubSecrets(String(error)) };
@@ -273,7 +284,7 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
     watch?.(changes);
     if (existsSync(changes)) {
       for (const schema of ['workflow-ledger', 'change-request']) watch?.(join(HARNESS, 'schemas', schema + '.schema.json'));
-      for (const id of readdirSync(changes).filter(id => /^CHG-\d{3,}$/.test(id)).sort()) checks.push(verifyChange(root, id, projections, watch));
+      for (const id of readdirSync(changes).filter(id => /^CHG-\d{3,}$/.test(id)).sort()) checks.push(await verifyChange(root, id, projections, watch));
     }
     const selected = (name: string) => projections.get(name) ?? readState(root, name);
     const active = id ? [selected(changeId(id))] : ids.map(selected).filter(r => !['DELIVERED','RECONCILED'].includes(r.state));
@@ -292,9 +303,19 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
   }
   watch?.(join(root, 'domain/domain.yaml'));
   watch?.(join(root, 'db/sql-contract.yaml'));
-  if (scope === 'ddd' || scope === 'all' && existsSync(join(root, 'domain/domain.yaml'))) {
+  const codegen = await import('./packs/domain-codegen.ts');
+  watch?.(join(root, codegen.CODEGEN_MANIFEST));
+  watch?.(join(root, codegen.DEFAULT_CODEGEN_DIR));
+  if (scope === 'ddd' || (scope === 'all' && (existsSync(join(root, 'domain/domain.yaml')) || codegen.hasDomainCodegen(root)))) {
     const d = (await import('./packs/ddd.ts')).validateDomain(root, HARNESS);
     checks.push({ name: 'domain', exitCode: d.diagnostic.exit_code, detail: d.diagnostic });
+    if (codegen.hasDomainCodegen(root)) {
+      const c = codegen.checkDomainCodegen(root, HARNESS, { allowDraft: true });
+      const generated = join(root, c.out_dir);
+      watch?.(generated);
+      if (watch && existsSync(generated)) for (const file of walk(generated, p => p.endsWith('.ts'), undefined, watch)) watch(file);
+      checks.push({ name: 'domain-codegen', exitCode: c.diagnostic.exit_code, detail: c.diagnostic });
+    }
   }
   if (scope === 'sql' || scope === 'all' && existsSync(join(root, 'db/sql-contract.yaml'))) {
     const d = (await import('./packs/sql.ts')).validateSqlContract(join(root, 'db/sql-contract.yaml'), undefined, HARNESS);
@@ -581,7 +602,7 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
     }
     case 'overdrive': {
       const a = argumentsFor(args, { max: 1, repeated: ['check'], flags: ['irreversible', 'crosses-irreversible-door'],
-        strings: ['goal', 'change', 'change-id', 'resume', 'playbook', 'kind', 'risk-tier', 'metric-target', 'merged-sha', 'target-branch', 'change-request'] });
+        strings: ['goal', 'change', 'change-id', 'resume', 'playbook', 'kind', 'risk-tier', 'metric-target', 'merged-sha', 'target-branch', 'change-request', 'max-review-wip'] });
       const id = a.get('change') ?? a.get('change-id') ?? a.get('resume');
       if (id !== undefined) changeId(id);
       let goal: string | undefined = a.get('goal') ?? a.pos[0];
@@ -592,7 +613,7 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       return send(await runOverdrive(root, HARNESS, { goal, changeId: id, changeKind: a.get('kind') as WorkflowRun['change_kind'] | undefined,
         riskTier: a.get('risk-tier') as RiskTier | undefined, playbook: a.get('playbook'), checkCommands: checks.length ? checks : undefined,
         metricTarget: a.get('metric-target'), crossesIrreversibleDoor: a.flag('irreversible') || a.flag('crosses-irreversible-door'),
-        targetBranch:a.get('target-branch'), mergedSha: a.get('merged-sha'), changeRequest: a.get('change-request') ? object(readYamlFile(resolve(root, a.need('change-request')))) : undefined }));
+        targetBranch:a.get('target-branch'), mergedSha: a.get('merged-sha'), maxReviewWip: integer(a.get('max-review-wip'), '--max-review-wip', 1, 100), changeRequest: a.get('change-request') ? object(readYamlFile(resolve(root, a.need('change-request')))) : undefined }));
     }
     case 'unblock': {
       const a = argumentsFor(args, { max: 1, strings: ['change'], flags: ['reverify'] });
@@ -603,25 +624,61 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
     case 'domain': {
       const ddd = await import('./packs/ddd.ts');
       if (sub === 'statechart') {
-        const a = argumentsFor(rest, { max: 1, strings: ['view', 'mutations', 'name', 'theorem'] });
+        const a = argumentsFor(rest, { max: 1, strings: ['view', 'mutations', 'name', 'theorem', 'terminal', 'state-var'] });
         const path = localFile(root, a.pos[0] ?? usage('Missing statechart file'));
         const name = a.get('name') ?? basename(path, extname(path));
         if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) usage('Invalid statechart name');
+        const terminal = a.get('terminal')?.split(',').map(s => s.trim()).filter(Boolean);
+        if (terminal?.length === 0) usage('--terminal expects comma-separated state names');
+        const stateVar = a.get('state-var') ?? ddd.domainStateVar(root, name);
+        if (stateVar !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(stateVar)) usage('--state-var expects a TLA+ variable name');
         const r = await ddd.renderStatechart(path, { mutationsPath: a.get('mutations') && localFile(root, a.need('mutations')),
-          viewPath: a.get('view') && localFile(root, a.need('view')), theorem: a.get('theorem') });
-        return send({ ...r, ...ddd.writeStatechartEvidence(root, name, r) });
+          viewPath: a.get('view') && localFile(root, a.need('view')), theorem: a.get('theorem'), terminalStates: terminal ?? ddd.domainTerminalStates(root, name), stateVar });
+        return send(ddd.attestedStatechart(r) ? { ...r, ...ddd.writeStatechartEvidence(root, name, r) } : r);
       }
       if (sub === 'lock') {
         const a = argumentsFor(rest, { flags: ['overdrive', 'governed'], strings: ['approver', 'approval-ref'] });
         if (a.flag('overdrive') && a.flag('governed')) usage('Choose one execution mode');
         return send(ddd.lockDomain(root, HARNESS, { overdrive: !a.flag('governed'), approver: a.get('approver'), approvalRef: a.get('approval-ref') }));
       }
-      if (sub !== 'validate' && sub !== 'review') usage('Expected domain validate, review, lock or statechart');
+      if (sub === 'codegen') {
+        const a = argumentsFor(rest, { strings: ['out'], flags: ['check', 'allow-draft'] });
+        return send((await import('./packs/domain-codegen.ts')).runDomainCodegen(root, HARNESS, { outDir: a.get('out'), check: a.flag('check'), allowDraft: a.flag('allow-draft') }));
+      }
+      if (sub === 'audit-boundary') {
+        const a = argumentsFor(rest, { strings: ['domain-dir', 'app-dir', 'state-field'] });
+        return send((await import('./packs/domain-codegen.ts')).auditDomainBoundary(root, HARNESS, { domainDir: a.get('domain-dir'), appDir: a.get('app-dir'), stateField: a.get('state-field') }));
+      }
+      if (sub !== 'validate' && sub !== 'review') usage('Expected domain validate, review, lock, statechart, codegen or audit-boundary');
       argumentsFor(rest);
       const validation = ddd.validateDomain(root, HARNESS);
       if (sub === 'review' && validation.contentSha256 && validation.diagnostic.exit_code === 0)
         return send(ddd.checkDomainReviews(root, validation.contentSha256));
       return send(validation.diagnostic);
+    }
+    case 'adr': {
+      const adr = await import('./overdrive/adr-brief.ts');
+      if (sub === 'record') {
+        const a = argumentsFor(rest, { max: 1, strings: ['question', 'provisional', 'context', 'blast-radius'], repeated: ['option'], flags: ['irreversible'] });
+        return send(adr.recordAdr(root, HARNESS, changeId(a.pos[0]), { question: a.need('question'), options: a.all('option').map(adr.parseAdrOption),
+          provisional: a.get('provisional'), context: a.get('context'), irreversible: a.flag('irreversible'),
+          blastRadius: (a.get('blast-radius') ?? '').split(',').map(s => s.trim()).filter(Boolean) }));
+      }
+      if (sub === 'resolve') {
+        const a = argumentsFor(rest, { max: 1, strings: ['id', 'choice', 'by'] });
+        return send(adr.resolveAdr(root, HARNESS, changeId(a.pos[0]), a.need('id'), a.need('choice'), a.need('by')));
+      }
+      if (sub === 'reconcile') {
+        const a = argumentsFor(rest, { max: 1, strings: ['id'] });
+        return send(adr.reconcileAdr(root, HARNESS, changeId(a.pos[0]), a.need('id')));
+      }
+      if (sub !== 'list') usage('Expected adr record, resolve, reconcile or list');
+      const a = argumentsFor(rest, { max: 1 });
+      return send(adr.listAdrs(root, HARNESS, a.pos[0] === undefined ? undefined : changeId(a.pos[0])));
+    }
+    case 'brief': {
+      const a = argumentsFor(args, { max: 1, strings: ['out'] });
+      return send((await import('./overdrive/adr-brief.ts')).writeBrief(root, HARNESS, changeId(a.pos[0]), a.get('out')));
     }
     case 'sql': {
       const a = argumentsFor(rest, { strings: ['contract', 'migrations', 'baseline-ref', ...(sub === 'verify' ? ['verifier'] : sub === 'observe' ? ['observer', 'observer-cmd', 'db', 'observation-file', 'since'] : [])] });

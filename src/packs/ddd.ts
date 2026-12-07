@@ -29,13 +29,16 @@ interface Context {
   aggregates?: Aggregate[];
   events?: string[];
 }
-interface StateMachine {
+export interface StateMachine {
   id: string;
   aggregate_id: string;
   initial: string;
   states: string[];
   transitions: Array<{ from: string; to: string; event: string; guard?: string }>;
   formal_verification: 'required' | 'optional';
+  terminal_states?: string[];
+  /** TLA+ variable that carries the machine state when the model has several variables. */
+  state_var?: string;
 }
 interface LockProof {
   mode: 'overdrive';
@@ -103,7 +106,49 @@ const reachableStates = (sm: StateMachine): Set<string> => {
   return reached;
 };
 
-const referentialFindings = (g: DomainGraph): Finding[] => {
+export interface TerminalTrap<N> {
+  state: N;
+  witness: N[];
+}
+
+/** CTL `AG EF Terminal`: every forward-reachable node must reach a terminal node; each trap carries a shortest path from an initial node. */
+export const terminalTraps = <N>(initial: readonly N[], edges: ReadonlyArray<{ from: N; to: N }>, terminal: (node: N) => boolean): TerminalTrap<N>[] => {
+  const successors = new Map<N, N[]>();
+  const predecessors = new Map<N, N[]>();
+  for (const { from, to } of edges) {
+    successors.set(from, [...(successors.get(from) ?? []), to]);
+    predecessors.set(to, [...(predecessors.get(to) ?? []), from]);
+  }
+  const parent = new Map<N, N | null>();
+  const order: N[] = [];
+  for (const node of initial)
+    if (!parent.has(node)) {
+      parent.set(node, null);
+      order.push(node);
+    }
+  for (let i = 0; i < order.length; i++)
+    for (const next of successors.get(order[i]) ?? [])
+      if (!parent.has(next)) {
+        parent.set(next, order[i]);
+        order.push(next);
+      }
+  const finishing = new Set(order.filter(terminal));
+  const stack = [...finishing];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop())
+    for (const prev of predecessors.get(node) ?? [])
+      if (!finishing.has(prev)) {
+        finishing.add(prev);
+        stack.push(prev);
+      }
+  return order.filter((node) => !finishing.has(node)).map((state) => {
+    const witness: N[] = [];
+    for (let at: N | null | undefined = state; at !== null && at !== undefined; at = parent.get(at)) witness.unshift(at);
+    return { state, witness };
+  });
+};
+
+/** Semantic / referential findings of a schema-valid graph, independent of lock evidence. */
+export const referentialFindings = (g: DomainGraph): Finding[] => {
   const out: Finding[] = [];
   const contextIds = new Set<string>();
   for (const c of g.contexts) {
@@ -157,6 +202,14 @@ const referentialFindings = (g: DomainGraph): Finding[] => {
     const reached = reachableStates(sm);
     for (const s of sm.states)
       if (!reached.has(s)) out.push(f('DOMAIN_UNREACHABLE_STATE', `State machine "${sm.id}": state "${s}" is unreachable from "${sm.initial}".`, 'Add a transition into the state or remove it.'));
+    for (const s of sm.terminal_states ?? [])
+      if (!states.has(s)) out.push(f('DOMAIN_UNKNOWN_STATE', `State machine "${sm.id}": terminal state "${s}" is not in states[].`, 'Declare the terminal state in states[].'));
+    if (sm.terminal_states?.length) {
+      const terminal = new Set(sm.terminal_states);
+      for (const trap of terminalTraps([sm.initial], sm.transitions, (s) => terminal.has(s)))
+        out.push(f('DOMAIN_TERMINAL_UNREACHABLE', `State machine "${sm.id}": state "${trap.state}" cannot reach any terminal state (AG EF Terminal); witness ${trap.witness.join(' -> ')}.`,
+          'Add an exit transition (cancel, expire, settle) from the trap state toward a terminal state, or declare it terminal.'));
+    }
   }
   return out;
 };
@@ -294,7 +347,10 @@ const statechartFindings = (repoRoot: string, g: DomainGraph): Finding[] => {
         if (receipt.name !== sm.id || receipt.exit_code !== 0 || receipt.verdict !== 'PASS' || !['tlc', 'lean', 'builtin'].includes(receipt.checker) ||
             receipt.content_sha256 !== computeDomainContentSha256(g) || receipt.gate_calibration_verified !== true ||
             !Array.isArray(receipt.violations) || receipt.violations.length || !Array.isArray(receipt.mutants) ||
-            !receipt.inputs?.model || !receipt.inputs?.mutations || receipt.model_sha256 !== receipt.inputs.model.sha256) return true;
+            !receipt.inputs?.model || !receipt.inputs?.mutations || receipt.model_sha256 !== receipt.inputs.model.sha256 ||
+            !Array.isArray(receipt.terminal_states) || JSON.stringify(receipt.terminal_states) !== JSON.stringify([...(sm.terminal_states ?? [])].sort()) ||
+            ((sm.terminal_states?.length ?? 0) > 0 && (receipt.checker === 'lean' || typeof receipt.state_var !== 'string' || !receipt.state_var.trim())) ||
+            (sm.state_var !== undefined && receipt.state_var !== sm.state_var)) return true;
         const root = realpathSync(repoRoot);
         for (const input of Object.values(receipt.inputs) as (ModelInput | null)[]) {
           if (input === null) continue;
@@ -366,7 +422,7 @@ export const lockDomain = (repoRoot: string, harnessRoot: string, opts: { overdr
 };
 
 // ============================================================ statechart: shared types
-export type StatechartVerdict = 'PASS' | 'UNPROVEN' | 'BROKEN_UNSOUND' | 'GATE_INSENSITIVE' | 'INVALID_INPUT' | 'TOOL_ABSENT';
+export type StatechartVerdict = 'PASS' | 'UNPROVEN' | 'BROKEN_UNSOUND' | 'GATE_INSENSITIVE' | 'INVALID_INPUT' | 'TOOL_ABSENT' | 'RESOURCE_EXHAUSTED';
 export type MutantStatus = 'KILLED' | 'INVALID_MUTANT' | 'SURVIVED';
 
 export interface MutantResult {
@@ -391,6 +447,10 @@ export interface StatechartResult {
   findings: Finding[];
   mutants: MutantResult[];
   gateCalibrationVerified: boolean;
+  /** Terminal states the AG EF Terminal check used (sorted); bound into the evidence receipt. */
+  terminal_states: string[];
+  /** Variable whose value names the state (explicit, the only variable, or `state`), or null when none resolves. */
+  state_var: string | null;
 }
 
 interface ViewMap {
@@ -401,6 +461,7 @@ interface ViewMap {
 const scf = (code: string, message: string, remediation: string): Finding => finding(code, message, remediation, { engine: 'forge-statechart', doc_ref: DOC });
 
 class SpecError extends Error {}
+export class ResourceExhaustedError extends SpecError {}
 
 // ============================================================ TLA+ subset: lexer + layout-aware parser
 interface Tok {
@@ -571,7 +632,7 @@ const exactInteger = (n: number): number => {
   return n;
 };
 const checkProduct = (left: number, right: number) => {
-  if (left * right > MAX_STATES) throw new SpecError(`state expansion exceeds ${MAX_STATES}; use TLC`);
+  if (left * right > MAX_STATES) throw new ResourceExhaustedError(`state expansion exceeds ${MAX_STATES}; use TLC`);
 };
 type State = ReadonlyMap<string, Val>;
 
@@ -584,14 +645,39 @@ interface TlaModule {
   checkDeadlock: boolean;
 }
 
+const tlaVariables = (src: string): string[] => {
+  const vars: string[] = [];
+  let declaring = false;
+  for (const line of stripTlaComments(src).split('\n')) {
+    const start = /^\s*VARIABLES?\b(.*)$/.exec(line);
+    if (start) declaring = true;
+    else if (/^\s*(?:(?:CONSTANTS?|ASSUME|THEOREM|INSTANCE|EXTENDS|LOCAL)\b|----|====|[A-Za-z_]\w*\s*(?:\([^)]*\)\s*)?==)/.test(line)) declaring = false;
+    if (declaring) vars.push(...(start?.[1] ?? line).split(/[,\s]+/).filter(name => /^[A-Za-z_]\w*$/.test(name)));
+  }
+  return vars;
+};
+
+/**
+ * The variable whose value names the machine state: explicit `--state-var` / `state_var`, else the only
+ * variable, else one named `state`. A multi-variable model with terminal states and none of those fails closed.
+ */
+const resolveStateVar = (vars: readonly string[], explicit: string | undefined, terminalNeeded: boolean): string | undefined => {
+  if (explicit !== undefined) {
+    if (!vars.includes(explicit)) throw new SpecError(`state variable "${explicit}" is not declared in VARIABLES`);
+    return explicit;
+  }
+  if (vars.length === 1) return vars[0];
+  if (vars.includes('state')) return 'state';
+  if (terminalNeeded) throw new SpecError('Multi-variable model with terminal_states requires --state-var or state_var in domain.yaml');
+  return undefined;
+};
+
 const parseTla = (src: string, cfg: string | null): TlaModule => {
   const lines = stripTlaComments(src).split('\n');
   const name = /-{4,}\s*MODULE\s+(\w+)/.exec(lines.join('\n'))?.[1] ?? 'Spec';
-  const vars: string[] = [];
+  const vars = tlaVariables(src);
   const headers: Array<{ name: string; line: number; col: number }> = [];
   lines.forEach((line, i) => {
-    const vm = /^\s*VARIABLES?\s+(.+)$/.exec(line);
-    if (vm) vars.push(...(vm[1] ?? '').split(',').map((s) => s.trim()).filter(Boolean));
     const dm = /^([A-Za-z_]\w*)\s*==/.exec(line);
     if (dm) headers.push({ name: dm[1] ?? '', line: i, col: line.indexOf('==') + 2 });
   });
@@ -824,6 +910,7 @@ const nextActions = (m: TlaModule): Array<{ name: string; conjuncts: Expr[] }> =
 };
 
 interface CheckOutcome {
+  initial: State[];
   violated: string[];
   deadlocks: State[];
   reachable: State[];
@@ -844,7 +931,7 @@ const modelCheck = (m: TlaModule, limit = MAX_STATES): CheckOutcome => {
   const visit = (s: State): void => {
     const k = stateKey(s);
     if (seen.has(k)) return;
-    if (seen.size >= limit) throw new SpecError(`state space exceeds ${limit} states; set FORGE_TLA2TOOLS_JAR to use TLC`);
+    if (seen.size >= limit) throw new ResourceExhaustedError(`state space exceeds ${limit} states; set FORGE_TLA2TOOLS_JAR to use TLC`);
     seen.set(k, s);
     queue.push(s);
     const broken = m.invariants.filter((inv) => !truthy(evalExpr(m, defOf(m, inv), s, null)));
@@ -853,22 +940,23 @@ const modelCheck = (m: TlaModule, limit = MAX_STATES): CheckOutcome => {
       badStates.set(k, broken);
     }
   };
-  initialStates(m).forEach(visit);
+  const initial = initialStates(m);
+  initial.forEach(visit);
   for (let s = queue.shift(); s; s = queue.shift()) {
     let enabled = 0;
     for (const a of actions)
       for (const n of enumerateConjunction(m, a.conjuncts, s)) {
         enabled++;
-        if (edges.length >= MAX_STATES * 10) throw new SpecError('edge limit exceeded; use TLC');
-        edges.push({ from: s, to: n, action: a.name });
+        if (edges.length >= MAX_STATES * 10) throw new ResourceExhaustedError('edge limit exceeded; use TLC');
         visit(n);
+        edges.push({ from: s, to: seen.get(stateKey(n))!, action: a.name });
       }
     if (enabled === 0 && m.checkDeadlock) {
       deadlocks.push(s);
       violated.add('Deadlock');
     }
   }
-  return { violated: [...violated].sort(), deadlocks, reachable: [...seen.values()], edges, badStates };
+  return { initial, violated: [...violated].sort(), deadlocks, reachable: [...seen.values()], edges, badStates };
 };
 
 /** Operator-vocabulary projection: the variable whose reachable values are mostly state names. */
@@ -939,7 +1027,10 @@ const runTlc = async (specPath: string, cfgPath: string | null, source: string):
     const violated = [...output.matchAll(/^Error: Invariant (\w+) is violated\b/gm)].map(m => m[1]);
     if (/^Error: Deadlock reached\b/m.test(output)) violated.push('Deadlock');
     const passed = r.exitCode === 0 && /Model checking completed\. No error has been found\./.test(output);
-    if (r.truncated || r.timedOut || !/^Finished in /m.test(output) || (violated.length ? r.exitCode === 0 : !passed))
+    if (r.truncated || r.timedOut || /OutOfMemoryError|Java heap space|GC overhead limit exceeded/.test(output) ||
+        (!passed && !violated.length && /exceeded|OutOfMemory|memory/i.test(output)))
+      throw new ResourceExhaustedError(`TLC exhausted its resources before completing exploration (exit ${r.exitCode}): ${output.slice(-300)}`);
+    if (!/^Finished in /m.test(output) || (violated.length ? r.exitCode === 0 : !passed))
       throw new SpecError(`TLC did not complete with a verified result (exit ${r.exitCode}): ${output.slice(-300)}`);
     const graph = dotGraph(readFileSync(dot, 'utf8'));
     if (passed && !graph.initial.length) throw new SpecError('TLC reached no initial states');
@@ -949,11 +1040,59 @@ const runTlc = async (specPath: string, cfgPath: string | null, source: string):
   }
 };
 
+const tlcLabel = (full: string): string => /^(?:\/\\\s*)?\w+\s*=\s*"([^"]+)"$/.exec(full)?.[1] ?? full;
+
+const TERMINAL_REACHABILITY = 'TerminalReachability';
+
+const moduleTerminalStates = (m: TlaModule): string[] | undefined => {
+  if (!m.defs.has('TERMINAL_STATES')) return undefined;
+  const d = defOf(m, 'TERMINAL_STATES');
+  const names = d.k === 'set' ? d.items.flatMap((i) => (i.k === 'str' ? [i.v] : [])) : [];
+  if (d.k !== 'set' || !names.length || names.length !== d.items.length) throw new SpecError('TERMINAL_STATES must be a non-empty set of strings');
+  return names;
+};
+
+const terminalWitnesses = <N>(traps: TerminalTrap<N>[], label: (node: N) => string): string[] => {
+  const shown = new Set<string>();
+  return traps.flatMap((trap) => {
+    const name = label(trap.state);
+    if (shown.has(name)) return [];
+    shown.add(name);
+    return [`終端に到達不能 (${TERMINAL_REACHABILITY}): ${name} — 経路 ${trap.witness.map(label).join(' → ')}`];
+  });
+};
+
+/** Value of `stateVar` in a TLC DOT node label (`/\ x = 1 /\ state = "A"`), rendered like the builtin `valText`. */
+const tlcStateValue = (label: string, stateVar: string): string => {
+  const m = new RegExp(`(?:^|[^A-Za-z0-9_])${stateVar}\\s*=\\s*(?:"((?:\\\\.|[^"\\\\])*)"|(-?\\d+|TRUE|FALSE))`).exec(label);
+  if (!m) return tlcLabel(label);
+  if (m[1] !== undefined) return m[1];
+  return m[2] === 'TRUE' ? 'true' : m[2] === 'FALSE' ? 'false' : m[2];
+};
+
+/** State-variable value of every node in a TLC `-dump dot` graph, keyed by TLC node id. */
+export const tlcDotStateValues = (dot: string, stateVar: string): Map<string, string> =>
+  new Map([...dotGraph(dot).states].map(([id, label]) => [id, tlcStateValue(label, stateVar)]));
+
+const tlcTerminalCheck = (graph: TlcGraph, terminal: readonly string[] | undefined, stateVar: string | undefined) =>
+  terminal?.length && stateVar !== undefined ? terminalTraps(graph.initial, graph.edges, (id) => terminal.includes(tlcStateValue(graph.states.get(id) ?? '', stateVar))) : [];
+
+/** AG EF Terminal over the explicit state graph, keyed by canonical `stateKey` strings (never by Map identity). */
+const builtinTerminalCheck = (m: TlaModule, out: CheckOutcome, terminal: readonly string[] | undefined, stateVar: string | undefined): { out: CheckOutcome; traps: TerminalTrap<State>[] } => {
+  if (!terminal?.length) return { out, traps: [] };
+  const v = resolveStateVar(m.vars, stateVar, true)!;
+  const byKey = new Map(out.reachable.map((s) => [stateKey(s), s]));
+  const at = (k: string): State => byKey.get(k)!;
+  const traps = terminalTraps(out.initial.map(stateKey), out.edges.map((e) => ({ from: stateKey(e.from), to: stateKey(e.to) })), (k) => terminal.includes(valText(at(k).get(v))))
+    .map(({ state, witness }) => ({ state: at(state), witness: witness.map(at) }));
+  if (!traps.length) return { out, traps };
+  const badStates = new Map(out.badStates);
+  for (const { state } of traps) badStates.set(stateKey(state), [...(badStates.get(stateKey(state)) ?? []), TERMINAL_REACHABILITY]);
+  return { out: { ...out, violated: [...new Set([...out.violated, TERMINAL_REACHABILITY])].sort(), badStates }, traps };
+};
+
 const tlcMermaid = (graph: TlcGraph, view: ViewMap, violations: string[]) => {
-  const labels = new Map([...graph.states].map(([id, full]) => {
-    const simple = /^(?:\/\\\s*)?\w+\s*=\s*"([^"]+)"$/.exec(full);
-    return [id, simple?.[1] ?? full];
-  }));
+  const labels = new Map([...graph.states].map(([id, full]) => [id, tlcLabel(full)]));
   const err = checkView(view, [...labels.values()], [...new Set(graph.edges.map(e => e.action))]);
   if (err) throw new SpecError(err);
   const ids = new Map([...labels.keys()].map((id, i) => [id, 's' + i]));
@@ -1007,7 +1146,7 @@ const tlaMermaid = (m: TlaModule, out: CheckOutcome, view: ViewMap): { mermaid: 
     '  classDef broken fill:#fdeeee,stroke:#ec0000,stroke-width:3px,color:#333333',
     '  classDef unreachable fill:#fbf5e0,stroke:#927200,color:#333333',
     ...all.map((val) => `  state "${mlabel(label(val))}" as ${ids.get(val)}`),
-    ...[...new Set(initialStates(m).map((s) => valText(s.get(v))))].map((val) => `  [*] --> ${ids.get(val)}`),
+    ...[...new Set(out.initial.map((s) => valText(s.get(v))))].map((val) => `  [*] --> ${ids.get(val)}`),
   ];
   const plain: string[] = [];
   const seenEdge = new Set<string>();
@@ -1199,7 +1338,8 @@ const leanMermaid = (decls: LeanDecl[], theorem: string | undefined): { mermaid:
 };
 
 // ============================================================ renderStatechart
-const finish = (r: Omit<StatechartResult, 'markdown'>, title: string, plain: string[]): StatechartResult => {
+type CheckedResult = Omit<StatechartResult, 'markdown' | 'terminal_states' | 'state_var'> & Partial<Pick<StatechartResult, 'terminal_states' | 'state_var'>>;
+const finish = (r: CheckedResult, title: string, plain: string[]): StatechartResult => {
   const calibration = r.mutants.length ? (r.gateCalibrationVerified ? 'verified (all valid mutants KILLED)' : 'failed') : '未較正 (no .mutations supplied)';
   const md = [
     `# Statechart: ${title}`,
@@ -1218,7 +1358,7 @@ const finish = (r: Omit<StatechartResult, 'markdown'>, title: string, plain: str
       ? ['', '## Mutants', '| id | kind | status | expected | violated |', '|---|---|---|---|---|', ...r.mutants.map((x) => `| ${x.id} | ${x.kind} | ${x.status} | ${x.expected_violated_invariant} | ${x.violated.join(', ') || '-'} |`)]
       : []),
   ];
-  return { ...r, markdown: `${md.join('\n')}\n` };
+  return { ...r, terminal_states: [...(r.terminal_states ?? [])].sort(), state_var: r.state_var ?? null, markdown: `${md.join('\n')}\n` };
 };
 
 const invalid = (kind: 'tla' | 'lean', message: string, verdict: StatechartVerdict = 'INVALID_INPUT', mermaid = ''): StatechartResult =>
@@ -1230,29 +1370,67 @@ const invalid = (kind: 'tla' | 'lean', message: string, verdict: StatechartVerdi
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+const exhausted = (kind: 'tla' | 'lean', e: ResourceExhaustedError): StatechartResult =>
+  finish(
+    { exitCode: 2, verdict: 'RESOURCE_EXHAUSTED', kind, checker: 'static', mermaid: '', violations: [],
+      findings: [scf('VERIFICATION_RESOURCE_EXHAUSTED', message(e), 'Partition the state machine into pure functional domain transitions or reduce concurrent state breadth; partial statechart exploration is never accepted.')],
+      mutants: [], gateCalibrationVerified: false },
+    'resource exhausted',
+    [message(e)],
+  );
+
+const failed = (kind: 'tla' | 'lean', e: unknown): StatechartResult => (e instanceof ResourceExhaustedError ? exhausted(kind, e) : invalid(kind, message(e)));
+
+export interface StatechartOptions {
+  mutationsPath?: string;
+  viewPath?: string;
+  theorem?: string;
+  terminalStates?: string[];
+  stateVar?: string;
+}
+
 interface ModelInput { path: string; sha256: string }
 interface ModelBinding { model: ModelInput; config: ModelInput | null; mutations: ModelInput | null }
 const rendered = new WeakMap<StatechartResult, { binding: ModelBinding; resultHash: string }>();
 const modelInput = (file: string): ModelInput => ({ path: resolve(file), sha256: sha256Hex(readFileSync(file)) });
 
-export const renderStatechart = async (specPath: string, opts: { mutationsPath?: string; viewPath?: string; theorem?: string } = {}): Promise<StatechartResult> => {
+/**
+ * Every outcome (PASS, BROKEN_UNSOUND, RESOURCE_EXHAUSTED, INVALID_INPUT, ...) is bound to the input snapshot so it can be
+ * persisted as evidence; only a result whose inputs were unreadable or changed during the check stays unattested.
+ */
+export const renderStatechart = async (specPath: string, opts: StatechartOptions = {}): Promise<StatechartResult> => {
   const kind = extname(specPath).toLowerCase() === '.lean' ? 'lean' : 'tla';
+  const snapshot = (): ModelBinding => {
+    const cfg = specPath.replace(/\.tla$/i, '.cfg');
+    return { model: modelInput(specPath), config: kind === 'tla' && existsSync(cfg) ? modelInput(cfg) : null, mutations: opts.mutationsPath ? modelInput(opts.mutationsPath) : null };
+  };
+  let binding: ModelBinding;
   try {
-    const snapshot = (): ModelBinding => {
-      const cfg = specPath.replace(/\.tla$/i, '.cfg');
-      return { model: modelInput(specPath), config: kind === 'tla' && existsSync(cfg) ? modelInput(cfg) : null, mutations: opts.mutationsPath ? modelInput(opts.mutationsPath) : null };
-    };
-    const binding = snapshot();
-    const result = await checkStatechart(specPath, opts);
-    if (jcsSha256(binding) !== jcsSha256(snapshot())) return invalid(kind, 'statechart inputs changed while checking');
-    rendered.set(result, { binding, resultHash: jcsSha256(result) });
-    return result;
+    binding = snapshot();
   } catch (e) {
-    return invalid(kind, message(e));
+    return failed(kind, e);
   }
+  let result: StatechartResult;
+  try {
+    result = await checkStatechart(specPath, opts);
+  } catch (e) {
+    result = failed(kind, e);
+  }
+  let after: ModelBinding | null;
+  try {
+    after = snapshot();
+  } catch {
+    after = null;
+  }
+  if (after === null || jcsSha256(binding) !== jcsSha256(after)) return invalid(kind, 'statechart inputs changed while checking');
+  rendered.set(result, { binding, resultHash: jcsSha256(result) });
+  return result;
 };
 
-const checkStatechart = async (specPath: string, opts: { mutationsPath?: string; viewPath?: string; theorem?: string }): Promise<StatechartResult> => {
+/** True when `r` came from `renderStatechart` with a stable input snapshot and may be written as evidence. */
+export const attestedStatechart = (r: StatechartResult): boolean => rendered.has(r);
+
+const checkStatechart = async (specPath: string, opts: StatechartOptions): Promise<StatechartResult> => {
   const ext = extname(specPath).toLowerCase();
   if (ext === '.lean') return renderLean(specPath, opts);
   if (ext !== '.tla') return invalid('tla', `unsupported spec type "${ext}" (expected .tla or .lean)`);
@@ -1265,26 +1443,44 @@ const checkStatechart = async (specPath: string, opts: { mutationsPath?: string;
   let mermaid: string;
   let plain: string[];
   let title = basename(specPath);
+  let terminal: string[] | undefined;
+  let stateVar: string | undefined;
   try {
+    terminal = opts.terminalStates ?? (/^TERMINAL_STATES\s*==/m.test(stripTlaComments(src)) ? moduleTerminalStates(parseTla(src, cfg)) : undefined);
     const view = loadView(opts.viewPath);
     const tlc = await runTlc(specPath, cfg === null ? null : cfgPath, src);
     if (tlc) {
       checker = 'tlc';
-      violations = tlc.violated;
+      const sv = resolveStateVar(tlaVariables(src), opts.stateVar, Boolean(terminal?.length));
+      stateVar = sv;
+      const traps = tlcTerminalCheck(tlc.graph, terminal, sv);
+      violations = traps.length ? [...tlc.violated, TERMINAL_REACHABILITY] : tlc.violated;
       ({ mermaid, plain } = tlcMermaid(tlc.graph, view, violations));
+      plain.push(...terminalWitnesses(traps, (id) => {
+        const label = tlc.graph.states.get(id) ?? id;
+        const name = sv === undefined ? tlcLabel(label) : tlcStateValue(label, sv);
+        return view.states[name] ?? name;
+      }));
     } else {
       const m = parseTla(src, cfg);
-      const out = modelCheck(m);
+      const explored = modelCheck(m);
+      const sv = resolveStateVar(m.vars, opts.stateVar, Boolean(terminal?.length));
+      stateVar = sv;
+      const checked = builtinTerminalCheck(m, explored, terminal, sv);
       title = m.name;
-      const v = projectionVar(m, out.reachable);
-      const names = [...new Set([...declaredStates(m, v), ...out.reachable.map(s => valText(s.get(v)))])];
+      const v = projectionVar(m, checked.out.reachable);
+      const names = [...new Set([...declaredStates(m, v), ...checked.out.reachable.map(s => valText(s.get(v)))])];
       const err = checkView(view, names, [...new Set(nextActions(m).map(a => a.name))]);
       if (err) throw new SpecError(err);
-      violations = out.violated;
-      ({ mermaid, plain } = tlaMermaid(m, out, view));
+      violations = checked.out.violated;
+      ({ mermaid, plain } = tlaMermaid(m, checked.out, view));
+      plain.push(...terminalWitnesses(checked.traps, (s) => {
+        const name = valText(s.get(sv ?? v));
+        return view.states[name] ?? name;
+      }));
     }
   } catch (e) {
-    return invalid('tla', message(e));
+    return failed('tla', e);
   }
   const findings = violations.map(inv => scf('STATECHART_INVARIANT_VIOLATED', `${title}: ${inv} violated.`, 'Correct the invariant violation.'));
   const mutants: MutantResult[] = [];
@@ -1310,9 +1506,18 @@ const checkStatechart = async (specPath: string, opts: { mutationsPath?: string;
         if (mutCfg) copyFileSync(cfgPath, mutCfg);
         try {
           const tlc = await runTlc(file, mutCfg, mutated);
-          const violated = tlc ? tlc.violated : modelCheck(parseTla(mutated, cfg)).violated;
-          mutants.push({ ...base, status: classify(mu.expected_violated_invariant, violated), violated, command: tlc ? 'java tlc2.TLC' : 'forge builtin model check', exit_code: tlc?.exitCode ?? (violated.length ? 1 : 0), detail: '' });
+          let violated: string[];
+          if (tlc) {
+            const sv = resolveStateVar(tlaVariables(mutated), stateVar, Boolean(terminal?.length));
+            violated = tlcTerminalCheck(tlc.graph, terminal, sv).length ? [...tlc.violated, TERMINAL_REACHABILITY] : tlc.violated;
+          } else {
+            const mm = parseTla(mutated, cfg);
+            violated = builtinTerminalCheck(mm, modelCheck(mm), terminal, stateVar).out.violated;
+          }
+          mutants.push({ ...base, status: classify(mu.expected_violated_invariant, violated), violated, command: tlc ? 'java tlc2.TLC' : 'forge builtin model check',
+            exit_code: violated.length ? (tlc?.exitCode || 1) : (tlc?.exitCode ?? 0), detail: '' });
         } catch (e) {
+          if (e instanceof ResourceExhaustedError) throw e;
           mutants.push({ ...base, status: 'INVALID_MUTANT', violated: [], command: 'parse', exit_code: 2, detail: message(e) });
         }
       }
@@ -1324,7 +1529,8 @@ const checkStatechart = async (specPath: string, opts: { mutationsPath?: string;
   if (mv.finding) findings.push(mv.finding);
   const exitCode: 0 | 1 | 2 = mv.exit === 2 ? 2 : violations.length || mv.exit === 1 ? 1 : 0;
   const verdict: StatechartVerdict = mv.exit === 2 ? 'INVALID_INPUT' : violations.length ? 'BROKEN_UNSOUND' : mv.exit === 1 ? 'GATE_INSENSITIVE' : 'PASS';
-  return finish({ exitCode, verdict, kind: 'tla', checker, mermaid, violations, findings, mutants, gateCalibrationVerified: mutants.length > 0 && mv.exit === 0 }, title, plain);
+  return finish({ exitCode, verdict, kind: 'tla', checker, mermaid, violations, findings, mutants, gateCalibrationVerified: mutants.length > 0 && mv.exit === 0,
+    terminal_states: terminal ?? [], state_var: stateVar ?? null }, title, plain);
 };
 
 const renderLean = async (specPath: string, opts: { mutationsPath?: string; theorem?: string }): Promise<StatechartResult> => {
@@ -1392,6 +1598,23 @@ const renderLean = async (specPath: string, opts: { mutationsPath?: string; theo
   return finish({ exitCode, verdict, kind: 'lean', checker: compiled ? 'lean' : 'static', mermaid, violations, findings, mutants, gateCalibrationVerified: mutants.length > 0 && mv.exit === 0 }, basename(specPath), plain);
 };
 
+const declaredMachine = (repoRoot: string, machineId: string): Partial<StateMachine> | undefined => {
+  const src = readText(join(repoRoot, DOMAIN_REL));
+  if (src === null) return undefined;
+  const machines = (parseYaml(src) as Partial<DomainGraph> | null)?.state_machines;
+  return Array.isArray(machines) ? machines.find((sm) => sm?.id === machineId) : undefined;
+};
+
+export const domainTerminalStates = (repoRoot: string, machineId: string): string[] | undefined => {
+  const declared = declaredMachine(repoRoot, machineId)?.terminal_states;
+  return Array.isArray(declared) && declared.length && declared.every((s) => typeof s === 'string') ? declared : undefined;
+};
+
+export const domainStateVar = (repoRoot: string, machineId: string): string | undefined => {
+  const declared = declaredMachine(repoRoot, machineId)?.state_var;
+  return typeof declared === 'string' ? declared : undefined;
+};
+
 /** Persist the plain view + evidence so dashboard View 6 and `forge domain lock` can bind to them. */
 export const writeStatechartEvidence = (repoRoot: string, name: string, r: StatechartResult): { viewPath: string; evidencePath: string } => {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) throw new Error('invalid statechart name');
@@ -1410,7 +1633,8 @@ export const writeStatechartEvidence = (repoRoot: string, name: string, r: State
   mkdirSync(dirname(viewPath), { recursive: true });
   mkdirSync(dirname(evidencePath), { recursive: true });
   writeAtomic(viewPath, r.markdown);
-  const evidence = { name, inputs, content_sha256, model_sha256: inputs.model!.sha256, exit_code: r.exitCode, verdict: r.verdict, checker: r.checker, violations: r.violations, mutants: r.mutants, gate_calibration_verified: r.gateCalibrationVerified, recorded_at: nowIso() };
+  const evidence = { name, inputs, content_sha256, model_sha256: inputs.model!.sha256, exit_code: r.exitCode, verdict: r.verdict, checker: r.checker, violations: r.violations, mutants: r.mutants, gate_calibration_verified: r.gateCalibrationVerified,
+    terminal_states: [...r.terminal_states].sort(), state_var: r.state_var, recorded_at: nowIso() };
   writeAtomic(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
   return { viewPath, evidencePath };
 };

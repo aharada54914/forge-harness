@@ -20,6 +20,7 @@ import { gateEvidence, cleanHead, inCheckCheckout, saveQualityReceipt, readQuali
 import { modelFamily } from '../pure/model-family.ts';
 import { classifyRestack, evaluateTransition, recordPremiseCheck, validateExitPredicate, validateWorkflowRunShape, type TransitionOptions } from '../pure/transitions.ts';
 import { runIsolationPreflight } from '../security/hook-guard.ts';
+import { adrBlockers } from './adr-brief.ts';
 
 export interface OverdriveOptions {
   goal: string;
@@ -34,6 +35,50 @@ export interface OverdriveOptions {
   mergedSha?: string;
   targetBranch?: string;
   changeRequest?: Record<string, unknown>;
+  maxReviewWip?: number;
+}
+
+export interface ReviewBackpressure {
+  status: 'BACKPRESSURE';
+  code: 'REVIEW_WIP_CAP_REACHED';
+  exitCode: 2;
+  active_review_wip: number;
+  max_review_wip: number;
+  waiting_changes: string[];
+  redirected_lane: 'wfi-and-hardening';
+  recommended_commands: string[];
+}
+
+/** Intake decision: a new non-hotfix change waits while the human review queue is at its cap. */
+export function reviewIntake(input: { newChange: boolean; kind: string; merging: boolean; waiting: readonly string[]; maxReviewWip: number | undefined }): ReviewBackpressure | null {
+  if (!input.newChange || input.merging || input.kind === 'hotfix' || input.maxReviewWip === undefined || input.waiting.length < input.maxReviewWip) return null;
+  return {
+    status: 'BACKPRESSURE', code: 'REVIEW_WIP_CAP_REACHED', exitCode: 2, active_review_wip: input.waiting.length, max_review_wip: input.maxReviewWip,
+    waiting_changes: [...input.waiting], redirected_lane: 'wfi-and-hardening', recommended_commands: ['forge wfi show', 'forge domain audit-boundary', 'npm test'],
+  };
+}
+
+function reviewWipCap(root: string, harness: string, explicit: number | undefined): number | undefined {
+  const parse = (value: unknown, source: string) => {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 100) {
+      throw new ForgeError('INVALID_REVIEW_WIP', 2, source + ': maxReviewWip must be an integer from 1 to 100');
+    }
+    return value;
+  };
+  if (explicit !== undefined) return parse(explicit, '--max-review-wip');
+  const config = auditLocal(root, '.forge/config.json');
+  const project = fs.existsSync(config) ? parse((JSON.parse(fs.readFileSync(config, 'utf8')) as {maxReviewWip?: unknown}).maxReviewWip, '.forge/config.json') : undefined;
+  if (project !== undefined) return project;
+  const manifest = JSON.parse(fs.readFileSync(nodePath.join(harness, 'forge-manifest.json'), 'utf8')) as {execution?: {maxReviewWip?: unknown}};
+  return parse(manifest.execution?.maxReviewWip, 'forge-manifest.json');
+}
+
+function reviewQueue(root: string) {
+  const parent = auditLocal(root, 'changes');
+  if (!fs.existsSync(parent)) return [];
+  return fs.readdirSync(parent).filter(id => /^CHG-\d{3,}$/.test(id) && fs.existsSync(nodePath.join(parent, id, 'state.json')))
+    .sort().filter(id => readState(root, id).state === 'READY_TO_SHIP');
 }
 
 // Mutable ledger projections and evidence are bound by the ledger itself. Declarations,
@@ -290,6 +335,18 @@ function projectHotfixDebt(root: string, harness: string, changeId: string) {
   });
 }
 
+const ADR_GATED_STATES: ReadonlySet<WorkflowState> = new Set<WorkflowState>(['SCOPING', 'SPEC_EVALUATING', 'SPEC_APPROVED', 'IMPLEMENTING', 'SELF_CHECKING', 'EVALUATING', 'READY_TO_SHIP']);
+const PAST_IMPLEMENTATION_STATES: ReadonlySet<WorkflowState> = new Set<WorkflowState>(['IMPLEMENTING', 'SELF_CHECKING', 'EVALUATING', 'READY_TO_SHIP']);
+
+/** Mini-ADR gate: a one-way door awaiting a human stops the run; a human override blocks every step past implementation until reconciled. */
+function adrGate(root: string, harness: string, run: WorkflowRun): 'IRREVERSIBLE_DECISION_REQUIRES_HUMAN' | 'ADR_OVERRIDE_UNRECONCILED' | null {
+  if (!ADR_GATED_STATES.has(run.state)) return null;
+  const blockers = adrBlockers(root, harness, run.change_id);
+  if (blockers.some(b => b.startsWith('ADR_BLOCKED_ON_HUMAN:'))) return 'IRREVERSIBLE_DECISION_REQUIRES_HUMAN';
+  if (PAST_IMPLEMENTATION_STATES.has(run.state) && blockers.some(b => b.startsWith('ADR_OVERRIDE_UNRECONCILED:'))) return 'ADR_OVERRIDE_UNRECONCILED';
+  return null;
+}
+
 function workflowResult(run: WorkflowRun, exitCode = 0, code?: string) {
   return {exitCode, code, status: exitCode === 0 ? 'PASS' : exitCode === 2 ? 'BLOCKED' : 'FAIL', state: run.state, changeId: run.change_id, run};
 }
@@ -396,6 +453,11 @@ export function proveDelivery(root: string, run: WorkflowRun, merged: string, ta
 }
 
 export async function runOverdrive(root: string, harness: string, opts: OverdriveOptions) {
+  const newChange = opts.changeId === undefined || !fs.existsSync(auditLocal(root, nodePath.join('changes', checkedId(opts.changeId), 'state.json')));
+  const cap = newChange ? reviewWipCap(root, harness, opts.maxReviewWip) : undefined;
+  const backpressure = reviewIntake({ newChange, kind: String(opts.changeKind ?? opts.changeRequest?.change_kind ?? 'feature'),
+    merging: opts.mergedSha !== undefined, waiting: cap === undefined ? [] : reviewQueue(root), maxReviewWip: cap });
+  if (backpressure) return backpressure;
   if (!opts.startOnly) requireIsolation(root);
   const predicate = {
     summary: opts.goal, check_commands: opts.checkCommands ?? ['node --test'],
@@ -426,6 +488,9 @@ export async function runOverdrive(root: string, harness: string, opts: Overdriv
     if (opts.crossesIrreversibleDoor && run.state !== 'INIT') {
       return workflowResult(move(root, run, 'BLOCKED', live, 'IRREVERSIBLE_BOUNDARY_PAUSE'), 2, 'IRREVERSIBLE_BOUNDARY_PAUSE');
     }
+    const adr = adrGate(root, harness, run);
+    if (adr === 'IRREVERSIBLE_DECISION_REQUIRES_HUMAN') return workflowResult(move(root, run, 'BLOCKED', live, adr), 2, adr);
+    if (adr) return workflowResult(run, 2, adr);
     switch (run.state) {
       case 'INIT':
         run = move(root, run, 'SCOPING', live, 'Recorded change and exit predicate');
@@ -483,6 +548,11 @@ export async function runOverdrive(root: string, harness: string, opts: Overdriv
   }
 }
 
+export function unblockTarget(run: Pick<WorkflowRun, 'change_kind' | 'history'>) {
+  if (run.change_kind === 'hotfix') return 'RECONCILING';
+  return run.history.some(event => event.to === 'IMPLEMENTING') ? 'SELF_CHECKING' : 'SCOPING';
+}
+
 export function unblockWorkflow(root: string, changeId: string, opts: {reverify: boolean}) {
   if (!opts.reverify) throw new ForgeError('REVERIFY_REQUIRED', 2, 'use unblock --reverify');
   requireIsolation(root);
@@ -490,10 +560,11 @@ export function unblockWorkflow(root: string, changeId: string, opts: {reverify:
   checkPredicate(run.exit_predicate);
   if (run.state !== 'BLOCKED') throw new ForgeError('NOT_BLOCKED', 2, 'only a blocked workflow can be unblocked');
   if ((run.consecutive_same_gate_failures ?? 0) >= 2) return workflowResult(run, 2, 'PREMISE_ATTACK_REQUIRED');
-  if (run.change_kind !== 'hotfix' && !run.history.some(event => event.to === 'SPEC_APPROVED')) {
+  const target = unblockTarget(run);
+  if (target === 'SCOPING') {
     return workflowResult(move(root,run,'SCOPING',requireHead(root),'Resume specification review'));
   }
-  return workflowResult(move(root, run, run.change_kind === 'hotfix' ? 'RECONCILING' : 'SELF_CHECKING', requireHead(root), 'Isolation and predicate reverified',
+  return workflowResult(move(root, run, target, requireHead(root), 'Isolation and predicate reverified',
     {issueFreshGrant: true}, {coverage_complete: false}));
 }
 
