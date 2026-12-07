@@ -113,7 +113,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify TLC 1.7.4 and check every TLA+ specification
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - run: npm ci
+      - name: Check TLA+ models, Git observations and counterexamples
         shell: bash
         working-directory: formal
         run: |
@@ -121,14 +126,7 @@ jobs:
           curl --fail --show-error --silent --location --retry 3 \
             https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$TLA2TOOLS"
           echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $TLA2TOOLS" | sha256sum --check
-          models=(*.tla)
-          test "${#models[@]}" -ge 8
-          for file in "${models[@]}"; do
-            model="${file%.tla}"
-            java -XX:+UseParallelGC -cp "$TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 \
-              -metadir "$RUNNER_TEMP/states-$model" -config "$model.cfg" "$file" | tee "$RUNNER_TEMP/$model.log"
-            grep -Fq 'Model checking completed. No error has been found.' "$RUNNER_TEMP/$model.log"
-          done
+          TLA_JAR="$TLA2TOOLS" bash check-tlc.sh
 
   windows-dual-shell:
     name: Windows PowerShell 5.1 and PowerShell 7
@@ -164,7 +162,7 @@ jobs:
           $otherProperties = (Get-ChildItem tests/properties/*.property.test.ts -Exclude input-scope.property.test.ts).FullName
           node --test tests/adversarial/redteam.test.ts tests/unit/dashboard.test.ts tests/unit/hook-dev-commands.test.ts `
             tests/unit/epochs.test.ts tests/unit/packs.test.ts tests/unit/path-order.test.ts tests/unit/schemas.test.ts tests/unit/trail-audit.test.ts `
-            tests/unit/transitions.test.ts tests/properties/input-scope.property.test.ts $otherProperties
+            tests/unit/transitions.test.ts tests/unit/index-identity.test.ts tests/properties/input-scope.property.test.ts $otherProperties
 
       - name: Run scanner and waiver unit tests
         shell: pwsh

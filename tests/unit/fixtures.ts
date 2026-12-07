@@ -54,7 +54,8 @@ export function runFixture(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
 export const readyToShip = (root: string, changeId: string): WorkflowRun =>
   ledgerThrough(root, changeId, ['SCOPING', 'SPEC_APPROVED', 'IMPLEMENTING', 'SELF_CHECKING', 'READY_TO_SHIP']);
 
-export function ledgerThrough(root: string, changeId: string, path: readonly WorkflowRun['state'][]): WorkflowRun {
+export function ledgerThrough(root: string, changeId: string, path: readonly WorkflowRun['state'][],
+  options: Partial<Pick<WorkflowRun, 'risk_tier' | 'change_kind' | 'hotfix_justification' | 'approval'>> = {}): WorkflowRun {
   const advance = (run: WorkflowRun, to: WorkflowRun['state']): WorkflowRun => {
     const receipt = JSON.stringify({ run_id: run.run_id, change_id: changeId, previous_epoch: run.history.length ? run.fencing_token : 0,
       head_sha: sha, from: run.state, phase: to });
@@ -63,7 +64,7 @@ export function ledgerThrough(root: string, changeId: string, path: readonly Wor
     return { ...run, state: to, coverage_complete: true,
       history: [...run.history, { from: run.state, to, timestamp: date, actor: 'kernel', git_sha: sha, evidence_sha256: digest }] };
   };
-  const start = runFixture({ change_id: changeId, execution_mode: 'governed', risk_tier: 'tier-0' });
+  const start = runFixture({ change_id: changeId, execution_mode: 'governed', risk_tier: 'tier-0', ...options });
   let run = initChangeLedger(root, advance(start, path[0]));
   for (const to of path.slice(1)) {
     run = writeStateAtomic(root, changeId, current => advance(current, to));

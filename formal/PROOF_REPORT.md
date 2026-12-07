@@ -15,6 +15,35 @@
 
 TS は初期集合から到達した状態を直列化して識別する。遷移数には終端の `Done` を含む。TS と TLC は状態表現が異なるため、探索件数も異なる。
 
+## 追加検証　Git index と証跡の鮮度
+
+[READY_TO_SHIP に進むときの証跡判定](IndexReceiptIdentity.tla) では、verify と reconcile の各時点で HEAD、作業ファイル、ステージ内容、Git のキャッシュを記録する。各項目を 2 値に抽象化し、検証前後の変更と元に戻る操作を探索する。他のゲートを満たした状態で再開したとき、両証跡の入力が現在と一致すれば受理し、いずれかが異なれば失効する。
+
+TLC は 25,937 状態を生成し、8,464 固有状態を探索した。違反・残キューは 0。キャッシュまで比較する旧方式に置き換えると `NoFalseStale` に、ステージ内容を比較から外すと `NoFalseReady` に反例が出る。Git のバイナリ形式はモデルの外にあり、[実際の Git を使う証跡テスト](../tests/unit/quality-evidence.test.ts) で保存形式の変更とステージ内容の変更を区別できることを検査する。
+
+[実装照合](index-receipt-observations.ts) は HEAD、作業ファイル、ステージ内容、index 形式（v2/v4）をそれぞれ 2 通りに設定し、本番の `computeWorktreeStateDigest` を 16 回呼ぶ。TLC は観測したハッシュで同じ 2 不変条件を再検査する。旧版 `cb30a7c` の観測値では `NoFalseStale` の反例を再現できる。再実行には CI が SHA-256 を固定した JAR を指定する。
+
+```sh
+TLA_JAR=/absolute/path/to/tla2tools.jar bash formal/check-tlc.sh
+```
+
+モデルが対象とするのは、他のゲートが成立した状態での証跡比較である。Git コマンドの並行実行中に起きる全順序、実 OS のクラッシュ、ハッシュ衝突をこの照合で保証することはできない。ゲートの実動作とステージのフラグや競合は別途 CLI と実 Git のテストで検査する。
+
+## 2026-12-08 の既存仕様の再点検
+
+上表は12月6日の測定値。実装 `90fa89f` との照合で、次の性質を追加した。
+
+| 性質 | 失敗を見分ける条件 | 検査場所 |
+|---|---|---|
+| 入力が同じ証跡を維持し、ステージ変更を検出する | 旧実装の実測値で誤失効。ステージを無視する対照でも誤受理 | [実測値の採取](index-receipt-observations.ts)、[TLC の正例と負例](check-tlc.sh)、[実 Git の境界例](../tests/unit/index-identity.test.ts) |
+| BLOCKED から正しいフェーズに復旧できる | FAILED へ進めるだけでは復旧とはいえない。旧方式で手動承認モードに自律権限を要求すると `RecoveryAvailable` 違反 | [モデルと復旧条件](OverdriveWorkflow.tla)、[実 CLI の回帰テスト](../tests/unit/software-factory.test.ts) |
+| 同じ前提で2回失敗した変更を再試行させない | 前提を更新せず復旧が可能なら `PremiseRequired` 違反 | [TLC 設定](OverdriveWorkflow.cfg) |
+| 未解決の Mini-ADR がある間はフェーズを進めない | IMPLEMENTING と SELF_CHECKING で待機し、再開を繰り返しても fencing token を消費しない。解決後は通常のゲートに戻る | [実 CLI の回帰テスト](../tests/unit/software-factory.test.ts)。このケースで EVALUATING・READY_TO_SHIP は未検査 |
+
+更新した OverdriveWorkflow は 95,616 状態を生成し、固有 16,518 状態を探索した。復旧条件をすべて満たせば正しい遷移を選べることを検査する。承認者が将来必ず応答するという仮定は置いていない。TypeScript チェッカーの8モデルと新しい TLC の探索範囲は異なる。
+
+仕様を変えるときは上の性質に対応する実装・CLI ケースも更新し、旧動作を戻した際に意図した不変条件が破れることを確認する。これは pstack の[形式検証の作成](https://github.com/cursor/plugins/blob/main/pstack/skills/create-formal-verification-skill/SKILL.md)・[保守](https://github.com/cursor/plugins/blob/main/pstack/skills/maintain-formal-verification-skill/SKILL.md)にある対象範囲・実装対応・反例の記録をこのプロジェクトに適用したもの。実装の観測結果を仕様と照合する方法は [TLA+ の Trace Validation](https://docs.tlapl.us/using:tlc:trace_validation) と [OmniLink（2026）](https://arxiv.org/abs/2601.11836) を参照した。ここで TLC に渡す入力は16通りの実測ハッシュであり、並行プロセスのイベント列の採取と再生は対象外。
+
 ## 発見した 5 件の反例と修正
 
 | 発見元 | 修正前の反例 | 修正と回帰検証 |

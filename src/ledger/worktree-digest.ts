@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { gitWorktree } from './git-head.ts';
-import { randomUUID } from 'node:crypto';
+import { hash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { EXIT_CODES, ForgeError } from '../contracts.ts';
@@ -170,6 +170,37 @@ export async function withVerificationMetadata<T>(cwd: string, dir: string, fn: 
 type Fingerprint = {head:string; digest:string; dependencyDigest:string | undefined};
 const snapshots = new Map<string,{index:string; result:Fingerprint; inputs:ObservedInputs}>();
 
+// Compared with staging an empty blob, intent-to-add has the same ls-files entry
+// but is absent from a cached diff against the empty tree.
+const emptyObjects = ['sha1', 'sha256'].map(algorithm => ({
+  blob: Buffer.from(' ' + hash(algorithm, 'blob 0\0', 'hex') + ' 0\t'),
+  tree: hash(algorithm, 'tree 0\0', 'hex'),
+}));
+
+function stagedIndexDigest(root: string, indexPath: string) {
+  const stat = fs.lstatSync(indexPath, {throwIfNoEntry:false});
+  if (stat && (!stat.isFile() || fs.realpathSync.native(indexPath) !== indexPath)) {
+    throw new ForgeError('INVALID_GIT_METADATA', EXIT_CODES.BLOCKED, 'Invalid Git index path');
+  }
+  const defaultPath = process.platform === 'win32' ? path.join(process.env.ProgramFiles || 'C:\\Program Files','Git','cmd') : '/usr/bin:/bin';
+  const git = (...args: string[]) => execFileSync('git', [
+    '-C', root, '--no-optional-locks', '--git-dir', path.dirname(indexPath), '--work-tree', root,
+    '-c', 'core.fsmonitor=false', ...args,
+  ], {env:{...process.env, PATH:[process.env.PATH, defaultPath].filter(Boolean).join(path.delimiter), GIT_INDEX_FILE:indexPath},
+    stdio:['ignore','pipe','pipe'], maxBuffer:256 * 1024 * 1024});
+  try {
+    const entries = git('ls-files', '--full-name', '--stage', '-v', '-z');
+    const hashLength = entries.indexOf(32, 9) - 9; // "H 100644 <oid> 0\t<path>\0"
+    const empty = emptyObjects.find(({blob}) => blob.length === hashLength + 4 && entries.includes(blob));
+    if (!empty) return sha256Hex(entries);
+    const staged = git('diff', '--cached', '--name-only', '-z', '--no-renames', '--no-ext-diff',
+      '--ignore-submodules=none', '--ita-invisible-in-index', '-O/dev/null', empty.tree, '--');
+    return sha256Hex(sha256Hex(entries) + sha256Hex(staged));
+  } catch {
+    throw new ForgeError('INVALID_GIT_METADATA', EXIT_CODES.BLOCKED, 'Cannot read staged Git entries');
+  }
+}
+
 export function worktreeFingerprint(cwd: string, includeDependencies = false) {
   const copy = fs.realpathSync.native(cwd);
   const privateDir = verificationMetadata.get(copy);
@@ -178,14 +209,7 @@ export function worktreeFingerprint(cwd: string, includeDependencies = false) {
     head:() => execFileSync('git',['--git-dir',privateDir,'--work-tree',copy,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),
   } : gitWorktree(copy);
   const indexPath = linked ? path.resolve(execFileSync('git',['-C',root,'rev-parse','--path-format=absolute','--git-path','index'],{encoding:'utf8'}).trim()) : path.join(dir, 'index');
-  const indexHash = () => {
-    const stat = fs.lstatSync(indexPath, {bigint:true, throwIfNoEntry:false});
-    if (!stat) return 'absent';
-    if (!stat.isFile() || fs.realpathSync.native(indexPath) !== indexPath) {
-      throw new ForgeError('INVALID_GIT_METADATA', EXIT_CODES.BLOCKED, 'Invalid Git index path');
-    }
-    return contentHash(indexPath, stat);
-  };
+  const indexHash = () => stagedIndexDigest(root, indexPath);
   for (let attempt = 0; attempt < 2; attempt++) {
     const headSha = head(), index = indexHash();
     const prior = includeDependencies && snapshots.get(root);

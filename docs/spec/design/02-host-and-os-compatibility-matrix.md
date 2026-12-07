@@ -93,7 +93,7 @@ Windows 環境では標準搭載の **Windows PowerShell 5.1 (`powershell.exe` /
 
 0. **正準 `computeWorktreeStateDigest(cwd)`（`MUST` — 生の `git status --porcelain` 比較を全面置換）**: 次を連結した SHA-256 を返す純粋関数を、Read-Only／Read-and-Verify サブエージェント実行前後の無変更検証・Watchdog・孤児プロセス回収前後の検証で **同一実装として共用** する。
    - `HEAD` のコミット SHA
-   - `.git/index`（Worktree では `git rev-parse --git-path index` の解決先）のバイト列 SHA-256
+   - `.git/index`（Worktree では `git rev-parse --git-path index` の解決先）のステージ内容のダイジェスト。パス、モード、オブジェクト ID、競合ステージ、assume-unchanged・skip-worktree・intent-to-add を含む。stat キャッシュの更新や保存形式の変更だけでは証跡を失効させない。旧方式で発行した証跡は再取得する。
    - `git status --porcelain=v2 -z --untracked-files=all` が列挙する全パスについて、ソート済み `(relpath, mode, sha256(file_bytes))` の列（削除は `sha256 = "deleted"`）
    - `.forge/` ツリー配下の全ファイルの `(relpath, sha256)` ダイジェスト
 1. **役割別に生存判定する（Role-Aware Liveness Watchdog）**: `overdrive/` Watchdog 設定値 `stuck_after_ms`（`state.json` 非保存の実行時パラメータ）は役割の `access` ごとに異なる指標で評価する。

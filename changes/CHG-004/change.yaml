@@ -1,0 +1,23 @@
+title: Keep receipt identity stable across Git index cache refresh while detecting staged changes
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-004/exit-predicate.json
+    baseline_sha256: "6928502c34a34bdf1a291fdd981b9ecf28aeafc7331557393ff5beb25f494114"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-004
+execution_mode: overdrive
+change_kind: feature
+risk_tier: tier-0
+status: Open
+decision_trail_path: changes/CHG-004/decisions.tsv
