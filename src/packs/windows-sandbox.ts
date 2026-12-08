@@ -14,6 +14,18 @@ export function windowsCommandLine(argv: readonly string[]): string {
   return argv.map(arg => '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&') + '"').join(' ');
 }
 
+// Windows redirects TEMP into a per-container package directory on process startup.
+const launchInContainer = [
+  'const fs = require("node:fs"), path = require("node:path"), cp = require("node:child_process");',
+  'const [scratch, executable, ...args] = process.argv.slice(1);',
+  'const rel = path.relative(scratch, process.env.TEMP);',
+  'if (path.isAbsolute(rel) || rel === ".." || rel.startsWith(".." + path.sep)) throw Error("Unexpected container TEMP");',
+  'fs.mkdirSync(process.env.TEMP, {recursive:true});',
+  'const child = cp.spawnSync(executable, args, {stdio:"inherit", shell:false, windowsHide:true});',
+  'if (child.error) throw child.error;',
+  'process.exitCode = child.status ?? 1;',
+].join(' ');
+
 function pathWithin(root: string, file: string): boolean {
   const rel = relative(root, file);
   return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
@@ -82,7 +94,7 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
     const readFiles = (opts.allowedReadFiles ?? []).map(p => canonical(p));
     const readwritePaths = [temp];
     if (!opts.readOnlyWorktree) readwritePaths.push(canonical(opts.allowedWriteDir ?? cwd));
-    const readonlyPaths = [...projectReads, ...readFiles, ...command.reads];
+    const readonlyPaths = [...projectReads, ...readFiles, ...command.reads, canonical(process.execPath)];
     if (opts.allowModelCliAccess) {
       const state = canonical(environment.CODEX_HOME ?? join(environment.HOME!, '.codex'));
       readwritePaths.push(state);
@@ -101,7 +113,7 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
     const scan = [...projectReads, ...readwritePaths.filter(p => p !== temp)];
     const denied = protectedEntries(scan, cwd, !!(opts.readOnlyWorktree || opts.isolatedInputs));
     for (const p of forbiddenWrites) {
-      if (p !== cwd && !pathWithin(p, cwd)) denied.push(p);
+      if (readwritePaths.some(write => pathWithin(write, p)) || !pathWithin(p, cwd)) denied.push(p);
     }
     if ([...readonlyPaths, ...readwritePaths].some(grant => denied.some(mask => pathWithin(mask, grant)))) {
       throw unavailable('Windows path grant overlaps a protected input.');
@@ -110,7 +122,8 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
       containment:{type:'processcontainer', config:{ui:{
         isolation:'container', desktopSystemControl:false, systemSettings:'none', ime:false,
       }}},
-      command:windowsCommandLine(command.argv), workingDirectory:cwd,
+      command:windowsCommandLine([process.execPath, '-e', launchInContainer, '--', temp, ...command.argv]),
+      workingDirectory:cwd,
       environment:{...environment, NODE_OPTIONS:'--preserve-symlinks --preserve-symlinks-main'},
       timeoutMs:opts.timeoutMs ?? 600_000,
       filesystem:{readonlyPaths:[...new Set(readonlyPaths.filter(p => !readwritePaths.includes(p)))],
