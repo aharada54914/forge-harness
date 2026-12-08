@@ -381,7 +381,7 @@ Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContain
 
 Azure を初めて接続するときは、次の設定を行います。
 
-1. Windows 11 クライアント VM の利用資格がある Azure サブスクリプションで、検証専用のリソースグループを用意します。VM サイズ `Standard_D4s_v5` と Windows 11 の Marketplace イメージが利用できるリージョンを選びます。[Windows クライアントのライセンス](https://learn.microsoft.com/azure/virtual-machines/windows/client-images)
+1. Windows 11 クライアント VM の利用資格がある Azure サブスクリプションで、検証専用のリソースグループを用意します。VM サイズ `Standard_D4s_v5` と Windows 11 の Marketplace イメージが利用できるリージョンを選び、Dsv5 系の 4 vCPU のクォータを確保します。サブスクリプションで Compute、Network、DevTestLab の各リソースプロバイダーを登録します。[Windows クライアントのライセンス](https://learn.microsoft.com/azure/virtual-machines/windows/client-images)
 2. Microsoft Entra のアプリまたはユーザー割り当てマネージド ID に、そのグループをスコープとして Contributor を付与します。GitHub 用のフェデレーション資格情報には、発行者 `https://token.actions.githubusercontent.com`、対象ユーザー `api://AzureADTokenExchange`、サブジェクト `repo:aharada54914/forge-harness:environment:windows-11-intel-ci` を指定します。フォークで運用する場合は所有者名とリポジトリ名を置き換えてください。[GitHub Actions と Azure の OIDC 接続](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure)
 3. GitHub の Settings → Environments → `windows-11-intel-ci` に、環境変数 `FORGE_INTEL_AZURE_CLIENT_ID`、`FORGE_INTEL_AZURE_TENANT_ID`、`FORGE_INTEL_AZURE_SUBSCRIPTION_ID`、`FORGE_INTEL_AZURE_RESOURCE_GROUP` を設定します。資格情報のシークレットは不要です。設定後は PR の失敗したジョブを再実行できます。
 
