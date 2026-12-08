@@ -109,7 +109,8 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
       containment:{type:'processcontainer', config:{ui:{
         isolation:'container', desktopSystemControl:false, systemSettings:'none', ime:false,
       }}},
-      command:windowsCommandLine(command.argv), workingDirectory:cwd, environment,
+      command:windowsCommandLine(command.argv), workingDirectory:cwd,
+      environment:{...environment, NODE_OPTIONS:'--preserve-symlinks --preserve-symlinks-main'},
       timeoutMs:opts.timeoutMs ?? 600_000,
       filesystem:{readonlyPaths:[...new Set(readonlyPaths.filter(p => !readwritePaths.includes(p)))],
         readwritePaths:[...new Set(readwritePaths)], deniedPaths:denied},

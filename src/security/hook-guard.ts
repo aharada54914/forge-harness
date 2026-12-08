@@ -1332,22 +1332,28 @@ function kernelBoundaryAvailable(cwd: string, env: NodeJS.ProcessEnv): boolean {
     if (process.platform === 'win32') {
       const secret = path.join(target, '.env.probe');
       fs.writeFileSync(secret, 'synthetic', {flag:'wx'});
+      fs.writeFileSync(path.join(target, 'control.txt'), 'readable', {flag:'wx'});
       const test = [
         'const fs = require("node:fs"); const path = require("node:path");',
+        'if (fs.readFileSync("control.txt","utf8") !== "readable") throw Error("checkout read control failed");',
         'fs.writeFileSync(path.join(process.env.TEMP, "control"), "ok");',
         'function denied(f) { try { f(); return false; } catch(e) { return ["EPERM","EACCES","EROFS","ENOENT"].includes(e.code); } }',
-        'if (!denied(() => fs.writeFileSync("blocked","x")) || !denied(() => fs.readFileSync(".env.probe"))) process.exit(1);',
+        'if (!denied(() => fs.writeFileSync("blocked","x"))) throw Error("worktree write was permitted");',
+        'if (!denied(() => fs.readFileSync(".env.probe"))) throw Error("protected read was permitted");',
         'process.stdout.write("verified");',
       ].join(' ');
       const runner = 'const {runSandboxedCommand} = await import(process.argv[1]);' +
         'const r = await runSandboxedCommand([process.execPath,"-e",process.argv[3]],' +
         '{cwd:process.argv[2], readOnlyWorktree:true, isolatedInputs:true, timeoutMs:15000});' +
+        'if (r.exitCode !== 0) process.stderr.write("probe exit " + r.exitCode + " " + r.stderr.slice(0,600));' +
         'process.exitCode = (r.exitCode === 0 && !r.timedOut && r.stdout === "verified") ? 0 : 1;';
       const result = spawnSync(process.execPath, ['--input-type=module', '-e', runner,
         new URL('../packs/support.ts', import.meta.url).href, target, test], {
-        cwd:outer, env:safeEnv(outer), timeout:30000, windowsHide:true, stdio:'ignore',
+        cwd:outer, env:safeEnv(outer), timeout:30000, windowsHide:true, encoding:'utf8',
+        stdio:['ignore','ignore','pipe'],
       });
-      return result.status === 0 && !fs.existsSync(path.join(target, 'blocked'));
+      if (result.status !== 0) throw Error(result.stderr?.trim().slice(0, 700) || result.error?.message || 'Windows probe failed');
+      return !fs.existsSync(path.join(target, 'blocked'));
     }
     const linux = process.platform === 'linux';
     const seatbelt = process.platform === 'darwin' && seatbeltActive();
@@ -1440,7 +1446,10 @@ export function runIsolationPreflight(
   catch { issues.push('ISOLATION_CHECK_INCOMPLETE: cannot enumerate worktree environment files'); }
   if (autonomous || active.has('antigravity') || active.has('copilot')) {
     try { if (!kernelBoundaryAvailable(cwd, env)) throw new Error(); }
-    catch { issues.push('ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed'); }
+    catch (error) {
+      const detail = process.platform === 'win32' && error instanceof Error ? error.message : '';
+      issues.push('ISOLATION_BOUNDARY_UNAVAILABLE: kernel write-deny probe failed' + (detail ? ' (' + detail + ')' : ''));
+    }
   }
 
   return { ok: issues.length === 0, code: issues[0]?.split(':')[0], issues };
