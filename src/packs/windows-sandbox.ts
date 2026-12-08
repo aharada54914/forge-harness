@@ -106,14 +106,17 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
       throw unavailable('Windows path grant overlaps a protected input.');
     }
     const request: ContainerRequest = {
-      containment:{type:'processcontainer'},
+      containment:{type:'processcontainer', config:{ui:{
+        isolation:'container', desktopSystemControl:false, systemSettings:'none', ime:false,
+      }}},
       command:windowsCommandLine(command.argv), workingDirectory:cwd, environment,
       timeoutMs:opts.timeoutMs ?? 600_000,
       filesystem:{readonlyPaths:[...new Set(readonlyPaths.filter(p => !readwritePaths.includes(p)))],
         readwritePaths:[...new Set(readwritePaths)], deniedPaths:denied},
       network:{egress:{default:'deny', ...(opts.allowModelCliAccess ? {allow:[{ports:[{protocol:'tcp', port:443}]}]} : {})},
         ingress:{default:'deny', hostLoopback:opts.allowLocalhost && !opts.denyLoopback ? 'allow' : 'deny'}},
-      ui:{disable:true, clipboard:'none', allowInputInjection:false},
+      // Node initializes Windows UI DLLs even when stdio is entirely piped.
+      ui:{disable:false, clipboard:'none', allowInputInjection:false},
     };
     const {spawn} = await import('@microsoft/mxc-sdk/v1');
     const child = await spawn(request);
