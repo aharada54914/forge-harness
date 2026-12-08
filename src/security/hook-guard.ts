@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createHash, randomUUID } from 'node:crypto';
+import { resolveHostCli } from '../hostgen/host-cli.ts';
 import { GUARDED_TOOLS, verifyHookRegistration } from '../hostgen/sync.ts';
 import { activeWaiver, executableCode, isScannableSource, scanAntiAlibi } from './anti-alibi.ts';
 export { scanAntiAlibi } from './anti-alibi.ts';
@@ -1187,7 +1188,10 @@ export async function codexTrustPreflight(cwd: string): Promise<boolean> {
   const source = path.join(root, '.codex', 'hooks.json');
   const entry = JSON.parse(fs.readFileSync(source, 'utf8')).hooks.PreToolUse[0];
   const expectedCommand = process.platform === 'win32' ? entry.hooks[0].commandWindows : entry.hooks[0].command;
-  const child = spawn('codex', ['app-server', '--stdio'], { cwd: root, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  const command = resolveHostCli('codex', [root]);
+  if (!command) return false;
+  const [executable, ...prefix] = command;
+  const child = spawn(executable, [...prefix, 'app-server', '--stdio'], { cwd: root, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
   child.on('error', () => child.stdout.destroy());
   child.stdin.on('error', () => child.stdout.destroy());

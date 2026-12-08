@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { buildNativeFastClient, nativeStampMatches } from '../daemon/build-fast-client.ts';
 import { ensurePeerCredentialBinaries } from '../daemon/peer-credentials.ts';
+import { resolveHostCli } from './host-cli.ts';
 import { parseYaml } from '../packs/yaml.ts';
 
 export type HostKey = 'claude-code' | 'codex' | 'copilot' | 'antigravity';
@@ -848,14 +849,16 @@ export const installPluginToHosts = (harnessRoot: string, hosts: string[], dryRu
       const [bin, ...args] = argv;
       if (!bin) continue;
       try {
-        const out = execFileSync(bin, args, { encoding: 'utf8', shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 });
-        step.results.push({ argv, exitCode: 0, output: out.trim().slice(0, 2000) });
-      } catch (e) {
-        const err = e as { status?: number | null; stderr?: string; message?: string; code?: string };
-        if (err.code === 'ENOENT') {
+        const command = resolveHostCli(bin, [harness, process.cwd()]);
+        if (!command) {
           step.skipped = `${bin} CLI not found on PATH; bundle staged at ${pluginDir}`;
           break;
         }
+        const [executable, ...prefix] = command;
+        const out = execFileSync(executable, [...prefix, ...args], { encoding: 'utf8', shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 });
+        step.results.push({ argv, exitCode: 0, output: out.trim().slice(0, 2000) });
+      } catch (e) {
+        const err = e as { status?: number | null; stderr?: string; message?: string; code?: string };
         const exitCode = typeof err.status === 'number' ? err.status : 1;
         step.results.push({ argv, exitCode, output: String(err.stderr ?? err.message ?? '').trim().slice(0, 2000) });
         errors.push(`${host}: \`${argv.join(' ')}\` failed (exit ${exitCode})`);
