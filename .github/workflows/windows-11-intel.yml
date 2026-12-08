@@ -19,7 +19,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
        github.event.pull_request.user.login == github.repository_owner)
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 120
     env:
       FORGE_TEST_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -77,8 +77,8 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 -o windows.iso https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso
-          echo 'BC3F24086EBADC94489066B5AD78089E2CF5C3491E90E790BB81A2B199C10E38  windows.iso' | shasum -a 256 --check
+          curl --fail --location --retry 3 -o windows.iso https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
+          echo '67cec5865eaa037a72ddc633a717a10a2bed50778862267223ddb9c60ef5da68  windows.iso' | shasum -a 256 --check
       - name: Select Microsoft’s unattended EFI loader on the verified DVD
         run: |
           "$RUNNER_TEMP/seed-tools/bin/python" .github/workflows/scripts/windows-11-boot-media.py "$RUNNER_TEMP/windows.iso"

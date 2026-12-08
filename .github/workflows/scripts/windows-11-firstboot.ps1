@@ -38,10 +38,10 @@ try {
     $psExe = Join-Path $PSHOME 'powershell.exe'
     $version = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     Write-Serial "FORGE guest: Windows build $($version.CurrentBuildNumber).$($version.UBR)"
-    if ([int]$version.CurrentBuildNumber -ne 26300) { throw 'Expected Windows 11 26H2 evaluation build 26300' }
+    if ([int]$version.CurrentBuildNumber -ne 26100) { throw 'Expected Windows 11 Enterprise LTSC 2024 evaluation build 26100' }
     if ([int]$version.UBR -lt 9550) {
         $attempt = Join-Path $state 'kb5124010-installed'
-        if (Test-Path -LiteralPath $attempt) { throw 'Windows still below 26300.9550 after installing KB5124010 and rebooting' }
+        if (Test-Path -LiteralPath $attempt) { throw 'Windows still below 26100.9550 after installing KB5124010 and rebooting' }
         $url = 'https://catalog.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/518df5fb-59fb-43d7-a44f-990e150b948a/public/windows11.0-kb5124010-x64_95a6272121df38221bfafc90b50baa8ec3e5294e.msu'
         $digest = '2bb0e126ccede1fb770be74b2d8783ac2f941b4efc7a388fa4a21f7ef699426a'
         $msu = Join-Path $state 'windows11-kb5124010.msu'

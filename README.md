@@ -377,7 +377,7 @@ Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保�
 
 Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContainer を使用します。WSL は不要です。x64 または ARM64 の Node.js を使用し、Windows Update で [Microsoft の対応ビルド](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) に更新してください。`forge doctor --isolation-preflight --json` は初期化したプロジェクト内で実行します。テストプロセスが一時領域に書けること、検証用ファイルの読み出しと作業ツリーへの書き込みが拒否されることを確認します。OS が隔離を提供できない場合、自律実行は停止します。
 
-**Windows 11 Intel x64 の CI** は、GitHub Actions の Intel Mac（`macos-15-intel`）で Windows 11 Enterprise 評価版を起動します。Azure の契約、手元の Intel PC、WSL は不要です。リポジトリ所有者が同じリポジトリから `main` に出した PR の作成・更新時に実行されます。手動では Actions の `Windows 11 Intel x64 verification` を選びます。
+**Windows 11 Intel x64 の CI** は、GitHub Actions の Intel Mac（`macos-26-intel`）で Windows 11 Enterprise LTSC 2024 評価版を起動します。Azure の契約、手元の Intel PC、WSL は不要です。リポジトリ所有者が同じリポジトリから `main` に出した PR の作成・更新時に実行されます。手動では Actions の `Windows 11 Intel x64 verification` を選びます。
 
 VirtualBox は Apple のハードウェア仮想化を使い、Intel ホスト上で Windows の x64 命令を実行します。ジョブは Microsoft が公開した SHA-256 で ISO を照合し、Windows に MXC 対応の累積更新を適用します。ゲスト内で Windows 11 クライアント、Intel x64 CPU、x64 版 Node.js を確認し、対象コミットでネイティブ隔離と Overdrive のテストを実行します。検証には使い捨ての VM と [Microsoft の Windows 11 Enterprise 評価版](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise) を使用します。既存の Windows 11 Intel 機でも、リポジトリのルートで `./.github/workflows/scripts/windows-11-intel.ps1` を実行できます。
 
