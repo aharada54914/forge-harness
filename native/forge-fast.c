@@ -17,6 +17,9 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 #ifndef FORGE_HARNESS_ROOT
 #define FORGE_HARNESS_ROOT ""
@@ -437,6 +440,25 @@ static int supervise_hook(char *script, long long deadline, long long reap_deadl
   return ok ? code : fallback_error();
 }
 
+static int exe_harness_root(char *out) {
+  char exe[PATH_MAX];
+#if defined(__APPLE__)
+  uint32_t size = (uint32_t)sizeof exe;
+  if (_NSGetExecutablePath(exe, &size) != 0) return -1;
+#else
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+  if (n < 0) return -1;
+  exe[n] = '\0';
+#endif
+  if (!realpath(exe, out)) return -1;
+  for (int i = 0; i < 3; i++) {
+    char *slash = strrchr(out, '/');
+    if (!slash || slash == out) return -1;
+    *slash = '\0';
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   int hook = argc > 1 && !strcmp(argv[1], "hook");
   long long start = hook ? monotonic_ns() : 0;
@@ -475,8 +497,10 @@ int main(int argc, char **argv) {
   int fd = connect_daemon(cwd, work_deadline);
   check_deadline(work_deadline, fd);
   if (fd < 0) {
+    char derived[PATH_MAX];
     const char *root = FORGE_HARNESS_ROOT;
-    if (!*root) root = getenv("FORGE_HARNESS_ROOT");
+    if (!*root && exe_harness_root(derived) == 0) root = derived;
+    if (!root || !*root) root = getenv("FORGE_HARNESS_ROOT");
     if (!root || !*root) root = cwd;
     char script[PATH_MAX];
     int n = snprintf(script, sizeof script, "%s/bin/%s", root, hook ? "forge-hook.mjs" : "forge.mjs");

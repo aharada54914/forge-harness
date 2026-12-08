@@ -2,6 +2,13 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+/** A binary that lives in the harness tree finds that tree from its own path. */
+export function nativeHarnessDefine(harnessRoot: string, outBinPath: string): string | undefined {
+  const harness = path.resolve(harnessRoot);
+  if (path.resolve(outBinPath, '..', '..', '..') === harness) return undefined;
+  return `-DFORGE_HARNESS_ROOT=${JSON.stringify(harness)}`;
+}
+
 export function buildNativeFastClient(harnessRoot: string, outBinPath: string): { built: boolean; binPath: string; reason?: string } {
   if (process.platform === 'win32') return { built: false, binPath: outBinPath, reason: 'native client is POSIX-only' };
   const src = path.join(harnessRoot, 'native', 'forge-fast.c');
@@ -11,8 +18,8 @@ export function buildNativeFastClient(harnessRoot: string, outBinPath: string): 
   }
   const cc = fs.existsSync('/usr/bin/cc') ? '/usr/bin/cc' : 'cc';
   const args = ['-std=c11', '-O3', '-Wall', '-Wextra', '-Werror'];
-  const absRoot = path.resolve(harnessRoot);
-  args.push(`-DFORGE_HARNESS_ROOT=${JSON.stringify(absRoot)}`);
+  const define = nativeHarnessDefine(harnessRoot, outBinPath);
+  if (define) args.push(define);
   fs.mkdirSync(path.dirname(outBinPath), { recursive: true });
   const tmp = `${outBinPath}.tmp-${process.pid}`;
   try {

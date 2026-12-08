@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, posix, win32 } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { entryMjs, HOOK_FILES, renderHookFile } from '../../../src/hostgen/sync.ts';
-import { checkCommittedHooks } from './check-generated.mjs';
+import { checkCommittedHooks, PORTABLE_HOOK_RULE } from './check-generated.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -21,17 +21,20 @@ for (const harness of ['/home/runner/work/forge-harness/forge-harness', String.r
     const hook = readFileSync(new URL('../../../bin/forge-hook.mjs', import.meta.url));
     put('bin/forge-hook.mjs', hook);
     const hookSha = hash(hook);
-    const native = posix.isAbsolute(harness) ? {path: posix.join(harness, '.forge/bin/forge-fast'), sha: hash('fixture')} : undefined;
-    const entry = entryMjs('.', hookSha, false, native);
-    const trust = {harness, hookSha, entrySha: hash(entry), ...(native && {fastBin: native.path, fastSha: native.sha})};
+    const entry = entryMjs('.', hookSha, false, undefined, true);
+    const trust = {harness: '.', hookSha, entrySha: hash(entry)};
     put('.forge/hooks/trust.json', JSON.stringify(trust));
     put('.forge/hooks/entry.mjs', entry);
-    put('.forge/hooks/plugin-entry.mjs', entryMjs(harness, hookSha, true));
+    put('.forge/hooks/plugin-entry.mjs', entryMjs('.', hookSha, true, undefined, true));
+    put('hooks/hooks.json', '{}\n');
     for (const [host, file] of Object.entries(HOOK_FILES)) {
-      put(file, renderHookFile(host, harness, native?.path, true, null));
+      const body = renderHookFile(host, harness, undefined, true, null);
+      assert.equal(body.includes(harness), false, PORTABLE_HOOK_RULE);
+      assert.equal(body, renderHookFile(host, root, undefined, true, null));
+      put(file, body);
     }
     const codex = JSON.parse(readFileSync(join(root, HOOK_FILES.codex))).hooks.PreToolUse[0].hooks[0];
-    assert.ok(codex.command.includes(native?.path ?? win32.join(harness, '.forge/hooks/entry.mjs')));
+    assert.match(codex.command, /^node --disallow-code-generation-from-strings \.forge\/hooks\/entry\.mjs --host codex --cwd \.$/);
     checkCommittedHooks(root);
 
     for (const [host, from, to] of [

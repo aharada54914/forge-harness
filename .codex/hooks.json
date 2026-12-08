@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/jrmag/forge-harness/.forge/bin/forge-fast hook --host codex --cwd /Users/jrmag/forge-harness",
+            "command": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host codex --cwd .",
             "commandWindows": "powershell.exe -NoProfile -NonInteractive -Command \"& node '.forge/hooks/entry.mjs' --host codex --cwd .; exit $LASTEXITCODE\"",
             "onFailure": "block",
             "timeout": 10,

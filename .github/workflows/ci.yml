@@ -35,10 +35,11 @@ jobs:
       - name: Verify committed adapters and launchers before installation
         run: node .github/workflows/scripts/check-generated.mjs
       - run: node --test .github/workflows/scripts/check-generated.test.mjs
-      - name: Install and verify native hooks
+      - name: Install native hooks without rewriting committed adapters
         shell: bash
         run: |
-          node bin/forge.mjs manifest sync --force --json
+          node bin/forge.mjs manifest sync --check --json | jq -e '.ok and (.driftedFiles == [])'
+          node bin/forge.mjs manifest sync --json | jq -e '.ok and (.writtenFiles == [])'
           test -x .forge/bin/forge-fast
           test -s .forge/bin/forge-peercred.node
           test -x .forge/bin/forge-peercred-check
@@ -86,10 +87,11 @@ jobs:
         run: /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
       - name: Verify committed adapters and launchers before installation
         run: node .github/workflows/scripts/check-generated.mjs
-      - name: Install and verify native hooks
+      - name: Install native hooks without rewriting committed adapters
         shell: bash
         run: |
-          node bin/forge.mjs manifest sync --force --json
+          node bin/forge.mjs manifest sync --check --json | jq -e '.ok and (.driftedFiles == [])'
+          node bin/forge.mjs manifest sync --json | jq -e '.ok and (.writtenFiles == [])'
           test -x .forge/bin/forge-fast
           test -s .forge/bin/forge-peercred.node
           test -x .forge/bin/forge-peercred-check

@@ -4,7 +4,7 @@
     "preToolUse": [
       {
         "type": "command",
-        "bash": "/Users/jrmag/forge-harness/.forge/bin/forge-fast hook --host copilot --cwd /Users/jrmag/forge-harness",
+        "bash": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host copilot --cwd .",
         "powershell": "& node '.forge/hooks/entry.mjs' --host copilot --cwd .; exit $LASTEXITCODE",
         "cwd": ".",
         "timeoutSec": 10,
