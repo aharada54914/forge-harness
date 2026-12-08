@@ -73,14 +73,7 @@ binary="$output/bin/qemu-system-x86_64"
 cat "$work/build/qemu-system-x86_64" > "$binary"
 chmod 755 "$binary"
 codesign --force --sign - --timestamp=none --entitlements "$work/qemu-11.1.4/accel/hvf/entitlements.plist" "$binary"
-codesign --verify --strict "$binary"
-codesign -d --entitlements - "$binary" > entitlements.plist
-/usr/bin/python3 - <<'PY'
-import plistlib
-with open("entitlements.plist", "rb") as source:
-    if plistlib.load(source).get("com.apple.security.hypervisor") is not True:
-        raise SystemExit("QEMU lacks the Hypervisor.framework entitlement")
-PY
+codesign --verify --strict -R '=entitlement["com.apple.security.hypervisor"] = true' "$binary"
 "$binary" --version
 
 # Ask the running HVF machine for the actual mapped guest physical range.
