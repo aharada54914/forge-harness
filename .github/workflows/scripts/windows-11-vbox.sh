@@ -103,10 +103,5 @@ while :; do
     tail -n 5 "$scratch/guest-lines"
     next_report=$((elapsed + 120))
   fi
-  if (( elapsed < 40 )); then
-    VBoxManage controlvm "$vm" keyboardputscancode 39 b9 >/dev/null || true
-    sleep 1
-  else
-    sleep 5
-  fi
+  sleep 5
 done

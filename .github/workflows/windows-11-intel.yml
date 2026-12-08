@@ -79,6 +79,9 @@ jobs:
           set -euo pipefail
           curl --fail --location --retry 3 -o windows.iso https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso
           echo 'BC3F24086EBADC94489066B5AD78089E2CF5C3491E90E790BB81A2B199C10E38  windows.iso' | shasum -a 256 --check
+      - name: Select Microsoft’s unattended EFI loader on the verified DVD
+        run: |
+          "$RUNNER_TEMP/seed-tools/bin/python" .github/workflows/scripts/windows-11-boot-media.py "$RUNNER_TEMP/windows.iso"
       - name: Boot Windows and verify native isolation and Overdrive
         run: |
           bash .github/workflows/scripts/windows-11-vbox.sh "$RUNNER_TEMP/windows.iso" "$RUNNER_TEMP/forge-seed.iso" "$FORGE_TEST_SHA"
