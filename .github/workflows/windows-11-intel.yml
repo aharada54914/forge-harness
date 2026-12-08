@@ -3,6 +3,10 @@ name: Windows 11 Intel x64 verification
 on:
   workflow_dispatch:
 
+concurrency:
+  group: windows-11-intel-verification
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
