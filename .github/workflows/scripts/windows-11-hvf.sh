@@ -3,14 +3,14 @@
 set -euo pipefail
 
 if [[ $# != 3 || ! $3 =~ ^[0-9a-f]{40}$ ]]; then
-  echo "Usage: $0 windows-noprompt.iso forge-seed.iso 40-character-lowercase-commit-sha" >&2
+  echo "Usage: $0 windows-noprompt.iso forge-seed.img 40-character-lowercase-commit-sha" >&2
   exit 2
 fi
 if [[ $(uname -sm) != 'Darwin x86_64' || $(sysctl -n machdep.cpu.vendor) != GenuineIntel || $(sysctl -n kern.hv_support) != 1 ]]; then
   echo 'An Intel Mac with Hypervisor.framework support is required.' >&2
   exit 1
 fi
-for tool in qemu-system-x86_64 qemu-img swtpm python3; do
+for tool in qemu-system-x86_64 qemu-img swtpm python3 mdir mtype; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 for media in "$1" "$2"; do
@@ -42,8 +42,30 @@ trap 'exit 143' TERM HUP
 
 cd "$scratch"
 ln -s "$iso" install.iso
-ln -s "$answer" answer.iso
+# QEMU owns this private copy. mtools only reads it, including while the
+# guest is writing. Final results are read again after QEMU closes the disk.
+cp "$answer" answer.img
+chmod u+w answer.img
+export MTOOLSRC="$scratch/mtools.conf"
+printf 'drive z: file="%s/answer.img" nolock\n' "$scratch" > "$MTOOLSRC"
+seed_sha=$(mtype z:/SHA.TXT | tr -d '\r')
+if [[ "$seed_sha" != "$sha" ]]; then
+  echo 'The FAT seed does not identify the requested commit.' >&2
+  exit 1
+fi
+mdir -b z:/ > seed-files
+for marker in STAGE.TXT FORGE.LOG; do
+  if grep -Fxiq "z:/$marker" seed-files; then
+    mtype "z:/$marker" > marker.before
+    if [[ -s marker.before ]]; then
+      echo "The FAT seed contains an earlier $marker." >&2
+      exit 1
+    fi
+  fi
+done
 ln -s "$logdir" logs
+: > logs/guest.log
+: > logs/stage.log
 # The SMM-based OVMF build shipped with QEMU cannot run under x86 HVF.
 # Fedora's x64 QEMU-variable-service build protects Secure Boot variables on
 # the host and includes a separate template with enrolled Microsoft keys.
@@ -83,8 +105,9 @@ qemu-system-x86_64 \
   -device ide-hd,bus=ide.0,drive=osdisk,bootindex=1 \
   -drive if=none,id=installer,file=install.iso,media=cdrom,readonly=on,format=raw \
   -device ide-cd,bus=ide.1,drive=installer,bootindex=2 \
-  -drive if=none,id=answer,file=answer.iso,media=cdrom,readonly=on,format=raw \
-  -device ide-cd,bus=ide.2,drive=answer \
+  -device qemu-xhci,id=xhci \
+  -drive if=none,id=answer,file=answer.img,format=raw,cache=writethrough \
+  -device usb-storage,bus=xhci.0,drive=answer,removable=on \
   -chardev socket,id=chrtpm,path="$scratch/tpm.sock" \
   -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
   -nic user,model=e1000e -vga std -display none -monitor none \
@@ -124,6 +147,8 @@ with socket.socket(socket.AF_UNIX) as sock:
         drives = {d["device"]: {"read": d["stats"]["rd_bytes"], "written": d["stats"]["wr_bytes"]}
                   for d in stats if d.get("device") in ("osdisk", "installer", "answer")}
         print(f"guest {elapsed}s, {state}, device bytes {drives}", flush=True)
+        if drives.get("installer", {}).get("read", 0):
+            Path("installer-read").touch()
         execute("screendump", {"filename": "screen.ppm"})
         with open("logs/monitor.log", "a", encoding="utf-8") as log:
             print(f"{elapsed}s {state} {drives}", file=log)
@@ -150,34 +175,64 @@ png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height,
 Path(f"logs/{label}.png").write_bytes(png)
 PY
 }
+read_guest_output() {
+  # A directory entry can be missing or partially updated during Setup.
+  # Preserve complete snapshots on these transient failures.
+  if mtype z:/STAGE.TXT > stage.raw 2>/dev/null; then
+    tr -d '\r' < stage.raw > stage.lines
+    if grep -Ex 'FORGE_WINDOWS_SETUP_STARTED|FORGE_WINDOWS_SPECIALIZE' stage.lines > stage.valid; then
+      if ! cmp -s stage.valid logs/stage.log; then
+        cp stage.valid logs/stage.log
+        sed 's/^/stage> /' stage.valid
+      fi
+    fi
+  fi
+  if mtype z:/FORGE.LOG > guest.raw 2>/dev/null && [[ -s guest.raw ]]; then
+    tr -d '\r' < guest.raw > logs/guest.tmp
+    mv logs/guest.tmp logs/guest.log
+    return 0
+  fi
+  return 1
+}
+
+guest_failed() { grep -Eq '^FORGE_WINDOWS_11_INTEL_FAIL( |$)' logs/guest.log; }
+guest_passed() { grep -Fxq "FORGE_WINDOWS_11_INTEL_PASS $sha" logs/guest.log; }
+
 start=$SECONDS
 next_report=5
 pass_seen=0
 reason='QEMU exited before the guest reported a result.'
 while kill -0 "$qemu_pid" 2>/dev/null; do
   elapsed=$((SECONDS - start))
-  tr -d '\r' < logs/serial.log > guest-lines
-  if grep -E "^FORGE_WINDOWS_11_INTEL_FAIL $sha( |$)" guest-lines >/dev/null; then
+  read_guest_output || true
+  if guest_failed; then
     reason='The guest reported a test failure.'
     break
   fi
-  if [[ $pass_seen == 0 ]] && grep -Fx "FORGE_WINDOWS_11_INTEL_PASS $sha" guest-lines >/dev/null; then
+  if [[ $pass_seen == 0 ]] && guest_passed; then
     pass_seen=$SECONDS
     echo 'Guest suite passed. Waiting for Windows to power off.'
   fi
   if (( pass_seen && SECONDS - pass_seen > 120 )); then reason='Guest passed but Windows did not power off.'; break; fi
   if (( elapsed >= 90 * 60 )); then reason='Windows installation or guest tests exceeded 90 minutes.'; break; fi
-  if (( elapsed >= 12 * 60 )) && ! grep -Eq 'FORGE_WINDOWS_SETUP_STARTED|FORGE guest:' guest-lines; then
-    reason='Windows Setup did not report starting within 12 minutes.'
-    break
-  fi
   if (( elapsed >= next_report )); then
     label=latest
     if (( elapsed < 180 )); then label="boot-${next_report}s"; fi
     diagnose "$elapsed" "$label" 2>>logs/qmp.log || echo 'QMP snapshot unavailable (see qmp.log).'
+    if (( elapsed >= 240 )) && [[ ! -f installer-read && ! -s logs/stage.log && ! -s logs/guest.log ]]; then
+      reason='UEFI did not read the Windows installation DVD within four minutes.'
+      break
+    fi
+    if (( elapsed >= 20 * 60 )) && [[ ! -s logs/stage.log && ! -s logs/guest.log ]]; then
+      reason='Windows Setup did not write a checkpoint within twenty minutes.'
+      break
+    fi
     echo "Firmware debug output: $(wc -c < logs/ovmf.log) bytes"
     tail -n 3 logs/ovmf.log | sed 's/^/ovmf> /'
-    tail -n 4 guest-lines | sed 's/^/guest> /'
+    if [[ ! -s logs/stage.log && ! -s logs/guest.log ]]; then
+      echo 'Waiting for Windows to write a Setup or test checkpoint on the FAT seed.'
+    fi
+    tail -n 4 logs/guest.log | sed 's/^/guest> /'
     case $next_report in
       5) next_report=20 ;;
       20) next_report=60 ;;
@@ -191,10 +246,8 @@ if ! kill -0 "$qemu_pid" 2>/dev/null; then
   status=0
   wait "$qemu_pid" || status=$?
   qemu_pid=
-  tr -d '\r' < logs/serial.log > guest-lines
-  if [[ $status == 0 ]] && grep -Fx "FORGE_WINDOWS_11_INTEL_PASS $sha" guest-lines >/dev/null &&
-      ! grep -E "^FORGE_WINDOWS_11_INTEL_FAIL $sha( |$)" guest-lines >/dev/null; then
-    tail -n 20 guest-lines | sed 's/^/guest> /'
+  if read_guest_output && [[ $status == 0 ]] && guest_passed && ! guest_failed; then
+    tail -n 20 logs/guest.log | sed 's/^/guest> /'
     exit 0
   fi
   reason="$reason Exit code $status."
@@ -205,5 +258,5 @@ echo "$reason" >&2
 df -h . | tee -a logs/host.log
 tail -n 12 logs/ovmf.log | sed 's/^/ovmf> /' >&2
 tail -n 40 logs/qemu.log | sed 's/^/qemu> /' >&2
-tail -n 60 logs/serial.log | tr -d '\r' | sed 's/^/guest> /' >&2
+tail -n 60 logs/guest.log | sed 's/^/guest> /' >&2
 exit 1

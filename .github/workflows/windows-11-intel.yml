@@ -66,7 +66,7 @@ jobs:
             iso: 888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
             sha256: 67cec5865eaa037a72ddc633a717a10a2bed50778862267223ddb9c60ef5da68
     runs-on: macos-15-intel
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       EXPECTED_BUILD: ${{ matrix.build }}
       FORGE_TEST_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -86,8 +86,11 @@ jobs:
           curl --fail --location --retry 3 -o MacPorts.pkg https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg
           echo '87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  MacPorts.pkg' | shasum -a 256 --check
           sudo installer -pkg MacPorts.pkg -target /
-          sudo /opt/local/bin/port -N -b install qemu swtpm libarchive
+          sudo /opt/local/bin/port -N -b install qemu swtpm libarchive mtools
           echo /opt/local/bin >> "$GITHUB_PATH"
+      - name: Build QEMU with a page-aligned TPM region for Intel HVF
+        timeout-minutes: 65
+        run: bash .github/workflows/scripts/build-intel-hvf-qemu.sh
       - name: Prepare unattended installation media
         timeout-minutes: 5
         run: |
@@ -105,17 +108,10 @@ jobs:
           python3 -m venv seed-tools
           echo 'pycdlib==1.22.0 --hash=sha256:bfa0b3631345a14b2741fe088398b6b8dc2838442ea607fd07d027dcc67b9e94' > seed-tools/requirements.txt
           seed-tools/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r seed-tools/requirements.txt
-          seed-tools/bin/python - <<'PY'
-          from pathlib import Path
-          from pycdlib import PyCdlib
-
-          image = PyCdlib()
-          image.new(interchange_level=3, joliet=3, vol_ident='FORGECI')
-          for path in sorted(Path('seed').iterdir()):
-              image.add_file(str(path), iso_path=f'/{path.name.upper()};1', joliet_path=f'/{path.name}')
-          image.write('forge-seed.iso')
-          image.close()
-          PY
+          touch seed/FORGECI.TAG
+          mkfile -n 64m forge-seed.img
+          mformat -i forge-seed.img -F -v FORGECI ::
+          mcopy -i forge-seed.img seed/* ::/
       - name: Download and verify Microsoft evaluation media
         timeout-minutes: 25
         working-directory: ${{ runner.temp }}
@@ -131,7 +127,7 @@ jobs:
           "$RUNNER_TEMP/seed-tools/bin/python" .github/workflows/scripts/windows-11-boot-media.py "$RUNNER_TEMP/windows.iso"
       - name: Boot Windows and verify native isolation and Overdrive
         run: |
-          bash .github/workflows/scripts/windows-11-hvf.sh "$RUNNER_TEMP/windows.iso" "$RUNNER_TEMP/forge-seed.iso" "$FORGE_TEST_SHA"
+          bash .github/workflows/scripts/windows-11-hvf.sh "$RUNNER_TEMP/windows.iso" "$RUNNER_TEMP/forge-seed.img" "$FORGE_TEST_SHA"
       - name: Save VM diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
