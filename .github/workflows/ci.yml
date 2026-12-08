@@ -189,3 +189,5 @@ jobs:
           package-manager-cache: false
       - run: npm.cmd ci
       - run: node --test tests/unit/windows-sandbox.test.ts
+      - name: Verify the Overdrive review boundary and resume path
+        run: node --test '--test-name-pattern=^Overdrive' tests/mutations/contracts.test.ts

@@ -1,6 +1,7 @@
 import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1';
 import type { CmdResult, SandboxOptions } from './support.ts';
 import { excludedWorktreeInput } from '../ledger/worktree-digest.ts';
@@ -122,12 +123,21 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
     const {spawn} = await import('@microsoft/mxc-sdk/v1');
     const child = await spawn(request);
     try {
-      const stdout = collect(child.standardOutput), stderr = collect(child.standardError);
+      const streams = [child.standardOutput, child.standardError];
+      const [stdout, stderr] = streams.map(collect);
       const input = child.standardInput;
       if (!input && opts.input) throw unavailable('Sandbox did not provide stdin.');
       input?.on('error', () => {});
       input?.end(opts.input);
-      const result = await child.wait();
+      const closePipes = () => { for (const stream of streams) stream?.destroy(); };
+      const drained = Promise.all(streams.map(stream => stream && finished(stream, {cleanup:true})));
+      const wait = child.wait().then(result => {
+        if (result.timedOut) closePipes();
+        return result;
+      });
+      const [result] = await Promise.all([wait, drained.catch(async error => {
+        if (!(await wait).timedOut) throw error;
+      })]);
       const out = stdout(), err = stderr();
       return {argv:[...argv], exitCode:result.timedOut ? 124 : result.exitCode,
         stdout:out.text, stderr:err.text, truncated:out.truncated || err.truncated,
