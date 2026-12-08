@@ -56,4 +56,7 @@ try {
     Remove-Item -LiteralPath $work -Force -Recurse -ErrorAction SilentlyContinue
 }
 
+$os = Get-CimInstance Win32_OperatingSystem
+$cpu = @(Get-CimInstance Win32_Processor)[0]
+Write-Output "$($os.Caption), build $($os.BuildNumber), $($cpu.Manufacturer) $($cpu.Name), $($cpu.AddressWidth)-bit"
 Write-Output "FORGE_WINDOWS_11_INTEL_PASS $head"
