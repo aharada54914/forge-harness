@@ -1329,6 +1329,26 @@ function kernelBoundaryAvailable(cwd: string, env: NodeJS.ProcessEnv): boolean {
   try {
     const target = path.join(outer,'protected');
     fs.mkdirSync(target);
+    if (process.platform === 'win32') {
+      const secret = path.join(target, '.env.probe');
+      fs.writeFileSync(secret, 'synthetic', {flag:'wx'});
+      const test = [
+        'const fs = require("node:fs"); const path = require("node:path");',
+        'fs.writeFileSync(path.join(process.env.TEMP, "control"), "ok");',
+        'function denied(f) { try { f(); return false; } catch(e) { return ["EPERM","EACCES","EROFS","ENOENT"].includes(e.code); } }',
+        'if (!denied(() => fs.writeFileSync("blocked","x")) || !denied(() => fs.readFileSync(".env.probe"))) process.exit(1);',
+        'process.stdout.write("verified");',
+      ].join(' ');
+      const runner = 'const {runSandboxedCommand} = await import(process.argv[1]);' +
+        'const r = await runSandboxedCommand([process.execPath,"-e",process.argv[3]],' +
+        '{cwd:process.argv[2], readOnlyWorktree:true, isolatedInputs:true, timeoutMs:15000});' +
+        'process.exitCode = (r.exitCode === 0 && !r.timedOut && r.stdout === "verified") ? 0 : 1;';
+      const result = spawnSync(process.execPath, ['--input-type=module', '-e', runner,
+        new URL('../packs/support.ts', import.meta.url).href, target, test], {
+        cwd:outer, env:safeEnv(outer), timeout:30000, windowsHide:true, stdio:'ignore',
+      });
+      return result.status === 0 && !fs.existsSync(path.join(target, 'blocked'));
+    }
     const linux = process.platform === 'linux';
     const seatbelt = process.platform === 'darwin' && seatbeltActive();
     if (seatbelt || linux && (env.FORGE_OS_SANDBOX_ACTIVE ?? process.env.FORGE_OS_SANDBOX_ACTIVE) === '1') {

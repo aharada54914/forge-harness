@@ -728,6 +728,16 @@ export async function runSandboxedCommand(argv: readonly string[], opts: Sandbox
   const temp = realpathSync.native(mkdtempSync(join(base, 'fg-')));
   let brokerDir: string | undefined;
   try {
+    if (process.platform === 'win32') {
+      const {runWindowsSandbox} = await import('./windows-sandbox.ts');
+      const env = safeEnv(temp, {TMP:temp, TEMP:temp, TMPDIR:temp});
+      for (const key of commandEnv) if (opts.env?.[key]) env[key] = opts.env[key];
+      if (opts.allowModelCliAccess) {
+        env.HOME = evaluatorHome(opts);
+        for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
+      }
+      return await runWindowsSandbox(argv, opts, temp, env);
+    }
     if (darwin) mkdirSync(join(temp, 's'), {mode:0o700});
     if (active) {
       const forwarded = Object.fromEntries(Object.entries(opts.env ?? {}).filter(([key]) => commandEnv.includes(key)));

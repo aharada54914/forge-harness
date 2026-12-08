@@ -29,6 +29,7 @@
     "test": "node --test --test-reporter=tap tests/mutations/authorization.test.ts && node --test \"tests/unit/*.test.ts\" \"tests/adversarial/*.test.ts\" tests/mutations/contracts.test.ts && node --test \"tests/properties/*.property.test.ts\" && node --test \"tests/formal/*.formal.test.ts\" && node tests/mutations/run-mutations.ts"
   },
   "dependencies": {
+    "@microsoft/mxc-sdk": "1.2.0",
     "typescript": "5.9.3"
   },
   "devDependencies": {

@@ -4,7 +4,7 @@
 
 **Overdrive Autonomous Verification Factory**
 
-Forge Harness v6.0 は、Claude Code・OpenAI Codex・GitHub Copilot・Google Antigravity（`agy`）の 4 つの AI 開発環境で使える自律検証ハーネスです。実装担当の AI（ワーカー）にコードを直させ、別のベンダーの AI に独立レビューさせる自律ループ（`Overdrive`）を回しながら、すべてのテスト実行を OS サンドボックス（macOS Seatbelt / Linux `bwrap`）に閉じ込めます。さらに、わざと仕込んだバグ（ミュータント）でテストの検出力を証明し、着手から PR マージまでの全判断を変更台帳に記録します。
+Forge Harness v6.0 は、Claude Code・OpenAI Codex・GitHub Copilot・Google Antigravity（`agy`）の 4 つの AI 開発環境で使える自律検証ハーネスです。実装担当の AI（ワーカー）にコードを直させ、別のベンダーの AI に独立レビューさせる自律ループ（`Overdrive`）を回しながら、すべてのテスト実行を OS サンドボックス（macOS Seatbelt / Linux `bwrap` / Windows 11 ProcessContainer）に閉じ込めます。さらに、わざと仕込んだバグ（ミュータント）でテストの検出力を証明し、着手から PR マージまでの全判断を変更台帳に記録します。
 
 ```sh
 forge overdrive "注文合計に数量を反映する" --check "node --test test/order.test.ts"
@@ -34,7 +34,7 @@ flowchart TD
     cli["forge CLI"]
     ledger["Overdrive 状態機械と fenced epoch 台帳"]
     packs["ドメイン契約パック (DDD / SQL / Cloud)"]
-    sandbox["OS サンドボックス (macOS Seatbelt と親 broker / Linux bwrap)"]
+    sandbox["OS サンドボックス (macOS Seatbelt / Linux bwrap / Windows 11 ProcessContainer)"]
     evidence["ミュータント検証済みゲートと別ベンダー AI の独立レビュー"]
     ready["READY_TO_SHIP (マージ待ち)"]
     shipped["DELIVERED (マージ・監査完了)"]
@@ -60,7 +60,7 @@ Forge Harness v6.0 は、`sdd-forge` の仕様駆動の規律と、`pstack` の�
 | 作業の入口 | 仕様、タスク、品質ゲート | モードと用途別プレイブック | 目標と実行可能な完了条件（`Exit Predicate`） |
 | 同一入力の差分 QA 速度 | 828.40 ms（Orders 基準値） | ベンチ対象外 | 7.59 ms（109.12 倍高速） |
 | ホストごとのツール名 | ホスト別に個別設定 | 対応表または生成時置換 | 設定ファイルの生成時に書き込むため、実行時の変換は不要 |
-| OS 隔離 | 本番 CLI のフックを起動 | 各ホストの実行環境に依存 | macOS Seatbelt / Linux `bwrap`。入れ子の子プロセスも親の制限を継承 |
+| OS 隔離 | 本番 CLI のフックを起動 | 各ホストの実行環境に依存 | macOS Seatbelt / Linux `bwrap` / Windows 11 ProcessContainer。入れ子の子プロセスも親の制限を継承 |
 | 状態の正本 | 仕様・タスク単位の成果物 | プレイブックごとの記録 | `linkSync` で確定したエポック記録と 1 つ前の記録ハッシュの連鎖 |
 | 言い訳コメント・未承認の抑制 | 品質監査で検出 | `comment-sicko` レビュー | JS/TS・Python・Go・Rust・PowerShell・SQL の字句検査＋基点 `CODEOWNERS` に紐付く署名付き免除 |
 | レビューの独立性 | 実装とゲートの役割分離 | 別セッション・複数モデル | `anthropic` / `google` / `openai` の系統を判別し、実装担当との独立性を機械判定 |
@@ -364,6 +364,7 @@ Linux で OS サンドボックスを有効にするには、次の 3 つが必�
 <details><summary><strong>Windows（Windows PowerShell 5.1・PowerShell 7）</strong></summary>
 
 ```powershell
+npm.cmd ci
 $ForgeBin = (Resolve-Path .\bin\forge.mjs).Path
 function forge { & node $ForgeBin @args }
 Set-Location C:\path\to\project
@@ -372,7 +373,9 @@ forge doctor --json
 forge doctor --isolation-preflight --json
 ```
 
-Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保護された名前付きパイプ（named pipe）を使います。生成された PowerShell ランチャーは `exit $LASTEXITCODE` で拒否コードを親プロセスへ返します。Windows PowerShell 5.1 は PowerShell 7 と既定の文字コードが異なり、日本語環境の CP932 経由では非 ASCII 文字が化ける場合があります。また、macOS Seatbelt や Linux `bwrap` に相当する Windows ネイティブのプロセス隔離プローブは未実装です。OS 隔離が必須の自律実行は、上記 `bubblewrap` 要件を満たす Linux または WSL2 環境で実行してください。
+Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保護された名前付きパイプ（named pipe）を使います。生成された PowerShell ランチャーは `exit $LASTEXITCODE` で拒否コードを親プロセスへ返します。Windows PowerShell 5.1 は PowerShell 7 と既定の文字コードが異なり、日本語環境の CP932 経由では非 ASCII 文字が化ける場合があります。
+
+Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContainer を使用します。WSL は不要です。x64 または ARM64 の Node.js を使用し、Windows Update で [Microsoft の対応ビルド](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) に更新してください。`forge doctor --isolation-preflight --json` は初期化したプロジェクト内で実行します。テストプロセスが一時領域に書けること、検証用ファイルの読み出しと作業ツリーへの書き込みが拒否されることを確認します。OS が隔離を提供できない場合、自律実行は停止します。
 
 </details>
 

@@ -15,7 +15,7 @@ const excludedPaths = [
   'changes/CHG-[0-9]+/([.]epochs|state[.]lock|evidence|reviews|state[.]json|decisions[.]tsv|trail-audit(-input)?[.]json|transcript[.]jsonl)',
 ].join('|');
 const scopePattern = '(' + excludedPaths + ')(/|$)';
-const excluded = new RegExp('^' + scopePattern);
+const excluded = new RegExp('^' + scopePattern, process.platform === 'win32' ? 'i' : '');
 export const toPosix = (p: string): string => p.split(path.sep).join('/');
 export const excludedWorktreeInput = (rel: string) => excluded.test(toPosix(rel));
 
