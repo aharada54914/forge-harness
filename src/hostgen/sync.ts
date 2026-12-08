@@ -6,7 +6,7 @@ import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, 
 import { dirname, join, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
-import { buildNativeFastClient } from '../daemon/build-fast-client.ts';
+import { buildNativeFastClient, nativeStampMatches } from '../daemon/build-fast-client.ts';
 import { ensurePeerCredentialBinaries } from '../daemon/peer-credentials.ts';
 import { parseYaml } from '../packs/yaml.ts';
 
@@ -542,7 +542,8 @@ function executableNative(path: string): string | undefined {
 
 export function activeHookLauncher(root: string): 'native-c' | 'node-esm' {
   const base = realRoot(root);
-  if (executableNative(join(base, '.forge/bin/forge-fast'))) return 'native-c';
+  const local = join(base, '.forge/bin/forge-fast');
+  if (executableNative(local) && nativeStampMatches(local)) return 'native-c';
   const trust = readIfExists(targetFile(base, TRUST));
   if (!trust) return 'node-esm';
   const fast = mapping(JSON.parse(trust)).fastBin;
