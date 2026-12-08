@@ -288,14 +288,30 @@ export interface CmdResult {
   durationMs: number;
 }
 
-/** POSIX-ish argv tokenizer (quotes + backslash). Pipes/redirects/globs are rejected: a shell is never used. */
-export const tokenize = (cmd: string): string[] => {
+/** Split a check into argv before launching it without a shell. */
+export const tokenize = (cmd: string, platform: NodeJS.Platform = process.platform): string[] => {
   const out: string[] = [];
   let cur = '';
   let quote = '';
   let started = false;
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i] ?? '';
+    if (platform === 'win32' && c === '\\' && quote !== "'") {
+      let end = i + 1;
+      while (cmd[end] === '\\') end++;
+      const count = end - i;
+      started = true;
+      if (cmd[end] === '"') {
+        cur += '\\'.repeat(Math.floor(count / 2));
+        if (count % 2) cur += '"';
+        else quote = quote ? '' : '"';
+        i = end;
+      } else {
+        cur += '\\'.repeat(count);
+        i = end - 1;
+      }
+      continue;
+    }
     if (quote) {
       if (c === quote) quote = '';
       else if (c === '\\' && quote === '"' && i + 1 < cmd.length) cur += cmd[++i];
