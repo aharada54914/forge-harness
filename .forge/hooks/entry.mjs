@@ -8,7 +8,6 @@ import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const HARNESS_REL = ".";
 const args = process.argv.slice(2);
 const at = args.indexOf('--host');
 const host = at >= 0 && args[at + 1] ? args[at + 1] : 'claude-code';
@@ -28,18 +27,21 @@ const deny = (reason) => {
 
 try {
   const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const root = resolve(repo, HARNESS_REL);
+  const root = repo;
   const hook = join(root, 'bin', 'forge-hook.mjs');
   if (createHash('sha256').update(readFileSync(hook)).digest('hex') !== "90477e42c5f7515112fc69de27662b2eae68778bd4f2aeca910ed4a867e960da") deny('hook script digest mismatch');
   if (args.length !== 4 || args[0] !== '--host' || args[2] !== '--cwd' || resolve(args[3]) !== repo)
     deny('invalid launcher arguments');
   process.chdir(repo);
-  const native = {"path":"/Users/jrmag/forge-harness/.forge/bin/forge-fast","sha":"4fe48f9b9b6418821f736b817a0ed5035c53b3faca4ae687fb7a0c24347ac58c"};
-  if (native && process.platform !== 'win32') {
-    if (createHash('sha256').update(readFileSync(native.path)).digest('hex') !== native.sha) deny('native digest mismatch');
-    const child = spawnSync(native.path, ['hook', ...args], { stdio: 'inherit' });
-    if (child.error || child.status === null) deny('native launcher failed');
-    process.exit(child.status);
+  const nativePath = join(root, '.forge', 'bin', 'forge-fast');
+  if (process.platform !== 'win32') {
+    try {
+      const expected = readFileSync(nativePath + '.sha', 'utf8').trim();
+      if (createHash('sha256').update(readFileSync(nativePath)).digest('hex') !== expected) throw new Error('native digest mismatch');
+      const child = spawnSync(nativePath, ['hook', ...args], { stdio: 'inherit' });
+      if (child.error || child.status === null) deny('native launcher failed');
+      process.exit(child.status);
+    } catch { /* this checkout has no matching binary; the verified hook script still runs */ }
   }
   process.argv = [process.execPath, hook, '--host', host];
   await import(pathToFileURL(hook).href);

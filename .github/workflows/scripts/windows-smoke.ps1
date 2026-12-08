@@ -7,10 +7,12 @@ function Invoke-Forge {
 $package = Get-Content -Raw package.json | ConvertFrom-Json
 $version = Invoke-Forge --version
 if ($version -ne $package.version) { throw "Unexpected forge version: $version" }
-$install = Invoke-Forge manifest sync --force --json | ConvertFrom-Json
-if ($install.ok -ne $true) { throw 'Manifest installation failed' }
 $check = Invoke-Forge manifest sync --check --json | ConvertFrom-Json
-if ($check.ok -ne $true -or $null -eq $check.driftedFiles -or $check.driftedFiles.Count -ne 0) { throw 'Generated files drifted' }
+if ($check.ok -ne $true -or $null -eq $check.driftedFiles -or $check.driftedFiles.Count -ne 0) { throw 'Generated files drifted before installation' }
+$install = Invoke-Forge manifest sync --json | ConvertFrom-Json
+if ($install.ok -ne $true -or $null -eq $install.writtenFiles -or $install.writtenFiles.Count -ne 0) { throw 'Manifest installation rewrote committed files' }
+$after = Invoke-Forge manifest sync --check --json | ConvertFrom-Json
+if ($after.ok -ne $true -or $null -eq $after.driftedFiles -or $after.driftedFiles.Count -ne 0) { throw 'Generated files drifted' }
 $audit = Invoke-Forge comment-sicko --json | ConvertFrom-Json
 if ($null -eq $audit.findings -or $audit.findings.Count -ne 0) { throw 'Static governance findings' }
 & node .github/workflows/scripts/windows-hooks.mjs (Get-Process -Id $PID).Path

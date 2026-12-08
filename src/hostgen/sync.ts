@@ -154,14 +154,23 @@ const psLaunch = (script: string, host: HostKey, cwd?: string): string =>
   (cwd ? psQuote(cwd) : '(Get-Location).Path') + '; exit $LASTEXITCODE';
 const winCommand = (ps: string): string => `powershell.exe -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(ps, 'utf16le').toString('base64')}`;
 
+const portableNode = (host: HostKey): string => ['node', NODE_FLAG, ENTRY, '--host', host, '--cwd', '.'].join(' ');
+
 const launch = (host: HostKey, fastBin: string | undefined, target: string, selfHosted: boolean): Launch => {
+  if (selfHosted) {
+    return {
+      // The committed command is the same on every machine. The entry file locates the checkout.
+      posix: portableNode(host),
+      powershell: `& node '${ENTRY}' --host ${host} --cwd .; exit $LASTEXITCODE`,
+      claude: { command: process.execPath, args: [NODE_FLAG, join(target, ENTRY), '--host', host, '--cwd', target] },
+    };
+  }
   const paths = posixPath.isAbsolute(target) ? posixPath : win32;
   const entry = paths.join(target, ENTRY);
   const command = fastBin ?? process.execPath;
   const args = [...(fastBin ? ['hook'] : [NODE_FLAG, entry]), '--host', host, '--cwd', target];
   return {
-    // Committed self-host registrations must also reproduce across Node installation paths.
-    posix: [selfHosted && !fastBin ? 'node' : command, ...args].map(shQuote).join(' '),
+    posix: [command, ...args].map(shQuote).join(' '),
     powershell: `& node '${ENTRY}' --host ${host} --cwd .; exit $LASTEXITCODE`,
     claude: { command, args },
   };
@@ -182,7 +191,7 @@ const isForgeHook = (entry: JsonMap): boolean => {
   const args = Array.isArray(entry.args) ? entry.args : [];
   if (args.includes(ENTRY) && args.includes('--host')) return true;
   return [entry.command, entry.bash].some(cmd => typeof cmd === 'string' &&
-    /^node --disallow-code-generation-from-strings ["']?\.forge\/hooks\/entry\.mjs["']? --host (claude-code|codex|copilot|antigravity)$/.test(cmd));
+    /^node --disallow-code-generation-from-strings ["']?\.forge\/hooks\/entry\.mjs["']? --host (claude-code|codex|copilot|antigravity)(?: --cwd \.)?$/.test(cmd));
 };
 
 const codexHooks = (posixCmd: string, ps: string): string =>
@@ -201,12 +210,13 @@ const antigravityHooks = (posixCmd: string): string =>
 export const HOOK_FILES: Readonly<Record<HostKey, string>> = {
   'claude-code': '.claude/settings.json', codex: '.codex/hooks.json', copilot: '.github/hooks/forge-hooks.json', antigravity: '.agents/hooks.json',
 };
-function hookRegistration(host: HostKey, l: Launch, windows: boolean): JsonMap {
+function hookRegistration(host: HostKey, l: Launch, windows: boolean, selfHosted = false): JsonMap {
+  const shell = selfHosted ? false : windows;
   switch (host) {
-    case 'claude-code': return { hooks: { PreToolUse: [{ matcher: CLAUDE_MATCHER, hooks: [{ type: 'command', command: windows ? winCommand(l.powershell) : l.posix, onFailure: 'block', timeout: 10, _forgeManaged: true }] }] } };
+    case 'claude-code': return { hooks: { PreToolUse: [{ matcher: CLAUDE_MATCHER, hooks: [{ type: 'command', command: shell ? winCommand(l.powershell) : l.posix, onFailure: 'block', timeout: 10, _forgeManaged: true }] }] } };
     case 'codex': return JSON.parse(codexHooks(l.posix, l.powershell));
     case 'copilot': return JSON.parse(copilotHooks(l.posix, l.powershell));
-    case 'antigravity': return JSON.parse(antigravityHooks(windows ? winCommand(l.powershell) : l.posix));
+    case 'antigravity': return JSON.parse(antigravityHooks(shell ? winCommand(l.powershell) : l.posix));
   }
 }
 function mergeHooks(existing: string | null, host: HostKey, generated: JsonMap): string {
@@ -233,10 +243,34 @@ function mergeHooks(existing: string | null, host: HostKey, generated: JsonMap):
 /** Render a registration for its installation path, independent of the OS doing the comparison. */
 export function renderHookFile(host: HostKey, target: string, fastBin: string | undefined, selfHosted: boolean, existing: string | null): string {
   const launcher = launch(host, fastBin, target, selfHosted);
-  return mergeHooks(existing, host, hookRegistration(host, launcher, !posixPath.isAbsolute(target)));
+  return mergeHooks(existing, host, hookRegistration(host, launcher, !posixPath.isAbsolute(target), selfHosted));
 }
 
-export const entryMjs = (harnessRel: string, hookSha: string, plugin = false, native?: { path: string; sha: string }): string => `#!/usr/bin/env node
+export const entryMjs = (harnessRel: string, hookSha: string, plugin = false, native?: { path: string; sha: string }, selfLocating = false): string => {
+  const locate = selfLocating
+    ? plugin
+      ? "const repo = process.cwd();\n  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');"
+      : "const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');\n  const root = repo;"
+    : `const HARNESS_REL = ${JSON.stringify(harnessRel)};\n  const repo = ${plugin ? 'process.cwd()' : "resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')"};\n  const root = resolve(repo, HARNESS_REL);`;
+  const nativeBlock = selfLocating
+    ? `const nativePath = join(root, '.forge', 'bin', 'forge-fast');
+  if (process.platform !== 'win32') {
+    try {
+      const expected = readFileSync(nativePath + '.sha', 'utf8').trim();
+      if (createHash('sha256').update(readFileSync(nativePath)).digest('hex') !== expected) throw new Error('native digest mismatch');
+      const child = spawnSync(nativePath, ['hook', ...args], { stdio: 'inherit' });
+      if (child.error || child.status === null) deny('native launcher failed');
+      process.exit(child.status);
+    } catch { /* this checkout has no matching binary; the verified hook script still runs */ }
+  }`
+    : `const native = ${JSON.stringify(native ?? null)};
+  if (native && process.platform !== 'win32') {
+    if (createHash('sha256').update(readFileSync(native.path)).digest('hex') !== native.sha) deny('native digest mismatch');
+    const child = spawnSync(native.path, ['hook', ...args], { stdio: 'inherit' });
+    if (child.error || child.status === null) deny('native launcher failed');
+    process.exit(child.status);
+  }`;
+  return `#!/usr/bin/env node
 // ${GENERATED_NOTE}
 // Verify the installed hook digest before running the CLI in this repository.
 // Any failure denies the tool call (fail-closed); Antigravity always exits 0 with a JSON decision.
@@ -246,7 +280,6 @@ import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const HARNESS_REL = ${JSON.stringify(harnessRel)};
 const args = process.argv.slice(2);
 const at = args.indexOf('--host');
 const host = at >= 0 && args[at + 1] ? args[at + 1] : 'claude-code';
@@ -265,26 +298,20 @@ const deny = (reason) => {
 };
 
 try {
-  const repo = ${plugin ? 'process.cwd()' : "resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')"};
-  const root = resolve(repo, HARNESS_REL);
+  ${locate}
   const hook = join(root, 'bin', 'forge-hook.mjs');
   if (createHash('sha256').update(readFileSync(hook)).digest('hex') !== ${JSON.stringify(hookSha)}) deny('hook script digest mismatch');
   if (args.length !== 4 || args[0] !== '--host' || args[2] !== '--cwd' || resolve(args[3]) !== repo)
     deny('invalid launcher arguments');
   process.chdir(repo);
-  const native = ${JSON.stringify(native ?? null)};
-  if (native && process.platform !== 'win32') {
-    if (createHash('sha256').update(readFileSync(native.path)).digest('hex') !== native.sha) deny('native digest mismatch');
-    const child = spawnSync(native.path, ['hook', ...args], { stdio: 'inherit' });
-    if (child.error || child.status === null) deny('native launcher failed');
-    process.exit(child.status);
-  }
+  ${nativeBlock}
   process.argv = [process.execPath, hook, '--host', host];
   await import(pathToFileURL(hook).href);
 } catch (err) {
   deny(err instanceof Error ? err.message : String(err));
 }
 `;
+};
 
 // ---------------------------------------------------------------- agents per host
 const claudeAgent = (a: AgentDef, src: string): string => {
@@ -473,17 +500,19 @@ const buildPlan = (target: string, harness: string, opts: SyncOptions): Plan => 
   const defaultBin = targetFile(target, '.forge/bin/forge-fast');
   opts.watchInput?.(defaultBin);
   inputs.push(defaultBin);
-  const fastBin = opts.useFastHookBin ? realpathSync.native(resolve(target, opts.useFastHookBin)) : executableNative(defaultBin);
+  const selfHosted = target === harness;
+  const fastBin = selfHosted ? undefined : opts.useFastHookBin ? realpathSync.native(resolve(target, opts.useFastHookBin)) : executableNative(defaultBin);
   const fastSha = fastBin ? sha(readFileSync(fastBin)) : undefined;
-  files.set(ENTRY, entryMjs(posix(relative(target, harness)) || '.', hookSha, false, fastBin ? { path: fastBin, sha: fastSha! } : undefined));
-  files.set(TRUST, json({ harness, hookSha, entrySha: sha(files.get(ENTRY)!),
-    ...(fastBin ? { fastBin, fastSha } : {}) }));
+  const embedded = fastBin && fastSha ? { path: fastBin, sha: fastSha } : undefined;
+  files.set(ENTRY, entryMjs(posix(relative(target, harness)) || '.', hookSha, false, embedded, selfHosted));
+  files.set(TRUST, json({ harness: selfHosted ? '.' : harness, hookSha, entrySha: sha(files.get(ENTRY)!),
+    ...(embedded ? { fastBin, fastSha } : {}) }));
   for (const host of Object.keys(HOOK_FILES) as HostKey[]) {
     const rel = HOOK_FILES[host];
     opts.watchInput?.(join(target, rel));
     const before = readIfExists(targetFile(target, rel));
     hookInputs.set(rel, before);
-    files.set(rel, renderHookFile(host, target, fastBin, target === harness, before));
+    files.set(rel, renderHookFile(host, target, fastBin, selfHosted, before));
   }
 
   const agents = agentsMd(manifest);
@@ -496,7 +525,7 @@ const buildPlan = (target: string, harness: string, opts: SyncOptions): Plan => 
     files.set('.claude-plugin/plugin.json', claudePluginJson(manifest, true));
     files.set('.codex-plugin/plugin.json', codexPluginJson(manifest));
     files.set('.antigravity-plugin/plugin.json', antigravityPluginJson(manifest, './.agents/agents/', './.agents/hooks.json'));
-    files.set('.forge/hooks/plugin-entry.mjs', entryMjs(harness, hookSha, true));
+    files.set('.forge/hooks/plugin-entry.mjs', entryMjs('.', hookSha, true, undefined, true));
     files.set('hooks/hooks.json', claudePluginHooks('${CLAUDE_PLUGIN_ROOT}/.forge/hooks/plugin-entry.mjs'));
   }
 
@@ -512,7 +541,9 @@ function executableNative(path: string): string | undefined {
 }
 
 export function activeHookLauncher(root: string): 'native-c' | 'node-esm' {
-  const trust = readIfExists(targetFile(root, TRUST));
+  const base = realRoot(root);
+  if (executableNative(join(base, '.forge/bin/forge-fast'))) return 'native-c';
+  const trust = readIfExists(targetFile(base, TRUST));
   if (!trust) return 'node-esm';
   const fast = mapping(JSON.parse(trust)).fastBin;
   return typeof fast === 'string' && executableNative(fast) ? 'native-c' : 'node-esm';
@@ -523,14 +554,16 @@ export function verifyHookRegistration(targetRoot: string, host: HostKey): void 
   const target = realRoot(targetRoot);
   const trust = mapping(JSON.parse(readFileSync(targetFile(target, TRUST), 'utf8')));
   const harness = realRoot(fileURLToPath(new URL('../../', import.meta.url)));
-  if (trust.harness !== harness) throw new Error('unexpected harness installation');
+  const recorded = realRoot(resolve(target, asString(trust.harness, 'harness', TRUST)));
+  if (recorded !== harness) throw new Error('unexpected harness installation');
+  const selfHosted = target === harness;
   const hookSha = sha(readFileSync(join(harness, 'bin', 'forge-hook.mjs')));
-  const registeredNative = typeof trust.fastBin === 'string' && typeof trust.fastSha === 'string' ? { path: trust.fastBin, sha: trust.fastSha } : undefined;
-  const entry = entryMjs(posix(relative(target, harness)) || '.', hookSha, false, registeredNative);
+  const registeredNative = !selfHosted && typeof trust.fastBin === 'string' && typeof trust.fastSha === 'string' ? { path: trust.fastBin, sha: trust.fastSha } : undefined;
+  const entry = entryMjs(selfHosted ? '.' : posix(relative(target, harness)) || '.', hookSha, false, registeredNative, selfHosted);
   if (trust.hookSha !== hookSha || trust.entrySha !== sha(entry) || readFileSync(targetFile(target, ENTRY), 'utf8') !== entry)
     throw new Error('hook script or launcher digest mismatch');
   let fast: string | undefined;
-  if (trust.fastBin !== undefined) {
+  if (!selfHosted && trust.fastBin !== undefined) {
     fast = asString(trust.fastBin, 'fastBin', TRUST);
     if (sha(readFileSync(fast)) !== trust.fastSha) throw new Error('native hook digest mismatch');
   }
@@ -538,8 +571,8 @@ export function verifyHookRegistration(targetRoot: string, host: HostKey): void 
   const group = host === 'antigravity' ? 'forge-guard' : 'hooks';
   const event = host === 'copilot' ? 'preToolUse' : 'PreToolUse';
   const config = mapping(registered[group]);
-  const launcher = launch(host, fast, target, target === harness);
-  const required = hookRegistration(host, launcher, process.platform === 'win32');
+  const launcher = launch(host, fast, target, selfHosted);
+  const required = hookRegistration(host, launcher, process.platform === 'win32', selfHosted);
   if (registered.disableAllHooks === true || (host === 'antigravity' && config.enabled !== true) ||
       !Array.isArray(config[event]) || json(config[event][0]) !== json((mapping(required[group])[event] as unknown[])[0]))
     throw new Error('expected active Forge hook registration is missing or changed');
@@ -682,6 +715,8 @@ export const syncHostAdapters = (targetRepoRoot: string, harnessRoot: string, op
         undo.push({ file, ...change });
         written.push(change.after === null ? rel + ' (removed)' : rel);
       }
+      const binary = join(target, '.forge/bin/forge-fast');
+      if (executableNative(binary)) atomicWrite(binary + '.sha', sha(readFileSync(binary)) + '\n');
       saveState(target, key, plan);
     }
   } catch (error) {
