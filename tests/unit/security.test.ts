@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { ForgeError } from '../../src/contracts.ts';
 import { stagePeerRuntime } from '../../src/daemon/peer-credentials.ts';
 import { runSandboxedCommand, seatbeltActive } from '../../src/packs/support.ts';
 import { validBrokerSocket } from '../../src/packs/seatbelt-broker.ts';
@@ -35,13 +36,33 @@ function signWaiver(t: TestContext, root: string, waiver: {approved_by: string},
   return JSON.parse(readFileSync(join(root, 'changes/CHG-001/reviews', role + '.json'), 'utf8'));
 }
 
+async function sandboxAvailable(cwd: string): Promise<boolean> {
+  if (process.platform === 'darwin') return existsSync('/usr/bin/sandbox-exec');
+  if (process.platform === 'linux') return existsSync('/usr/bin/bwrap');
+  if (process.platform !== 'win32') return false;
+  try {
+    const control = await runSandboxedCommand([process.execPath, '-e', 'process.stdout.write("control")'], {cwd});
+    assert.equal(control.exitCode, 0, control.stderr);
+    assert.equal(control.stdout, 'control');
+    return true;
+  } catch (error) {
+    if (process.env.FORGE_TEST_REQUIRE_WINDOWS_SANDBOX === '1' ||
+        !(error instanceof ForgeError) || error.code !== 'SANDBOX_UNAVAILABLE') throw error;
+    return false;
+  }
+}
+
+const touch = (file: string) => process.platform === 'win32'
+  ? [process.execPath, '-e', 'require("node:fs").writeFileSync(process.argv[1], "")', file]
+  : ['/usr/bin/touch', file];
+
 test('kernel sandbox permits a native write inside the worktree and denies a sibling write', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sandbox-contract-'));
   const cwd = join(dir, 'work');
   mkdirSync(cwd);
   try {
-    const invoke = (file: string) => runSandboxedCommand(['/usr/bin/touch', file], {cwd, requireOsSandbox: true});
-    if (!['linux', 'darwin'].includes(process.platform) || !existsSync(process.platform === 'linux' ? '/usr/bin/bwrap' : '/usr/bin/sandbox-exec')) {
+    const invoke = (file: string) => runSandboxedCommand(touch(file), {cwd, requireOsSandbox: true});
+    if (!await sandboxAvailable(cwd)) {
       await assert.rejects(invoke('inside'), {code: 'SANDBOX_UNAVAILABLE', exitCode: 2});
       return;
     }
@@ -56,14 +77,17 @@ test('kernel sandbox permits a native write inside the worktree and denies a sib
     mkdirSync(nested);
     const protectedFile = join(nested, '.env.fixture');
     writeFileSync(protectedFile, 'synthetic sandbox fixture');
-    const protectedRead = await runSandboxedCommand(['/usr/bin/wc', '-c', protectedFile], {cwd, requireOsSandbox: true});
+    const countBytes = process.platform === 'win32'
+      ? [process.execPath, '-e', 'console.log(require("node:fs").readFileSync(process.argv[1]).length)', protectedFile]
+      : ['/usr/bin/wc', '-c', protectedFile];
+    const protectedRead = await runSandboxedCommand(countBytes, {cwd, requireOsSandbox: true});
     if (process.platform === 'linux' && protectedRead.exitCode === 0) {
       // Some kernels allow reading the empty /dev/null bind; nodev mounts deny the open.
       assert.match(protectedRead.stdout.trimStart(), /^0\s/);
     } else {
       assert.equal(protectedRead.stdout, '');
       assert.notEqual(protectedRead.exitCode, 0);
-      assert.match(protectedRead.stderr, /permitted|denied/i);
+      assert.match(protectedRead.stderr, /permitted|denied|ENOENT/i);
     }
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
@@ -202,16 +226,18 @@ test('cloud validation isolates the project synth executable and preserves its v
   execFileSync('git', ['add', '.'], { cwd });
   execFileSync('git', ['-c','user.name=test','-c','user.email=fixture@example.invalid','commit','-qm','cloud fixture'], { cwd });
   const outside = join(cwd, 'outside-synth-output');
+  const [program, ...args] = touch(outside);
   put(cwd, 'node_modules/aws-cdk/bin/cdk', [
     "const {spawnSync} = require('node:child_process');",
     "const {writeFileSync} = require('node:fs');",
     "const {join} = require('node:path');",
-    "if (spawnSync('/usr/bin/touch', [" + JSON.stringify(outside) + "]).status === 0) process.exit(19);",
+    "const child = spawnSync(..." + JSON.stringify([program, args]) + ");",
+    "if (child.error || child.status === 0) process.exit(19);",
     "writeFileSync(join(process.argv.at(-1), 'unit.template.json'), '{}');",
   ].join('\n'));
   const result = await planAndValidateCloud(cwd, harness, {mode: 'validate'});
   assert.equal(existsSync(outside), false);
-  if (!['linux', 'darwin'].includes(process.platform) || !existsSync(process.platform === 'linux' ? '/usr/bin/bwrap' : '/usr/bin/sandbox-exec')) {
+  if (!await sandboxAvailable(cwd)) {
     assert.ok(result.diagnostic.findings.some(f => f.code === 'CLOUD_SYNTH_FAILED'));
     return;
   }
@@ -225,18 +251,19 @@ test('sandboxed node test workers discover default and explicit files and inheri
   mkdirSync(cwd);
   const file = 'application.test.js';
   const outside = join(dir, 'outside-node-test');
+  const [program, ...args] = touch(outside);
   put(cwd, file, [
     "const test = require('node:test'), assert = require('node:assert/strict');",
     "const {spawnSync} = require('node:child_process');",
     "test('application', () => {",
     "  assert.ok(process.permission);",
-    "  const child = spawnSync('/usr/bin/touch', [" + JSON.stringify(outside) + "]);",
+    "  const child = spawnSync(..." + JSON.stringify([program, args]) + ");",
     "  assert.equal(child.error, undefined);",
     "  assert.notEqual(child.status, 0);",
     "});",
   ].join('\n'));
   const run = (paths: string[]) => runSandboxedCommand([process.execPath, '--test', ...paths], {cwd, requireOsSandbox: true});
-  if (!['linux', 'darwin'].includes(process.platform) || !existsSync(process.platform === 'linux' ? '/usr/bin/bwrap' : '/usr/bin/sandbox-exec')) {
+  if (!await sandboxAvailable(cwd)) {
     await assert.rejects(run([]), {code:'SANDBOX_UNAVAILABLE', exitCode:2});
     return;
   }
