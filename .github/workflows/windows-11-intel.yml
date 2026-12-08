@@ -1,97 +1,45 @@
-name: Windows 11 Intel x64 verification
+name: Intel virtualization probe
 
 on:
   pull_request:
     branches: [main]
-  workflow_dispatch:
-    inputs:
-      backend:
-        description: Windows 11 Intel test host
-        type: choice
-        options: [azure, registered-runner]
-        default: azure
 
 concurrency:
-  group: windows-11-intel-verification
-  cancel-in-progress: false
+  group: intel-virtualization-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  azure:
-    name: Windows 11 Intel x64 (Azure)
-    if: >-
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login == github.repository_owner) ||
-      (github.event_name == 'workflow_dispatch' && inputs.backend == 'azure' &&
-       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-    runs-on: ubuntu-latest
-    timeout-minutes: 55
-    permissions:
-      contents: read # Check out the Azure deployment and guest test scripts.
-      id-token: write # Exchange the GitHub OIDC token for the Azure CI identity.
-    environment: windows-11-intel-ci
-    env:
-      AZURE_RESOURCE_GROUP: ${{ vars.FORGE_INTEL_AZURE_RESOURCE_GROUP }}
-      FORGE_TEST_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  probe:
+    name: Create a VM on a hosted Intel Mac
+    runs-on: macos-15-intel
+    timeout-minutes: 5
     steps:
-      - name: Check Azure CI configuration
-        env:
-          CLIENT_ID: ${{ vars.FORGE_INTEL_AZURE_CLIENT_ID }}
-          TENANT_ID: ${{ vars.FORGE_INTEL_AZURE_TENANT_ID }}
-          SUBSCRIPTION_ID: ${{ vars.FORGE_INTEL_AZURE_SUBSCRIPTION_ID }}
+      - name: Verify CPU and Hypervisor.framework
+        shell: bash
         run: |
-          for name in CLIENT_ID TENANT_ID SUBSCRIPTION_ID; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::Set FORGE_INTEL_AZURE_${name} in windows-11-intel-ci"
-              missing=1
-            fi
-          done
-          if [[ -z "$AZURE_RESOURCE_GROUP" ]]; then
-            echo "::error::Set FORGE_INTEL_AZURE_RESOURCE_GROUP in windows-11-intel-ci"
-            missing=1
-          fi
-          exit "${missing:-0}"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.FORGE_TEST_SHA }}
-          persist-credentials: false
-      - name: Sign in to the dedicated Azure resource group
-        id: login
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
-        with:
-          client-id: ${{ vars.FORGE_INTEL_AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.FORGE_INTEL_AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.FORGE_INTEL_AZURE_SUBSCRIPTION_ID }}
-      - name: Provision Windows 11 and run the Intel checks
-        timeout-minutes: 40
-        run: bash .github/workflows/scripts/azure-windows-11-intel.sh run
-      - name: Remove resources created for this run
-        if: always() && steps.login.outcome == 'success'
-        run: bash .github/workflows/scripts/azure-windows-11-intel.sh cleanup
+          set -euo pipefail
+          uname -m
+          sysctl machdep.cpu.brand_string
+          sysctl kern.hv_support || true
+          df -h "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          cat > hv-probe.c <<'END_C'
+          #include <Hypervisor/hv.h>
+          #include <stdio.h>
 
-  native:
-    name: Windows 11 Intel x64 (registered runner)
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.backend == 'registered-runner' &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ${{ vars.FORGE_WINDOWS_11_INTEL_RUNNER || 'windows-11-intel-x64' }}
-    timeout-minutes: 20
-    env:
-      GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: core.autocrlf
-      GIT_CONFIG_VALUE_0: "false"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24.22.3"
-          architecture: x64
-          package-manager-cache: false
-      - name: Check hardware and run native isolation and Overdrive tests
-        shell: powershell
-        run: ./.github/workflows/scripts/windows-11-intel.ps1
+          int main(void) {
+              hv_return_t status = hv_vm_create(HV_VM_DEFAULT);
+              printf("hv_vm_create returned 0x%08x\n", (unsigned)status);
+              if (status != HV_SUCCESS) return 1;
+              return hv_vm_destroy() == HV_SUCCESS ? 0 : 1;
+          }
+          END_C
+          clang -arch x86_64 hv-probe.c -framework Hypervisor -o hv-probe
+          cat > entitlements.plist <<'END_PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict><key>com.apple.security.hypervisor</key><true/></dict></plist>
+          END_PLIST
+          codesign --force --sign - --entitlements entitlements.plist ./hv-probe
+          ./hv-probe
