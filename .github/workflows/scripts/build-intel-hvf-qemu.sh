@@ -68,7 +68,11 @@ echo "7470ebfb66e8b21cd0b2754defb9fc0c850a8c14c2ddd5acf43692045f0e3b65  $work/qe
 mkdir -p "$output/bin" "$output/share"
 ln -s /opt/local/share/qemu "$output/share/qemu"
 binary="$output/bin/qemu-system-x86_64"
-ditto "$work/build/qemu-system-x86_64" "$binary"
+# Copy only Mach-O bytes. Finder metadata from the MacPorts build tree
+# invalidates strict code signing when copied alongside the executable.
+cat "$work/build/qemu-system-x86_64" > "$binary"
+chmod 755 "$binary"
+codesign --force --sign - --timestamp=none --entitlements "$work/qemu-11.1.4/accel/hvf/entitlements.plist" "$binary"
 codesign --verify --strict "$binary"
 codesign -d --entitlements - "$binary" > entitlements.plist
 /usr/bin/python3 - <<'PY'
