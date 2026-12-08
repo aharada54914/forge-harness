@@ -377,6 +377,8 @@ Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保�
 
 Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContainer を使用します。WSL は不要です。x64 または ARM64 の Node.js を使用し、Windows Update で [Microsoft の対応ビルド](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) に更新してください。`forge doctor --isolation-preflight --json` は初期化したプロジェクト内で実行します。テストプロセスが一時領域に書けること、検証用ファイルの読み出しと作業ツリーへの書き込みが拒否されることを確認します。OS が隔離を提供できない場合、自律実行は停止します。
 
+Windows 11 の Intel x64 環境では、リポジトリのルートから PowerShell で `./.github/workflows/scripts/windows-11-intel.ps1` を実行すると、OS、CPU メーカー、Node.js のアーキテクチャを表示し、`npm ci` のあとに隔離と Overdrive のテストを実行します。GitHub Actions では既定ブランチの「Windows 11 Intel x64 verification」を手動実行できます。対象マシンに `windows-11-intel-x64` ラベルを付けるか、構成済みのランナーのラベルをリポジトリ変数 `FORGE_WINDOWS_11_INTEL_RUNNER` に設定してください。
+
 </details>
 
 ## 多層防御の流れ（1 回のツール実行から独立レビューまで）
