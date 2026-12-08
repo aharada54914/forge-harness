@@ -17,7 +17,7 @@ if ($LASTEXITCODE -ne 0) { throw "node.exe --version failed ($LASTEXITCODE)" }
 
 [ordered]@{
     os = $os.Caption
-    build = $os.BuildNumber
+    build = "$($os.BuildNumber).$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR)"
     productType = $os.ProductType
     processors = @($hardware)
     nodeArchitecture = $nodeArchitecture
@@ -42,6 +42,8 @@ try {
     $env:FORGE_TEST_REQUIRE_WINDOWS_SANDBOX = '1'
     & npm.cmd ci
     if ($LASTEXITCODE -ne 0) { throw "npm ci failed ($LASTEXITCODE)" }
+    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .github/workflows/scripts/windows-smoke.ps1
+    if ($LASTEXITCODE -ne 0) { throw "Plugin installation or hook checks failed ($LASTEXITCODE)" }
     & node.exe --test tests/unit/windows-sandbox.test.ts
     if ($LASTEXITCODE -ne 0) { throw "Windows isolation tests failed ($LASTEXITCODE)" }
     & node.exe --test '--test-name-pattern=^Overdrive' tests/mutations/contracts.test.ts

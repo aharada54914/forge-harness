@@ -377,15 +377,9 @@ Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保�
 
 Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContainer を使用します。WSL は不要です。x64 または ARM64 の Node.js を使用し、Windows Update で [Microsoft の対応ビルド](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) に更新してください。`forge doctor --isolation-preflight --json` は初期化したプロジェクト内で実行します。テストプロセスが一時領域に書けること、検証用ファイルの読み出しと作業ツリーへの書き込みが拒否されることを確認します。OS が隔離を提供できない場合、自律実行は停止します。
 
-**Windows 11 Intel x64 の CI** は、リポジトリ所有者が同じリポジトリから `main` に出した PR の作成・更新時に起動します。GitHub Actions の `Windows 11 Intel x64 (Azure)` ジョブは Azure 上に検証用 VM を作り、PR のコミットを取得します。ゲスト内で Windows 11 クライアント、Intel CPU、x64 版 Node.js を確認してから、隔離・フック用の事前検査・Overdrive の検証を行います。ログには OS ビルドと CPU 名が残ります。
+**Windows 11 Intel x64 の CI** は、GitHub Actions の Intel Mac（`macos-15-intel`）で Windows 11 Enterprise 評価版を起動します。Azure の契約、手元の Intel PC、WSL は不要です。リポジトリ所有者が同じリポジトリから `main` に出した PR の作成・更新時に実行されます。手動では Actions の `Windows 11 Intel x64 verification` を選びます。
 
-Azure を初めて接続するときは、次の設定を行います。
-
-1. Windows 11 クライアント VM の利用資格がある Azure サブスクリプションで、検証専用のリソースグループを用意します。VM サイズ `Standard_D4s_v5` と Windows 11 の Marketplace イメージが利用できるリージョンを選び、Dsv5 系の 4 vCPU のクォータを確保します。サブスクリプションで Compute、Network、DevTestLab の各リソースプロバイダーを登録します。[Windows クライアントのライセンス](https://learn.microsoft.com/azure/virtual-machines/windows/client-images)
-2. Microsoft Entra のアプリまたはユーザー割り当てマネージド ID に、そのグループをスコープとして Contributor を付与します。GitHub 用のフェデレーション資格情報には、発行者 `https://token.actions.githubusercontent.com`、対象ユーザー `api://AzureADTokenExchange`、サブジェクト `repo:aharada54914/forge-harness:environment:windows-11-intel-ci` を指定します。フォークで運用する場合は所有者名とリポジトリ名を置き換えてください。[GitHub Actions と Azure の OIDC 接続](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure)
-3. GitHub の Settings → Environments → `windows-11-intel-ci` に、環境変数 `FORGE_INTEL_AZURE_CLIENT_ID`、`FORGE_INTEL_AZURE_TENANT_ID`、`FORGE_INTEL_AZURE_SUBSCRIPTION_ID`、`FORGE_INTEL_AZURE_RESOURCE_GROUP` を設定します。資格情報のシークレットは不要です。設定後は PR の失敗したジョブを再実行できます。
-
-Azure の VM・ディスク・ネットワークには利用料金がかかります。終了時には、同じジョブがこの実行用に作成したリソースを削除します。手動で実行する場合は既定ブランチの `Windows 11 Intel x64 verification` を選択します。既に Intel 機を Actions に登録している場合は `registered-runner` を選び、ラベルに `windows-11-intel-x64` またはリポジトリ変数 `FORGE_WINDOWS_11_INTEL_RUNNER` の値を使用します。実機で直接実行するコマンドは `./.github/workflows/scripts/windows-11-intel.ps1` です。
+QEMU は Apple のハードウェア仮想化（HVF）でホスト CPU をゲストに公開します。ジョブは Microsoft が公開した SHA-256 で ISO を照合し、Windows に MXC 対応の累積更新を適用します。ゲスト内で Windows 11 クライアント、Intel x64 CPU、x64 版 Node.js を確認し、対象コミットでネイティブ隔離と Overdrive のテストを実行します。検証には使い捨ての VM と [Microsoft の Windows 11 Enterprise 評価版](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise) を使用します。既存の Windows 11 Intel 機でも、リポジトリのルートで `./.github/workflows/scripts/windows-11-intel.ps1` を実行できます。
 
 </details>
 
