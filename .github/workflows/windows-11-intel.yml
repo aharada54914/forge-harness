@@ -13,83 +13,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  native:
-    name: Windows 11 Enterprise on Intel x64
+  verify:
+    name: Windows 11 Intel x64
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login == github.repository_owner)
-    runs-on: macos-26-intel
-    timeout-minutes: 120
+      ((github.event_name == 'workflow_dispatch' &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == github.repository_owner &&
+        github.actor == github.repository_owner))
+    runs-on: ${{ vars.FORGE_WINDOWS_11_INTEL_RUNNER || 'macos-26-intel' }}
+    timeout-minutes: 30
     env:
-      FORGE_TEST_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
     steps:
+      - name: Check that a Windows 11 Intel runner is configured
+        if: vars.FORGE_WINDOWS_11_INTEL_RUNNER == ''
+        shell: bash
+        run: |
+          echo '::error::Register a Windows 11 Intel x64 cloud runner, then set FORGE_WINDOWS_11_INTEL_RUNNER to its label in repository Actions variables.'
+          exit 78
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.FORGE_TEST_SHA }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Verify the Intel host and install VM tools
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          sysctl machdep.cpu.brand_string
-          test "$(sysctl -n machdep.cpu.vendor)" = GenuineIntel
-          test "$(sysctl -n kern.hv_support)" = 1
-          df -h "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP"
-          curl --fail --location --retry 3 -o VirtualBox.dmg https://download.virtualbox.org/virtualbox/7.2.22/VirtualBox-7.2.22-175245-OSX.dmg
-          echo '8ef68977c21eb94d82f0d05306d79dc2141ac2b94dcb050594fa1bc518d56a8c  VirtualBox.dmg' | shasum -a 256 --check
-          mkdir vbox-installer
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/vbox-installer" VirtualBox.dmg
-          sudo installer -pkg "$RUNNER_TEMP/vbox-installer/VirtualBox.pkg" -target /
-          hdiutil detach "$RUNNER_TEMP/vbox-installer"
-          VBoxManage --version
-      - name: Prepare unattended installation media
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          scripts="$PWD/.github/workflows/scripts"
-          cd "$RUNNER_TEMP"
-          umask 077
-          mkdir seed
-          password="W!$(openssl rand -hex 24)3"
-          sed "s/__FORGE_VM_PASSWORD__/$password/g" "$scripts/windows-11-answer.xml" > seed/Autounattend.xml
-          printf '%s\n' "$GITHUB_REPOSITORY" > seed/repo.txt
-          printf '%s\n' "$FORGE_TEST_SHA" > seed/sha.txt
-          cp "$scripts/windows-11-firstboot.ps1" seed/firstboot.ps1
-          cp "$scripts/windows-11-guest.ps1" seed/guest.ps1
-          python3 -m venv seed-tools
-          echo 'pycdlib==1.22.0 --hash=sha256:bfa0b3631345a14b2741fe088398b6b8dc2838442ea607fd07d027dcc67b9e94' > seed-tools/requirements.txt
-          seed-tools/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r seed-tools/requirements.txt
-          seed-tools/bin/python - <<'PY'
-          from pathlib import Path
-          from pycdlib import PyCdlib
-
-          image = PyCdlib()
-          image.new(interchange_level=3, joliet=3, vol_ident='FORGECI')
-          for path in sorted(Path('seed').iterdir()):
-              image.add_file(str(path), iso_path=f'/{path.name.upper()};1', joliet_path=f'/{path.name}')
-          image.write('forge-seed.iso')
-          image.close()
-          PY
-      - name: Download and verify Microsoft evaluation media
-        timeout-minutes: 25
-        working-directory: ${{ runner.temp }}
-        run: |
-          set -euo pipefail
-          curl --fail --location --retry 3 -o windows.iso https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
-          echo '67cec5865eaa037a72ddc633a717a10a2bed50778862267223ddb9c60ef5da68  windows.iso' | shasum -a 256 --check
-      - name: Select Microsoft’s unattended EFI loader on the verified DVD
-        run: |
-          "$RUNNER_TEMP/seed-tools/bin/python" .github/workflows/scripts/windows-11-boot-media.py "$RUNNER_TEMP/windows.iso"
-      - name: Boot Windows and verify native isolation and Overdrive
-        run: |
-          bash .github/workflows/scripts/windows-11-vbox.sh "$RUNNER_TEMP/windows.iso" "$RUNNER_TEMP/forge-seed.iso" "$FORGE_TEST_SHA"
-      - name: Save VM diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          name: windows-11-intel-diagnostics
-          path: ${{ runner.temp }}/forge-windows-11-logs/
-          if-no-files-found: ignore
-          retention-days: 2
+          node-version: "24.22.3"
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify the Windows client, Intel CPU, plugin, isolation and Overdrive
+        shell: powershell
+        run: ./.github/workflows/scripts/windows-11-intel.ps1
