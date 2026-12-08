@@ -36,11 +36,13 @@ jobs:
           test "$(sysctl -n kern.hv_support)" = 1
           df -h "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
-          curl --fail --location --retry 3 -o MacPorts.pkg https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg
-          echo '87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  MacPorts.pkg' | shasum -a 256 --check
-          sudo installer -pkg MacPorts.pkg -target /
-          sudo /opt/local/bin/port -N -b install qemu swtpm mtools
-          echo /opt/local/bin >> "$GITHUB_PATH"
+          curl --fail --location --retry 3 -o VirtualBox.dmg https://download.virtualbox.org/virtualbox/7.2.22/VirtualBox-7.2.22-175245-OSX.dmg
+          echo '8ef68977c21eb94d82f0d05306d79dc2141ac2b94dcb050594fa1bc518d56a8c  VirtualBox.dmg' | shasum -a 256 --check
+          mkdir vbox-installer
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/vbox-installer" VirtualBox.dmg
+          sudo installer -pkg "$RUNNER_TEMP/vbox-installer/VirtualBox.pkg" -target /
+          hdiutil detach "$RUNNER_TEMP/vbox-installer"
+          VBoxManage --version
       - name: Download and verify Microsoft evaluation media
         working-directory: ${{ runner.temp }}
         run: |
@@ -53,23 +55,22 @@ jobs:
           scripts="$PWD/.github/workflows/scripts"
           cd "$RUNNER_TEMP"
           umask 077
+          mkdir seed
           password="W!$(openssl rand -hex 24)3"
-          sed "s/__FORGE_VM_PASSWORD__/$password/g" "$scripts/windows-11-answer.xml" > Autounattend.xml
-          printf '%s\n' "$GITHUB_REPOSITORY" > repo.txt
-          printf '%s\n' "$FORGE_TEST_SHA" > sha.txt
-          mkfile -n 64m forge-seed.img
-          mformat -i forge-seed.img -F -v FORGECI ::
-          mcopy -i forge-seed.img Autounattend.xml repo.txt sha.txt ::/
-          mcopy -i forge-seed.img "$scripts/windows-11-firstboot.ps1" ::/firstboot.ps1
-          mcopy -i forge-seed.img "$scripts/windows-11-guest.ps1" ::/guest.ps1
+          sed "s/__FORGE_VM_PASSWORD__/$password/g" "$scripts/windows-11-answer.xml" > seed/Autounattend.xml
+          printf '%s\n' "$GITHUB_REPOSITORY" > seed/repo.txt
+          printf '%s\n' "$FORGE_TEST_SHA" > seed/sha.txt
+          cp "$scripts/windows-11-firstboot.ps1" seed/firstboot.ps1
+          cp "$scripts/windows-11-guest.ps1" seed/guest.ps1
+          hdiutil makehybrid -iso -joliet -default-volume-name FORGECI -o forge-seed.iso seed
       - name: Boot Windows and verify native isolation and Overdrive
         run: |
-          bash .github/workflows/scripts/windows-11-hvf.sh "$RUNNER_TEMP/windows.iso" "$RUNNER_TEMP/forge-seed.img" "$FORGE_TEST_SHA"
+          bash .github/workflows/scripts/windows-11-vbox.sh "$RUNNER_TEMP/windows.iso" "$RUNNER_TEMP/forge-seed.iso" "$FORGE_TEST_SHA"
       - name: Save VM diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-11-intel-diagnostics
-          path: ${{ runner.temp }}/forge-windows-11-hvf-logs/
+          path: ${{ runner.temp }}/forge-windows-11-logs/
           if-no-files-found: ignore
           retention-days: 2
