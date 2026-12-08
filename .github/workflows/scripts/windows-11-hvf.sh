@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# Run Windows Setup and the native CI suite on an Intel Apple hypervisor host.
+set -euo pipefail
+
+if [[ $# != 3 || ! $3 =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Usage: $0 windows-noprompt.iso forge-seed.iso 40-character-lowercase-commit-sha" >&2
+  exit 2
+fi
+if [[ $(uname -sm) != 'Darwin x86_64' || $(sysctl -n machdep.cpu.vendor) != GenuineIntel || $(sysctl -n kern.hv_support) != 1 ]]; then
+  echo 'An Intel Mac with Hypervisor.framework support is required.' >&2
+  exit 1
+fi
+for tool in qemu-system-x86_64 qemu-img swtpm python3; do
+  command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
+done
+for media in "$1" "$2"; do
+  [[ -f "$media" && -s "$media" ]] || { echo "Missing installation media: $media" >&2; exit 1; }
+done
+absolute() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$PWD" "$(basename "$1")"); }
+iso=$(absolute "$1")
+answer=$(absolute "$2")
+sha=$3
+logdir=${RUNNER_TEMP:-/tmp}/forge-windows-11-hvf-logs
+mkdir -p "$logdir"
+scratch=$(mktemp -d /tmp/forge-hvf.XXXXXXXX)
+qemu_pid=
+tpm_pid=
+cleanup() {
+  for pid in "$qemu_pid" "$tpm_pid"; do
+    if [[ -n "$pid" ]]; then
+      kill "$pid" 2>/dev/null || true
+      for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      kill -KILL "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+cd "$scratch"
+ln -s "$iso" install.iso
+ln -s "$answer" answer.iso
+ln -s "$logdir" logs
+# The SMM-based OVMF build shipped with QEMU cannot run under x86 HVF.
+# Fedora's x64 QEMU-variable-service build protects Secure Boot variables on
+# the host and includes a separate template with enrolled Microsoft keys.
+rpm_url=https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/x86_64/os/Packages/e/edk2-ovmf-20260213-4.fc44.noarch.rpm
+curl --fail --location --retry 3 --max-time 120 --output firmware.rpm "$rpm_url"
+echo 'c80210cf5519d0eb2e71c17d2f9bb1c371449c9cd645420ded8efe858be307eb  firmware.rpm' | shasum -a 256 --check
+archive_tool=$(command -v bsdtar || command -v tar)
+"$archive_tool" -xOf firmware.rpm ./usr/share/edk2/ovmf/OVMF.qemuvars.fd > firmware.fd
+"$archive_tool" -xOf firmware.rpm ./usr/share/edk2/ovmf/vars.secboot.json > vars.json
+test -s firmware.fd && test -s vars.json || { echo 'Incomplete Secure Boot firmware package' >&2; exit 1; }
+{
+  sw_vers
+  sysctl machdep.cpu.brand_string machdep.cpu.vendor kern.hv_support hw.memsize hw.ncpu
+  qemu-system-x86_64 --version
+  swtpm --version
+  df -h .
+} | tee logs/host.log
+mkdir tpm
+: > logs/ovmf.log
+: > logs/serial.log
+qemu-img create -q -f qcow2 system.qcow2 80G
+swtpm socket --tpm2 --tpmstate dir=tpm --ctrl type=unixio,path="$scratch/tpm.sock" > logs/swtpm.log 2>&1 &
+tpm_pid=$!
+for _ in {1..50}; do
+  [[ -S tpm.sock ]] && break
+  kill -0 "$tpm_pid" 2>/dev/null || break
+  sleep 0.2
+done
+if [[ ! -S tpm.sock ]]; then cat logs/swtpm.log >&2; exit 1; fi
+echo "Starting Windows 11 on $(sysctl -n machdep.cpu.brand_string) with HVF. Diagnostics: $logdir"
+qemu-system-x86_64 \
+  -machine q35,smm=off -accel hvf -cpu host -smp 2,sockets=1,cores=2,threads=1 -m 6G \
+  -bios firmware.fd -device uefi-vars-x64,jsonfile=vars.json \
+  -debugcon file:logs/ovmf.log -global isa-debugcon.iobase=0x402 \
+  -d cpu_reset -D logs/cpu-reset.log \
+  -drive if=none,id=osdisk,file=system.qcow2,format=qcow2 \
+  -device ide-hd,bus=ide.0,drive=osdisk,bootindex=1 \
+  -drive if=none,id=installer,file=install.iso,media=cdrom,readonly=on,format=raw \
+  -device ide-cd,bus=ide.1,drive=installer,bootindex=2 \
+  -drive if=none,id=answer,file=answer.iso,media=cdrom,readonly=on,format=raw \
+  -device ide-cd,bus=ide.2,drive=answer \
+  -chardev socket,id=chrtpm,path="$scratch/tpm.sock" \
+  -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
+  -nic user,model=e1000e -vga std -display none -monitor none \
+  -serial file:logs/serial.log -qmp unix:qmp.sock,server=on,wait=off \
+  > logs/qemu.log 2>&1 &
+qemu_pid=$!
+
+diagnose() {
+  echo "Guest uptime ${1}s"
+  ps -p "$qemu_pid" -o pid,%cpu,rss,etime | tee -a logs/host.log
+  python3 - "$@" <<'PY'
+import json
+import socket
+import sys
+import struct
+import zlib
+from pathlib import Path
+
+elapsed, label = sys.argv[1:]
+with socket.socket(socket.AF_UNIX) as sock:
+    sock.settimeout(3)
+    sock.connect("qmp.sock")
+    with sock.makefile("rb") as commands:
+        def execute(name, args):
+            sock.sendall(json.dumps({"execute": name, "arguments": args}).encode() + b"\n")
+            while True:
+                reply = json.loads(commands.readline())
+                if "error" in reply:
+                    raise RuntimeError(reply["error"])
+                if "return" in reply:
+                    return reply["return"]
+        if "QMP" not in json.loads(commands.readline()):
+            raise RuntimeError("QMP greeting missing")
+        execute("qmp_capabilities", {})
+        state = execute("query-status", {})["status"]
+        stats = execute("query-blockstats", {})
+        drives = {d["device"]: {"read": d["stats"]["rd_bytes"], "written": d["stats"]["wr_bytes"]}
+                  for d in stats if d.get("device") in ("osdisk", "installer", "answer")}
+        print(f"guest {elapsed}s, {state}, device bytes {drives}", flush=True)
+        execute("screendump", {"filename": "screen.ppm"})
+        with open("logs/monitor.log", "a", encoding="utf-8") as log:
+            print(f"{elapsed}s {state} {drives}", file=log)
+            for cmd in ("info cpus", "info registers", "info irq"):
+                print(execute("human-monitor-command", {"command-line": cmd}), file=log)
+
+# Some MacPorts QEMU variants omit PNG. QMP's portable P6 screenshot is
+# always available, so losslessly compress it for the diagnostics artifact.
+with open("screen.ppm", "rb") as src:
+    if src.readline().strip() != b"P6":
+        raise ValueError("Unexpected QEMU screenshot format")
+    width, height = map(int, src.readline().split())
+    if src.readline().strip() != b"255":
+        raise ValueError("Expected 8-bit RGB")
+    pixels = src.read()
+if len(pixels) != width * height * 3:
+    raise ValueError("Incomplete screenshot")
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+stride = width * 3
+rows = b"".join(b"\0" + pixels[i:i + stride] for i in range(0, len(pixels), stride))
+png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+       + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+Path(f"logs/{label}.png").write_bytes(png)
+PY
+}
+start=$SECONDS
+next_report=5
+pass_seen=0
+reason='QEMU exited before the guest reported a result.'
+while kill -0 "$qemu_pid" 2>/dev/null; do
+  elapsed=$((SECONDS - start))
+  tr -d '\r' < logs/serial.log > guest-lines
+  if grep -E "^FORGE_WINDOWS_11_INTEL_FAIL $sha( |$)" guest-lines >/dev/null; then
+    reason='The guest reported a test failure.'
+    break
+  fi
+  if [[ $pass_seen == 0 ]] && grep -Fx "FORGE_WINDOWS_11_INTEL_PASS $sha" guest-lines >/dev/null; then
+    pass_seen=$SECONDS
+    echo 'Guest suite passed. Waiting for Windows to power off.'
+  fi
+  if (( pass_seen && SECONDS - pass_seen > 120 )); then reason='Guest passed but Windows did not power off.'; break; fi
+  if (( elapsed >= 90 * 60 )); then reason='Windows installation or guest tests exceeded 90 minutes.'; break; fi
+  if (( elapsed >= 12 * 60 )) && ! grep -Eq 'FORGE_WINDOWS_SETUP_STARTED|FORGE guest:' guest-lines; then
+    reason='Windows Setup did not report starting within 12 minutes.'
+    break
+  fi
+  if (( elapsed >= next_report )); then
+    label=latest
+    if (( elapsed < 180 )); then label="boot-${next_report}s"; fi
+    diagnose "$elapsed" "$label" 2>>logs/qmp.log || echo 'QMP snapshot unavailable (see qmp.log).'
+    echo "Firmware debug output: $(wc -c < logs/ovmf.log) bytes"
+    tail -n 3 logs/ovmf.log | sed 's/^/ovmf> /'
+    tail -n 4 guest-lines | sed 's/^/guest> /'
+    case $next_report in
+      5) next_report=20 ;;
+      20) next_report=60 ;;
+      60) next_report=120 ;;
+      *) next_report=$((elapsed + 120)) ;;
+    esac
+  fi
+  sleep 5
+done
+if ! kill -0 "$qemu_pid" 2>/dev/null; then
+  status=0
+  wait "$qemu_pid" || status=$?
+  qemu_pid=
+  tr -d '\r' < logs/serial.log > guest-lines
+  if [[ $status == 0 ]] && grep -Fx "FORGE_WINDOWS_11_INTEL_PASS $sha" guest-lines >/dev/null &&
+      ! grep -E "^FORGE_WINDOWS_11_INTEL_FAIL $sha( |$)" guest-lines >/dev/null; then
+    tail -n 20 guest-lines | sed 's/^/guest> /'
+    exit 0
+  fi
+  reason="$reason Exit code $status."
+else
+  diagnose "$((SECONDS - start))" failure 2>>logs/qmp.log || true
+fi
+echo "$reason" >&2
+df -h . | tee -a logs/host.log
+tail -n 12 logs/ovmf.log | sed 's/^/ovmf> /' >&2
+tail -n 40 logs/qemu.log | sed 's/^/qemu> /' >&2
+tail -n 60 logs/serial.log | tr -d '\r' | sed 's/^/guest> /' >&2
+exit 1
