@@ -29,6 +29,7 @@ jobs:
           ref: ${{ env.FORGE_TEST_SHA }}
           persist-credentials: false
       - name: Verify the Intel host and install VM tools
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           sysctl machdep.cpu.brand_string
@@ -43,13 +44,8 @@ jobs:
           sudo installer -pkg "$RUNNER_TEMP/vbox-installer/VirtualBox.pkg" -target /
           hdiutil detach "$RUNNER_TEMP/vbox-installer"
           VBoxManage --version
-      - name: Download and verify Microsoft evaluation media
-        working-directory: ${{ runner.temp }}
-        run: |
-          set -euo pipefail
-          curl --fail --location --retry 3 -o windows.iso https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso
-          echo 'BC3F24086EBADC94489066B5AD78089E2CF5C3491E90E790BB81A2B199C10E38  windows.iso' | shasum -a 256 --check
       - name: Prepare unattended installation media
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           scripts="$PWD/.github/workflows/scripts"
@@ -62,7 +58,27 @@ jobs:
           printf '%s\n' "$FORGE_TEST_SHA" > seed/sha.txt
           cp "$scripts/windows-11-firstboot.ps1" seed/firstboot.ps1
           cp "$scripts/windows-11-guest.ps1" seed/guest.ps1
-          hdiutil makehybrid -iso -joliet -default-volume-name FORGECI -o forge-seed.iso seed
+          python3 -m venv seed-tools
+          echo 'pycdlib==1.22.0 --hash=sha256:bfa0b3631345a14b2741fe088398b6b8dc2838442ea607fd07d027dcc67b9e94' > seed-tools/requirements.txt
+          seed-tools/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r seed-tools/requirements.txt
+          seed-tools/bin/python - <<'PY'
+          from pathlib import Path
+          from pycdlib import PyCdlib
+
+          image = PyCdlib()
+          image.new(interchange_level=3, joliet=3, vol_ident='FORGECI')
+          for path in sorted(Path('seed').iterdir()):
+              image.add_file(str(path), iso_path=f'/{path.name.upper()};1', joliet_path=f'/{path.name}')
+          image.write('forge-seed.iso')
+          image.close()
+          PY
+      - name: Download and verify Microsoft evaluation media
+        timeout-minutes: 25
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 -o windows.iso https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso
+          echo 'BC3F24086EBADC94489066B5AD78089E2CF5C3491E90E790BB81A2B199C10E38  windows.iso' | shasum -a 256 --check
       - name: Boot Windows and verify native isolation and Overdrive
         run: |
           bash .github/workflows/scripts/windows-11-vbox.sh "$RUNNER_TEMP/windows.iso" "$RUNNER_TEMP/forge-seed.iso" "$FORGE_TEST_SHA"
