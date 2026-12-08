@@ -46,7 +46,7 @@ trap 'exit 143' TERM
 
 VBoxManage --version
 VBoxManage createvm --name "$vm" --ostype Windows11_64 --basefolder "$scratch" --register
-VBoxManage modifyvm "$vm" --memory 6144 --cpus 2 --cpu-profile host --ioapic on \
+VBoxManage modifyvm "$vm" --memory 6144 --cpus 2 --cpu-profile host --ioapic on --paravirt-provider none \
   --firmware efi64 --tpm-type 2.0 --graphicscontroller vboxsvga --vram 128 \
   --boot1 disk --boot2 dvd --boot3 none --boot4 none --nic1 nat --nic-type1 82540EM \
   --uart1 0x3f8 4 --uart-mode1 file "$serial"
