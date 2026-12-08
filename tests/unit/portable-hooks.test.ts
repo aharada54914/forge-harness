@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { nativeHarnessDefine } from '../../src/daemon/build-fast-client.ts';
+import { nativeHarnessDefine, nativeStampMatches, writeNativeStamp } from '../../src/daemon/build-fast-client.ts';
+import { activeHookLauncher } from '../../src/hostgen/sync.ts';
 
 export const PORTABLE_HOOK_RULE =
   'Generated hooks must resolve the checkout at runtime from the hook file location or a relative path. ' +
@@ -50,4 +52,22 @@ test('a native client installed into another repository still records that harne
   const harness = resolve('/work/forge-harness');
   const bin = join(resolve('/work/other'), '.forge', 'bin', 'forge-fast');
   assert.equal(nativeHarnessDefine(harness, bin), `-DFORGE_HARNESS_ROOT=${JSON.stringify(harness)}`);
+});
+
+test('doctor reports native-c only when the stamp matches the binary the hook will run', t => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-stamp-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, '.forge', 'bin', 'forge-fast');
+  mkdirSync(dirname(bin), { recursive: true });
+  writeFileSync(bin, 'binary-a');
+  chmodSync(bin, 0o755);
+  assert.equal(nativeStampMatches(bin), false);
+  assert.equal(activeHookLauncher(root), 'node-esm');
+  writeNativeStamp(bin);
+  assert.equal(nativeStampMatches(bin), true);
+  if (process.platform !== 'win32') assert.equal(activeHookLauncher(root), 'native-c');
+  writeFileSync(bin, 'binary-b');
+  chmodSync(bin, 0o755);
+  assert.equal(nativeStampMatches(bin), false);
+  assert.equal(activeHookLauncher(root), 'node-esm');
 });
