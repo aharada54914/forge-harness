@@ -30,8 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:
-      contents: read
-      id-token: write
+      contents: read # Check out the Azure deployment and guest test scripts.
+      id-token: write # Exchange the GitHub OIDC token for the Azure CI identity.
     environment: windows-11-intel-ci
     env:
       AZURE_RESOURCE_GROUP: ${{ vars.FORGE_INTEL_AZURE_RESOURCE_GROUP }}
