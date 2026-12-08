@@ -154,7 +154,8 @@ export function copyWorkingInputs(root: string, copyRoot: string, installedOnly 
 
 /** The checkout owns its index, refs and object database. Checks cannot write to the source repository. */
 export async function inCheckCheckout<T>(root: string, head: string, files: Set<string>, fn: (cwd: string) => Promise<T>) {
-  const temp = mkdtempSync(join(tmpdir(), 'forge-evaluator-'));
+  root = realpathSync.native(root);
+  const temp = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-evaluator-')));
   const cwd = join(temp, 'tree');
   const options = {stdio:'pipe' as const, timeout:60_000};
   try {
