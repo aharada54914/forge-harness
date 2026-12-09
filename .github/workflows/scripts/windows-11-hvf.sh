@@ -95,10 +95,12 @@ for _ in {1..50}; do
   sleep 0.2
 done
 if [[ ! -S tpm.sock ]]; then cat logs/swtpm.log >&2; exit 1; fi
+# VirtHstiDxe issues CFI status commands to verify flash write protection.
+# A read-only pflash handles these commands while keeping the firmware immutable.
 echo "Starting Windows 11 on $(sysctl -n machdep.cpu.brand_string) with HVF. Diagnostics: $logdir"
 qemu-system-x86_64 \
   -machine q35,smm=off -accel hvf -cpu host -smp 2,sockets=1,cores=2,threads=1 -m 6G \
-  -bios firmware.fd -device uefi-vars-x64,jsonfile=vars.json \
+  -drive if=pflash,unit=0,format=raw,readonly=on,file=firmware.fd -device uefi-vars-x64,jsonfile=vars.json \
   -debugcon file:logs/ovmf.log -global isa-debugcon.iobase=0x402 \
   -d cpu_reset -D logs/cpu-reset.log \
   -drive if=none,id=osdisk,file=system.qcow2,format=qcow2 \
