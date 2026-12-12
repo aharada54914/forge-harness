@@ -98,8 +98,10 @@ if [[ ! -S tpm.sock ]]; then cat logs/swtpm.log >&2; exit 1; fi
 # VirtHstiDxe issues CFI status commands to verify flash write protection.
 # A read-only pflash handles these commands while keeping the firmware immutable.
 echo "Starting Windows 11 on $(sysctl -n machdep.cpu.brand_string) with HVF. Diagnostics: $logdir"
+# This HVF backend does not request INVPCID in the secondary VM controls.
+# Keep the native Intel CPU but use untagged guest address spaces.
 qemu-system-x86_64 \
-  -machine q35,smm=off -accel hvf -cpu host -smp 2,sockets=1,cores=2,threads=1 -m 6G \
+  -machine q35,smm=off -accel hvf -cpu host,pcid=off,invpcid=off -smp 2,sockets=1,cores=2,threads=1 -m 6G \
   -drive if=pflash,unit=0,format=raw,readonly=on,file=firmware.fd -device uefi-vars-x64,jsonfile=vars.json \
   -debugcon file:logs/ovmf.log -global isa-debugcon.iobase=0x402 \
   -d cpu_reset -D logs/cpu-reset.log \
@@ -122,6 +124,7 @@ diagnose() {
   ps -p "$qemu_pid" -o pid,%cpu,rss,etime | tee -a logs/host.log
   python3 - "$@" <<'PY'
 import json
+import re
 import socket
 import sys
 import struct
@@ -141,6 +144,35 @@ with socket.socket(socket.AF_UNIX) as sock:
                     raise RuntimeError(reply["error"])
                 if "return" in reply:
                     return reply["return"]
+
+        def winpe_stop(cpu, registers):
+            # PE header offsets, timestamps and exported KiBugCheckData RVAs
+            # from index 2 of the two SHA-verified boot.wim files.
+            kernels = {26100: (0x128, 0xd98db6a6, 0xf21620),
+                       26300: (0x118, 0xfda9ed74, 0xf46be0)}
+            match = re.search(r"RIP=(ffff[0-9a-f]{12})", registers)
+            if not match:
+                return
+
+            def read_words(address, count):
+                data = execute("human-monitor-command", {
+                    "command-line": f"x/{count}gx 0x{address:x}", "cpu-index": cpu
+                })
+                return [int(v, 16) for v in re.findall(r"0x[0-9a-fA-F]+", data)]
+
+            # Windows x64 loads ntoskrnl on a 2 MiB boundary. Only report
+            # the five public stop values after verifying the kernel header.
+            start = int(match[1], 16) & ~0x1fffff
+            for offset in range(0, 0x1600000, 0x200000):
+                base = start - offset
+                for build, (pe, stamp, rva) in kernels.items():
+                    if read_words(base + pe, 2) != [0x0024866400004550, stamp]:
+                        continue
+                    stop = read_words(base + rva, 5)
+                    if len(stop) == 5 and stop[0]:
+                        print(f"WinPE {build} bug check:", *(hex(v) for v in stop))
+                    return
+
         if "QMP" not in json.loads(commands.readline()):
             raise RuntimeError("QMP greeting missing")
         execute("qmp_capabilities", {})
@@ -154,11 +186,17 @@ with socket.socket(socket.AF_UNIX) as sock:
         execute("screendump", {"filename": "screen.ppm"})
         with open("logs/monitor.log", "a", encoding="utf-8") as log:
             print(f"{elapsed}s {state} {drives}", file=log)
-            for cpu in execute("query-cpus-fast", {}):
+            # Reading registers synchronizes HVF vCPUs. Leave normal startup
+            # and the test run undisturbed, sampling only stalled Setup.
+            stalled = int(elapsed) >= 180 and not Path("logs/stage.log").stat().st_size
+            for cpu in execute("query-cpus-fast", {}) if stalled else ():
                 for cmd in ("info registers", "info lapic"):
-                    print(execute("human-monitor-command", {
+                    data = execute("human-monitor-command", {
                         "command-line": cmd, "cpu-index": cpu["cpu-index"]
-                    }), file=log)
+                    })
+                    print(data, file=log)
+                    if cmd == "info registers":
+                        winpe_stop(cpu["cpu-index"], data)
             for cmd in ("info cpus", "info irq"):
                 print(execute("human-monitor-command", {"command-line": cmd}), file=log)
 
@@ -244,7 +282,12 @@ while kill -0 "$qemu_pid" 2>/dev/null; do
       5) next_report=20 ;;
       20) next_report=60 ;;
       60) next_report=120 ;;
-      *) next_report=$((elapsed + 120)) ;;
+      *)
+        if [[ -s logs/stage.log ]]; then
+          next_report=$((elapsed + 120))
+        else
+          next_report=$((elapsed + 30))
+        fi ;;
     esac
   fi
   sleep 5
