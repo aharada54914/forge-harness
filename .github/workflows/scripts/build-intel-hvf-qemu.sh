@@ -29,11 +29,11 @@ curl --fail --location --retry 3 --max-time 180 -o recipe.tar.gz \
 echo 'db18b1e018e6684cc345b7d8d793c123e87bcfd489bd86005464ac26888951e9  recipe.tar.gz' | shasum -a 256 --check
 tar -xz -f recipe.tar.gz -C "$recipe" --strip-components 3 "macports-ports-$revision/emulators/qemu"
 grep -Fq '2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458' "$recipe/Portfile"
-cp "$script_dir/intel-hvf-tpm-ppi.patch" "$recipe/files/"
+cp "$script_dir/intel-hvf-tpm-ppi.patch" "$script_dir/intel-hvf-mtrr.patch" "$recipe/files/"
 cat >> "$recipe/Portfile" <<'PORT'
 # CI-local revision. Leave the registered MacPorts installation intact.
 revision 1001
-patchfiles-append intel-hvf-tpm-ppi.patch
+patchfiles-append intel-hvf-tpm-ppi.patch intel-hvf-mtrr.patch
 depends_build-delete port:texinfo port:py314-sphinx port:py314-sphinx_rtd_theme
 configure.args-append --disable-docs --disable-guest-agent --disable-tcg --disable-modules
 build.target qemu-system-x86_64
@@ -65,6 +65,7 @@ except subprocess.TimeoutExpired:
 PY
 work=$(sudo "$port" -q -D "$recipe" work current)
 echo "7470ebfb66e8b21cd0b2754defb9fc0c850a8c14c2ddd5acf43692045f0e3b65  $work/qemu-11.1.4/hw/tpm/tpm_ppi.c" | shasum -a 256 --check
+grep -Fq "case MSR_MTRRcap:" "$work/qemu-11.1.4/target/i386/hvf/hvf.c"
 mkdir -p "$output/bin" "$output/share"
 ln -s /opt/local/share/qemu "$output/share/qemu"
 binary="$output/bin/qemu-system-x86_64"

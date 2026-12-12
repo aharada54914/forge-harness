@@ -154,7 +154,12 @@ with socket.socket(socket.AF_UNIX) as sock:
         execute("screendump", {"filename": "screen.ppm"})
         with open("logs/monitor.log", "a", encoding="utf-8") as log:
             print(f"{elapsed}s {state} {drives}", file=log)
-            for cmd in ("info cpus", "info registers", "info irq"):
+            for cpu in execute("query-cpus-fast", {}):
+                for cmd in ("info registers", "info lapic"):
+                    print(execute("human-monitor-command", {
+                        "command-line": cmd, "cpu-index": cpu["cpu-index"]
+                    }), file=log)
+            for cmd in ("info cpus", "info irq"):
                 print(execute("human-monitor-command", {"command-line": cmd}), file=log)
 
 # Some MacPorts QEMU variants omit PNG. QMP's portable P6 screenshot is

@@ -1,0 +1,15 @@
+--- target/i386/hvf/hvf.c.orig
++++ target/i386/hvf/hvf.c
+@@ -590,4 +590,12 @@
+         val = env->msr_ia32_misc_enable;
+         break;
++    case MSR_MTRRcap:
++        /* Report the fixed and variable ranges handled by the MSR cases
++         * below so OVMF can mark runtime MMIO as uncacheable. */
++        if (env->features[FEAT_1_EDX] & CPUID_MTRR) {
++            val = MSR_MTRRcap_VCNT | MSR_MTRRcap_FIXRANGE_SUPPORT |
++                MSR_MTRRcap_WC_SUPPORTED;
++        }
++        break;
+     case MSR_MTRRphysBase(0):
+     case MSR_MTRRphysBase(1):
