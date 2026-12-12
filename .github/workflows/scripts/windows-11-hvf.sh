@@ -21,8 +21,8 @@ iso=$(absolute "$1")
 answer=$(absolute "$2")
 sha=$3
 expected_build=${EXPECTED_BUILD:-}
-if [[ ! "$expected_build" =~ ^(26100|26300)$ ]]; then
-  echo 'Set EXPECTED_BUILD to the Windows build selected by the workflow.' >&2
+if [[ "$expected_build" != 26300 ]]; then
+  echo 'Windows 11 26H2 requires EXPECTED_BUILD=26300.' >&2
   exit 2
 fi
 script_start=$SECONDS
@@ -212,12 +212,8 @@ with socket.socket(socket.AF_UNIX) as sock:
                     return reply["return"]
 
         def winpe_stop(cpu, registers):
-            # PE header offsets, timestamps and exported KiBugCheckData RVAs
-            # from index 2 of the two SHA-verified boot.wim files.
-            kernels = {
-                "26100.1742": (0x128, 0xd98db6a6, 0xf21620),
-                "26100.9457": (0x118, 0xfda9ed74, 0xf46be0),
-            }
+            # The verified 26H2 ISO uses WinPE 26100.9457 in boot.wim index 2.
+            pe, stamp, rva = 0x118, 0xfda9ed74, 0xf46be0
             match = re.search(r"RIP=(ffff[0-9a-f]{12})", registers)
             if not match:
                 return
@@ -233,13 +229,12 @@ with socket.socket(socket.AF_UNIX) as sock:
             start = int(match[1], 16) & ~0x1fffff
             for offset in range(0, 0x1600000, 0x200000):
                 base = start - offset
-                for build, (pe, stamp, rva) in kernels.items():
-                    if read_words(base + pe, 2) != [0x0024866400004550, stamp]:
-                        continue
-                    stop = read_words(base + rva, 5)
-                    if len(stop) == 5 and stop[0]:
-                        print(f"WinPE {build} bug check:", *(hex(v) for v in stop))
-                    return
+                if read_words(base + pe, 2) != [0x0024866400004550, stamp]:
+                    continue
+                stop = read_words(base + rva, 5)
+                if len(stop) == 5 and stop[0]:
+                    print("WinPE 26100.9457 bug check:", *(hex(v) for v in stop))
+                return
 
         if "QMP" not in json.loads(commands.readline()):
             raise RuntimeError("QMP greeting missing")

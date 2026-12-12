@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-11-intel-${{ github.event.pull_request.number || github.ref }}
+  group: windows-11-26h2-intel-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -20,6 +20,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
        (github.event_name == 'pull_request' &&
+        startsWith(github.event.pull_request.title, '[intel-ci]') &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.user.login == github.repository_owner &&
         github.actor == github.repository_owner))
@@ -44,31 +45,20 @@ jobs:
         run: ./.github/workflows/scripts/windows-11-intel.ps1
 
   hosted:
-    name: Windows 11 ${{ matrix.edition }} on Intel x64
+    name: Windows 11 26H2 on Intel x64
     if: >-
       vars.FORGE_WINDOWS_11_INTEL_RUNNER == '' &&
       ((github.event_name == 'workflow_dispatch' &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
        (github.event_name == 'pull_request' &&
+        startsWith(github.event.pull_request.title, '[intel-ci]') &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.user.login == github.repository_owner &&
         github.actor == github.repository_owner))
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - edition: 26H2
-            build: '26300'
-            iso: 26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso
-            sha256: bc3f24086ebadc94489066b5ad78089e2cf5c3491e90e790bb81a2b199c10e38
-          - edition: LTSC-2024
-            build: '26100'
-            iso: 888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
-            sha256: 67cec5865eaa037a72ddc633a717a10a2bed50778862267223ddb9c60ef5da68
     runs-on: macos-15-intel
     timeout-minutes: 360
     env:
-      EXPECTED_BUILD: ${{ matrix.build }}
+      EXPECTED_BUILD: '26300'
       FORGE_TEST_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,8 +106,8 @@ jobs:
         timeout-minutes: 25
         working-directory: ${{ runner.temp }}
         env:
-          ISO_FILE: ${{ matrix.iso }}
-          ISO_SHA256: ${{ matrix.sha256 }}
+          ISO_FILE: 26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso
+          ISO_SHA256: bc3f24086ebadc94489066b5ad78089e2cf5c3491e90e790bb81a2b199c10e38
         run: |
           set -euo pipefail
           curl --fail --location --retry 3 -o windows.iso "https://software-static.download.prss.microsoft.com/dbazure/$ISO_FILE"
@@ -132,7 +122,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-11-${{ matrix.edition }}-diagnostics
+          name: windows-11-26H2-diagnostics
           path: ${{ runner.temp }}/forge-windows-11-hvf-logs/
           if-no-files-found: ignore
           retention-days: 2

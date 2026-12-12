@@ -377,9 +377,16 @@ Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保�
 
 Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContainer を使用します。WSL は不要です。x64 または ARM64 の Node.js を使用し、Windows Update で [Microsoft の対応ビルド](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) に更新してください。`forge doctor --isolation-preflight --json` は初期化したプロジェクト内で実行します。テストプロセスが一時領域に書けること、検証用ファイルの読み出しと作業ツリーへの書き込みが拒否されることを確認します。OS が隔離を提供できない場合、自律実行は停止します。
 
-**Windows 11 Intel x64 の CI** は、リポジトリ所有者が同じリポジトリから `main` に出した PR を更新すると起動します。既定ブランチから手動でも実行できます。ワークフロー名は `Windows 11 Intel x64 verification` です。
+**Windows の通常 CI** は PR ごとに Windows Server x64 で PowerShell 5.1 と 7、Windows 11 ARM64 で OS 隔離と Overdrive を検証します。
 
-既定の実行先は GitHub Actions の Intel Mac です。26H2 と Enterprise LTSC 2024 の公式評価版を別々のジョブで起動します。インストールと Windows Update には QEMU のソフトウェアエミュレーションを使います。電源を切った後、同じディスクを Intel Mac のハードウェア仮想化で起動して検証します。ゲスト側で Windows 11 クライアント、Intel CPU、64 ビットの OS と Node.js を確認し、対象コミットでプラグインのインストール、フックの許可・拒否、MXC による隔離、Overdrive をテストします。セットアップの進行状況はゲストが書き込む FAT ボリュームで確認できます。
+**Windows 11 Intel x64 の CI** は Windows のインストールと更新に時間がかかるため、通常の PR では実行しません。必要な場合は次のいずれかで起動します。
+
+- 既定ブランチでは GitHub Actions の `Windows 11 Intel x64 verification` から `Run workflow` を選びます。
+- PR ではリポジトリ所有者が同じリポジトリから `main` 向けに、タイトルの先頭に `[intel-ci]` を付けて作成します。既存 PR はタイトル変更後に次のコミットをプッシュするか、PR を再オープンすると起動します。以後のプッシュで再実行を止めるには、この接頭辞を外します。
+
+Intel ジョブがスキップされた場合、Intel 環境での動作は未検証です。
+
+既定の実行先は GitHub Actions の Intel Mac です。Windows 11 Enterprise 26H2 x64 の公式評価版を起動します。インストールと Windows Update には QEMU のソフトウェアエミュレーションを使います。電源を切った後、同じディスクを Intel Mac のハードウェア仮想化で起動して検証します。ゲスト側で Windows 11 クライアント、Intel CPU、64 ビットの OS と Node.js を確認し、対象コミットでプラグインのインストール、フックの許可・拒否、MXC による隔離、Overdrive をテストします。セットアップの進行状況はゲストが書き込む FAT ボリュームで確認できます。
 
 専用の Windows 11 Intel x64 ランナーを使う場合は、Windows Update と Git のインストールを済ませ、Settings → Actions → Runners で登録します。リポジトリ変数 `FORGE_WINDOWS_11_INTEL_RUNNER` に専用ラベルを設定すると、そのマシンで検証します。Windows 上で同じ検証を実行するコマンドは `./.github/workflows/scripts/windows-11-intel.ps1` です。どちらの実行方法も WSL や Azure 契約は不要です。
 
