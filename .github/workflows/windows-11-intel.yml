@@ -86,7 +86,7 @@ jobs:
           curl --fail --location --retry 3 -o MacPorts.pkg https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg
           echo '87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  MacPorts.pkg' | shasum -a 256 --check
           sudo installer -pkg MacPorts.pkg -target /
-          sudo /opt/local/bin/port -N -b install qemu swtpm libarchive mtools
+          sudo /opt/local/bin/port -N install qemu swtpm libarchive mtools
           echo /opt/local/bin >> "$GITHUB_PATH"
       - name: Build QEMU with a page-aligned TPM region for Intel HVF
         timeout-minutes: 65
