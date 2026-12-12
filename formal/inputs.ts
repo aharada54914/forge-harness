@@ -1,6 +1,7 @@
 import {closeSync,existsSync,fstatSync,mkdirSync,mkdtempSync,readFileSync,symlinkSync,statSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
 import {dirname,join,relative,sep} from 'node:path';
 import {computeInputContentDigests,seatbeltInputMask} from '../src/ledger/worktree-digest.ts';
+import {runSandboxedCommand} from '../src/packs/support.ts';
 import {inVerificationCopy} from '../src/ledger/quality-evidence.ts';
 import {commitTree,git,internals,scratch} from './fixture.ts';
 import {search,done} from './search.ts';
@@ -22,24 +23,47 @@ export async function inputs() {
     }
     git(root,['add','tracked']);
     const head=commitTree(root,git(root,['write-tree']),'fixture');git(root,['update-ref','HEAD',head]);
-    symlinkSync('tracked',join(root,'link-relative'));symlinkSync(join(root,'tracked'),join(root,'link-absolute'));
+    const windows=process.platform==='win32';
+    const link=(name:string)=>{
+      if(windows) symlinkSync(join(root,'linked'),join(root,name),'junction');
+      else symlinkSync(name==='link-relative'?'tracked':join(root,'tracked'),join(root,name));
+    };
+    if(windows) {
+      mkdirSync(join(root,'linked'));
+      writeFileSync(join(root,'linked','tracked'),'sample');
+    }
+    link('link-relative');link('link-absolute');
     const {linuxInputMasks,sandboxPrefix}=await internals('../src/packs/support.ts',['linuxInputMasks','sandboxPrefix']);
     const mask=seatbeltInputMask(root).match(/#"\/([^"]+)"/)?.[1];
     if(!mask) throw Error('Unrecognized Seatbelt mask');
     const seatbelt=new RegExp('^'+mask);
     const masks=join(tmp.root,'masks'); mkdirSync(masks);
-    const bindings:Map<string,string>=linuxInputMasks([root],masks,[root]);
+    const bindings:Map<string,string>=windows?new Map():linuxInputMasks([root],masks,[root]);
     const masked=[...bindings.keys()].map(path=>relative(root,path));
-    const copied=await inVerificationCopy(root,head,async cwd=>files.map(([p])=>existsSync(join(cwd,p)) && readFileSync(join(cwd,p),'utf8')==='sample'));
+    const paths=files.map(([p])=>windows && p.startsWith('link-')?join(p,'tracked'):p);
+    const copied=await inVerificationCopy(root,head,async cwd=>paths.map(p=>existsSync(join(cwd,p)) && readFileSync(join(cwd,p),'utf8')==='sample'));
+    let visible:boolean[]=[];
+    if(windows) {
+      const probe="const fs=require('node:fs');console.log(JSON.stringify(JSON.parse(process.argv[1]).map(p=>{"+
+        "try{return fs.readFileSync(p,'utf8')==='sample'}catch(e){if(!['ENOENT','EACCES','EPERM'].includes(e.code))throw e;return false}})))";
+      const trial=await runSandboxedCommand([process.execPath,'-e',probe,JSON.stringify(paths)],
+        {cwd:root,readOnlyWorktree:true,isolatedInputs:true,requireOsSandbox:true});
+      if(trial.exitCode!==0) throw Error(trial.stderr);
+      visible=JSON.parse(trial.stdout);
+    }
     const results=files.map(([p,expected],i)=>{
       const file=join(root,p), before=JSON.stringify(computeInputContentDigests(root));
       // A link entry binds its destination. Remove just the alias to measure its own membership.
       if(p.startsWith('link-')) unlinkSync(file);else writeFileSync(file,'different bytes');
       const hashed=before!==JSON.stringify(computeInputContentDigests(root));
-      if(p.startsWith('link-')) symlinkSync(p==='link-relative'?'tracked':join(root,'tracked'),file);else writeFileSync(file,'sample');
-      return {p,expected,hashed,copied:copied[i],seatbelt:!seatbelt.test(p),bwrap:!masked.some(m=>p===m || p.startsWith(m+sep))};
+      if(p.startsWith('link-')) link(p);else writeFileSync(file,'sample');
+      // MXC masks reparse points even when the verified private copy can safely relocate them.
+      const isolated=windows?visible[i]===(expected && !p.startsWith('link-')):masked.some(m=>p===m || p.startsWith(m+sep))!==expected;
+      return {p,expected,hashed,copied:copied[i],seatbelt:!seatbelt.test(p),isolated};
     });
-    const external=join(tmp.root,'outside');writeFileSync(external,'sample');symlinkSync(external,join(root,'link-external'));
+    const external=join(tmp.root,'outside');
+    if(windows) {mkdirSync(external);symlinkSync(external,join(root,'link-external'),'junction');}
+    else {writeFileSync(external,'sample');symlinkSync(external,join(root,'link-external'));}
     let digestError='',copyError='';
     try {computeInputContentDigests(root);} catch(e) {digestError=String((e as {code?:string}).code);}
     try {await inVerificationCopy(root,head,async()=>true);} catch(e) {copyError=String((e as {code?:string}).code);}
@@ -47,7 +71,7 @@ export async function inputs() {
     const report=search('InputScopeEquivalence',roots,s=>{
       if(s.checked) return [done(s)];
       const r=results.find(r=>r.p===s.path);
-      const valid=r?[r.hashed,r.copied,r.seatbelt,r.bwrap].every(x=>x===r.expected):
+      const valid=r?r.isolated && [r.hashed,r.copied,r.seatbelt].every(x=>x===r.expected):
         digestError==='EXTERNAL_WORKTREE_SYMLINK' && copyError===digestError;
       return [{action:r?'compare original input bytes':'reject external input',to:{...s,checked:true},violation:valid?undefined:'InputScope'}];
     });

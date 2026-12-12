@@ -398,6 +398,19 @@ Intel ジョブがスキップされた場合、Intel 環境での動作は未�
 
 Azure CLI にログインした Linux からも、同じ VM に対して `AZURE_RESOURCE_GROUP`、`AZURE_VM_NAME`、`GITHUB_REPOSITORY`（公開リポジトリの owner/name）、`FORGE_TEST_SHA`（40 桁）を設定し、`bash .github/workflows/scripts/windows-11-azure.sh` で実行できます。対象 SHA とゲストの成功記録が一致したときだけ合格です。ワークフローは既存 VM を使い、課金の停止や VM の削除は行いません。
 
+Azure ではプラグイン、フック、OS 隔離、Overdrive の確認に続いて `npm test` を実行します。Windows x64 の検証記録で、有効なミュータントが16件以上あり、すべて検出されたことを確認します。Windows では Node 版フックと PowerShell の登録を変異させます。Linux と macOS では引き続き C 版ランチャーを検証します。
+
+Windows の MXC 内でさらに MXC を起動すると、`0x800706D9` で拒否されることがあります。プロジェクトの `npm test` には通常のテストを登録し、`forge gate-calibration` はデスクトップから別に実行してください。各テストは個別の読み取り専用コンテナで実行されます。
+
+**実際の AI によるレビュー**は個人の認証情報を使うため、CI の対象外です。信頼できる Windows x64 環境で Claude Code と Codex にサインインし、次のコマンドをリポジトリのルートから実行します。
+
+```powershell
+node .github/workflows/scripts/windows-live-review.mjs --preflight
+node .github/workflows/scripts/windows-live-review.mjs --live
+```
+
+`--preflight` はログイン状態を調べます。未認証なら終了コード 78 を返します。`--live` は両サービスの利用枠を消費します。一時リポジトリのサンプルについて Claude が修正仕様を書き、Forge の `eval` が Codex にレビューを依頼します。別ベンダーによる合格判定、入力のハッシュ、レビュー前後の作業ツリーの一致を確認します。
+
 </details>
 
 ## 多層防御の流れ（1 回のツール実行から独立レビューまで）

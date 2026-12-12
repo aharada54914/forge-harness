@@ -143,8 +143,8 @@ export function copyWorkingInputs(root: string, copyRoot: string, installedOnly 
         else if (entry.isSymbolicLink()) {
           const target = join(copyRoot, inputSymlinkTarget(root, rel));
           // Windows needs the target type even when the copy has not reached it yet.
-          const type = process.platform === 'win32' && statSync(input).isDirectory() ? 'dir' : 'file';
-          symlinkSync(relative(dirname(out), target) || '.', out, type);
+          if (process.platform === 'win32' && statSync(input).isDirectory()) symlinkSync(target, out, 'junction');
+          else symlinkSync(relative(dirname(out), target) || '.', out, 'file');
         } else blocked('UNSUPPORTED_WORKTREE_ENTRY', rel);
       }
     }

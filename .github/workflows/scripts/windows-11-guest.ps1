@@ -6,7 +6,9 @@ param(
 
     [Parameter(Mandatory)]
     [ValidatePattern('^[0-9a-fA-F]{40}$')]
-    [string]$Sha
+    [string]$Sha,
+
+    [switch]$FullSuite
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,6 +62,22 @@ try {
 
     & (Join-Path $checkout '.github/workflows/scripts/windows-11-intel.ps1')
     if ($LASTEXITCODE -ne 0) { throw "Intel verification failed ($LASTEXITCODE)" }
+    if ($FullSuite) {
+        Push-Location $checkout
+        try {
+            $env:FORGE_TEST_REQUIRE_WINDOWS_SANDBOX = '1'
+            & npm.cmd test
+            if ($LASTEXITCODE -ne 0) { throw "Windows test suite failed ($LASTEXITCODE)" }
+            $proof = Get-Content -LiteralPath '.forge/evidence/gate-calibration.json' -Raw | ConvertFrom-Json
+            if ($proof.platform -ne 'win32' -or $proof.arch -ne 'x64' -or $proof.status -ne 'PASS' -or
+                $proof.killed -lt 16 -or $proof.killed -ne $proof.total_valid_mutants) {
+                throw 'Windows mutation calibration failed.'
+            }
+            Write-Output "npm test passed, $($proof.killed)/$($proof.total_valid_mutants) valid mutants killed"
+        } finally {
+            Pop-Location
+        }
+    }
 } finally {
     Remove-Item -LiteralPath $work -Force -Recurse -ErrorAction SilentlyContinue
 }

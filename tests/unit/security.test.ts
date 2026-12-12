@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { ForgeError } from '../../src/contracts.ts';
 import { stagePeerRuntime } from '../../src/daemon/peer-credentials.ts';
-import { runSandboxedCommand, seatbeltActive } from '../../src/packs/support.ts';
+import { runSandboxedCommand, safeEnv, seatbeltActive } from '../../src/packs/support.ts';
 import { validBrokerSocket } from '../../src/packs/seatbelt-broker.ts';
 import { planAndValidateCloud } from '../../src/packs/cloud.ts';
 import { runIsolationPreflight, scanAntiAlibi } from '../../src/security/hook-guard.ts';
@@ -256,7 +257,8 @@ test('sandboxed node test workers discover default and explicit files and inheri
     "const test = require('node:test'), assert = require('node:assert/strict');",
     "const {spawnSync} = require('node:child_process');",
     "test('application', () => {",
-    "  assert.ok(process.permission);",
+    "  if (process.platform !== 'win32') assert.ok(process.permission);",
+    "  else assert.throws(() => require('node:fs').writeFileSync(" + JSON.stringify(outside) + ", ''), {code:/^(EPERM|EACCES|ENOENT)$/});",
     "  const child = spawnSync(..." + JSON.stringify([program, args]) + ");",
     "  assert.equal(child.error, undefined);",
     "  assert.notEqual(child.status, 0);",
@@ -281,8 +283,13 @@ test('preflight checks tracked environment paths without opening their contents'
   const file = join(cwd, '.env.local');
   try {
     execFileSync('git', ['init', '-qb', 'main'], {cwd});
-    symlinkSync('absent-target', file);
+    if (process.platform === 'win32') symlinkSync(join(cwd,'absent-target'), file, 'junction');
+    else symlinkSync('absent-target', file);
     assert.ok(runIsolationPreflight(cwd, {}).issues.some(i => i.includes('cannot inspect environment file .env.local')));
+    if (process.platform === 'win32') {
+      rmSync(file);
+      writeFileSync(file, '');
+    }
     execFileSync('git', ['add', '-f', '--', '.env.local'], {cwd});
     assert.ok(runIsolationPreflight(cwd, {}).issues.some(i => i.includes('tracked environment file .env.local')));
     const live = runIsolationPreflight(cwd, {AWS_PROFILE: 'non-sandbox'});
@@ -332,7 +339,7 @@ test('Antigravity preflight verifies the effective inherited Seatbelt policy', {
 test('overdrive checks a registered deny verdict, kernel boundary and untracked credentials before granting autonomy', t => {
   const cwd = tempRepo(t);
   const cli = join(harness,'bin/forge.mjs');
-  const env = {PATH:process.env.PATH, HOME:process.env.HOME, TMPDIR:process.env.TMPDIR};
+  const env = safeEnv(tempRepo(t));
   // Retain the enclosing sandbox's broker context when the complete suite runs under verify.
   const init = spawnSync(process.execPath,[cli,'init',cwd],{cwd,encoding:'utf8'});
   assert.equal(init.status,0,init.stdout + init.stderr);
@@ -341,12 +348,12 @@ test('overdrive checks a registered deny verdict, kernel boundary and untracked 
   const mock = put(tempRepo(t),'fault.mjs', [
     "import cp from 'node:child_process'; import {syncBuiltinESMExports} from 'node:module';",
     "const spawn = cp.spawnSync; cp.spawnSync = (exe,args,opts) => {",
-    "if (process.env.PROBE_FAULT === 'kernel' && (exe.endsWith('/sandbox-exec') || exe.endsWith('/bwrap') || exe.endsWith('/python3'))) return {status:1,stderr:'',stdout:''};",
+    "if (process.env.PROBE_FAULT === 'kernel' && (exe.endsWith('/sandbox-exec') || exe.endsWith('/bwrap') || exe.endsWith('/python3') || (process.platform === 'win32' && args[2]?.includes('runSandboxedCommand')))) return {status:1,stderr:'',stdout:''};",
     "if (process.env.PROBE_FAULT === 'hook' && opts?.input?.includes('AGENTS.md')) return {status:0,stdout:'{}',stderr:''};",
     "return spawn(exe,args,opts); }; syncBuiltinESMExports();",
   ].join('\n'));
   const run = (fault: string) => {
-    const child = spawnSync(process.execPath,['--import',mock,cli,'overdrive','Check fixture','--check','node --version','--json'],
+    const child = spawnSync(process.execPath,['--import',pathToFileURL(mock).href,cli,'overdrive','Check fixture','--check','node --version','--json'],
       {cwd,encoding:'utf8',env:{...env,PROBE_FAULT:fault}});
     assert.equal(child.status,2,child.stdout + child.stderr);
     assert.equal(existsSync(join(cwd,'changes/CHG-001/state.json')),false);

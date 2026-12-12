@@ -65,3 +65,28 @@ test('an external npm .bin resolves both host packages and rejects a project-loc
     assert.deepEqual(found, [name==='codex' ? [process.execPath,join(dir,file)] : [join(dir,file)], null]);
   }
 });
+
+test('Codex uses the matching Windows binary and refuses a project-owned or mismatched package', {skip:process.platform !== 'win32'}, t => {
+  const tools = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-codex-')));
+  t.after(() => rmSync(tools, {recursive:true, force:true}));
+  const scope = join(tools,'node_modules/@openai');
+  const cli = join(scope,'codex');
+  const native = join(scope,'codex-win32-' + process.arch);
+  const bin = join(native,'vendor', (process.arch === 'x64' ? 'x86_64' : 'aarch64') + '-pc-windows-msvc','bin');
+  mkdirSync(bin,{recursive:true});
+  mkdirSync(cli);
+  writeFileSync(join(tools,'codex.cmd'),'@exit /b 99\r\n');
+  writeFileSync(join(cli,'package.json'),JSON.stringify({name:'@openai/codex',version:'1.0.0',bin:'codex.js'}));
+  writeFileSync(join(cli,'codex.js'),'');
+  writeFileSync(join(bin,'codex.exe'),'');
+  const url = new URL('../../src/hostgen/host-cli.ts', import.meta.url).href;
+  const script = 'const {resolveHostCli:r}=await import(process.argv[1]);console.log(JSON.stringify(r("codex",process.argv.slice(2)) ?? null))';
+  const resolveCodex = (...roots:string[]) => JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',script,url,...roots],
+    {encoding:'utf8',env:{...process.env,PATH:tools}}));
+  const metadata = (version:string) => writeFileSync(join(native,'package.json'),JSON.stringify({name:'@openai/codex',version:version+'-win32-'+process.arch}));
+  metadata('1.0.0');
+  assert.deepEqual(resolveCodex(),[join(bin,'codex.exe')]);
+  assert.equal(resolveCodex(native),null);
+  metadata('2.0.0');
+  assert.equal(resolveCodex(),null);
+});

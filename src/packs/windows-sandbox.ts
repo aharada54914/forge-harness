@@ -119,12 +119,16 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
       throw unavailable('Windows path grant overlaps a protected input.');
     }
     const request: ContainerRequest = {
-      containment:{type:'processcontainer', config:{ui:{
-        isolation:'container', desktopSystemControl:false, systemSettings:'none', ime:false,
-      }}},
+      containment:{type:'processcontainer', config:{
+        // cmd.exe searches PATH by enumerating the runtime directory, even for node.exe.
+        filesystem:{enumeratePaths:[dirname(canonical(process.execPath))]},
+        ui:{
+          isolation:'container', desktopSystemControl:false, systemSettings:'none', ime:false,
+        },
+      }},
       command:windowsCommandLine([process.execPath, '-e', launchInContainer, '--', temp, ...command.argv]),
       workingDirectory:cwd,
-      environment:{...environment, NODE_OPTIONS:'--preserve-symlinks --preserve-symlinks-main'},
+      environment:{...environment, FORGE_WINDOWS_MXC:'1', NODE_OPTIONS:'--preserve-symlinks --preserve-symlinks-main'},
       timeoutMs:opts.timeoutMs ?? 600_000,
       filesystem:{readonlyPaths:[...new Set(readonlyPaths.filter(p => !readwritePaths.includes(p)))],
         readwritePaths:[...new Set(readwritePaths)], deniedPaths:denied},
@@ -160,6 +164,10 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
         timedOut:result.timedOut, durationMs:Math.round(performance.now() - start)};
     } finally { child.dispose(); }
   } catch (error) {
-    throw unavailable('Windows ProcessContainer: ' + (error instanceof Error ? error.message : String(error)));
+    const reason = error instanceof Error ? error.message : String(error);
+    if (process.env.FORGE_WINDOWS_MXC === '1' && /0x800706D9/i.test(reason)) {
+      throw unavailable('Windows refused nested MXC isolation (0x800706D9). Run forge gate-calibration from the desktop before verification.');
+    }
+    throw unavailable('Windows ProcessContainer: ' + reason);
   }
 }

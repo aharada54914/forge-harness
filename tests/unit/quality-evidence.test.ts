@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { chmodSync, realpathSync, symlinkSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 import { gateEvidence, requireIndependentEvaluations, validPerspectiveReview, inCheckCheckout } from '../../src/ledger/quality-evidence.ts';
@@ -228,8 +228,16 @@ test('worktree fingerprint uses file content, executable mode, canonical symlink
   const before = computeWorktreeStateDigest(root);
   const script = "import {computeWorktreeStateDigest as digest} from " +
     JSON.stringify(new URL('../../src/ledger/worktree-digest.ts',import.meta.url).href) + ";console.log(digest(process.cwd()))";
+  let setup = '';
+  if (process.platform === 'win32') {
+    // Exercise the Program Files fallback even on a runner with portable Git.
+    const gitExe = execFileSync('where.exe', ['git.exe'], {encoding:'utf8'}).split(/\r?\n/)[0];
+    const programFiles = tempRepo(t);
+    symlinkSync(dirname(dirname(gitExe)), join(programFiles,'Git'), 'junction');
+    setup = 'process.env.ProgramFiles=' + JSON.stringify(programFiles) + ';';
+  }
   for (const searchPath of ['', tempRepo(t)]) {
-    const child = spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:root,env:{...process.env,PATH:searchPath},encoding:'utf8'});
+    const child = spawnSync(process.execPath,['--input-type=module','-e',setup + script],{cwd:root,env:{...process.env,PATH:searchPath},encoding:'utf8'});
     assert.equal(child.stdout.trim(),before,child.stderr);
   }
   assert.equal(computeWorktreeStateDigest(join(root,'src')),before);

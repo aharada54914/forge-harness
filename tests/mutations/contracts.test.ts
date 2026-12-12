@@ -3,7 +3,7 @@ import { safeEnv } from '../../src/packs/support.ts';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test, {type TestContext} from 'node:test';
 import { reviewSigner, reviewTrust } from '../unit/fixtures.ts';
 import { renderStatechart } from '../../src/packs/ddd.ts';
@@ -14,7 +14,10 @@ const fixtures = join(import.meta.dirname, 'fixtures');
 
 test('the project typecheck accepts the declared execution mode', () => {
   const cwd = resolve(import.meta.dirname, '../..');
-  const result = spawnSync('npm', ['run', 'typecheck'], {cwd, encoding:'utf8', timeout:60_000});
+  const [bin, ...prefix] = process.platform === 'win32'
+    ? [process.execPath, join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')] : ['npm'];
+  const result = spawnSync(bin!, [...prefix, 'run', 'typecheck'], {cwd, encoding:'utf8', timeout:60_000});
+  assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
@@ -65,6 +68,13 @@ test('native cold fallback rejects malformed Antigravity replies', { skip: proce
     assert.equal(result.status, 0);
     assert.equal(result.stdout, expected);
   }
+});
+
+test('the Node hook denies Antigravity when its imports are unavailable', t => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-hook-import-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const script = join(root, 'forge-hook.mjs');
+  const expected = '{"decision":"deny","reason":"hook_fallback_error"}\n';
   cpSync(resolve(import.meta.dirname, '../../bin/forge-hook.mjs'), script);
   const missingImport = spawnSync(process.execPath, [script, '--host', 'antigravity'], { cwd: root, input: '{}', encoding: 'utf8' });
   assert.equal(missingImport.status, 0);

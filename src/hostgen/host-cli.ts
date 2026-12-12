@@ -43,6 +43,22 @@ export function resolveHostCli(name: string, projectRoots: string[]): [string, .
       const target = realpathSync.native(resolve(packageDir, bin));
       if (!inside(packageDir, target) || !statSync(target).isFile() || roots.some(root => inside(root, target))) continue;
       if (/\.exe$/i.test(target)) return [target];
+      // npm can hoist the Windows Codex binary beside the JS launcher. Resolve only
+      // the matching package so the review sandbox can grant a single executable.
+      if (name === 'codex' && (process.arch === 'x64' || process.arch === 'arm64')) {
+        const arch = process.arch === 'x64' ? 'x86_64' : 'aarch64';
+        const suffix = 'win32-' + process.arch;
+        const native = join(dirname(packageDir), 'codex-' + suffix);
+        const exe = join(native,'vendor',arch + '-pc-windows-msvc','bin','codex.exe');
+        const metadata = join(native,'package.json');
+        if (statSync(exe,{throwIfNoEntry:false})?.isFile()) {
+          if (realpathSync.native(exe) !== exe || realpathSync.native(metadata) !== metadata ||
+              roots.some(root => inside(root, exe))) continue;
+          const platform = JSON.parse(readFileSync(metadata,'utf8'));
+          if (platform.name !== pkg || platform.version !== manifest.version + '-' + suffix) continue;
+          return [exe];
+        }
+      }
       if (/\.(?:mjs|cjs|js)$/i.test(target)) return [process.execPath, target];
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;

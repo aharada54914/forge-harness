@@ -19,7 +19,7 @@ try {
     [IO.File]::WriteAllBytes("$dir\guest.ps1", $guest)
     & icacls.exe $out.FullName /grant "*$($user.SID.Value):(OI)(CI)M" | Out-Null
     if ($LASTEXITCODE) { throw 'Cannot grant access to the output directory.' }
-    $cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $dir\guest.ps1 -Repository $repo -Sha $sha > $dir\output\test.log 2>&1"
+    $cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $dir\guest.ps1 -Repository $repo -Sha $sha -FullSuite > $dir\output\test.log 2>&1"
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/d /c $cmd" -WorkingDirectory $dir
     $principal = New-ScheduledTaskPrincipal -UserId $login -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $task -Action $action -Principal $principal | Out-Null
