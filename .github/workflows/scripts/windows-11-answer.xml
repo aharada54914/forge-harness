@@ -40,6 +40,9 @@
     </component>
   </settings>
   <settings pass="specialize">
+    <component name="microsoft-windows-securestartup-filterdriver-" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <PreventDeviceEncryption>true</PreventDeviceEncryption>
+    </component>
     <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <RunSynchronous><RunSynchronousCommand wcm:action="add">
         <Order>1</Order><Path>cmd.exe /d /c "for %D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do @if exist %D:\FORGECI.TAG (&gt;&gt;%D:\STAGE.TXT echo FORGE_WINDOWS_SPECIALIZE)"</Path>

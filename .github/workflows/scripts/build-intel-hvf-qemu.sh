@@ -35,7 +35,7 @@ cat >> "$recipe/Portfile" <<'PORT'
 revision 1001
 patchfiles-append intel-hvf-tpm-ppi.patch intel-hvf-cpu.patch
 depends_build-delete port:texinfo port:py314-sphinx port:py314-sphinx_rtd_theme
-configure.args-append --disable-docs --disable-guest-agent --disable-tcg --disable-modules
+configure.args-append --disable-docs --disable-guest-agent --enable-tcg --disable-modules
 build.target qemu-system-x86_64
 PORT
 # MacPorts performs build phases as its own unprivileged account.

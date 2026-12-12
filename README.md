@@ -379,7 +379,7 @@ Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContain
 
 **Windows 11 Intel x64 の CI** は、リポジトリ所有者が同じリポジトリから `main` に出した PR を更新すると起動します。既定ブランチから手動でも実行できます。ワークフロー名は `Windows 11 Intel x64 verification` です。
 
-既定の実行先は GitHub Actions の Intel Mac です。26H2 と Enterprise LTSC 2024 の公式評価版を別々のジョブで起動します。ゲスト側で Windows 11 クライアント、Intel CPU、64 ビットの OS と Node.js を確認し、対象コミットでプラグインのインストール、フックの許可・拒否、MXC による隔離、Overdrive をテストします。セットアップの進行状況はゲストが書き込む FAT ボリュームで確認できます。
+既定の実行先は GitHub Actions の Intel Mac です。26H2 と Enterprise LTSC 2024 の公式評価版を別々のジョブで起動します。インストールと Windows Update には QEMU のソフトウェアエミュレーションを使います。電源を切った後、同じディスクを Intel Mac のハードウェア仮想化で起動して検証します。ゲスト側で Windows 11 クライアント、Intel CPU、64 ビットの OS と Node.js を確認し、対象コミットでプラグインのインストール、フックの許可・拒否、MXC による隔離、Overdrive をテストします。セットアップの進行状況はゲストが書き込む FAT ボリュームで確認できます。
 
 専用の Windows 11 Intel x64 ランナーを使う場合は、Windows Update と Git のインストールを済ませ、Settings → Actions → Runners で登録します。リポジトリ変数 `FORGE_WINDOWS_11_INTEL_RUNNER` に専用ラベルを設定すると、そのマシンで検証します。Windows 上で同じ検証を実行するコマンドは `./.github/workflows/scripts/windows-11-intel.ps1` です。どちらの実行方法も WSL や Azure 契約は不要です。
 

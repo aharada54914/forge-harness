@@ -20,20 +20,31 @@ absolute() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$PWD" "$(basename "$1")"
 iso=$(absolute "$1")
 answer=$(absolute "$2")
 sha=$3
+expected_build=${EXPECTED_BUILD:-}
+if [[ ! "$expected_build" =~ ^(26100|26300)$ ]]; then
+  echo 'Set EXPECTED_BUILD to the Windows build selected by the workflow.' >&2
+  exit 2
+fi
+script_start=$SECONDS
 logdir=${RUNNER_TEMP:-/tmp}/forge-windows-11-hvf-logs
 mkdir -p "$logdir"
 scratch=$(mktemp -d /tmp/forge-hvf.XXXXXXXX)
 qemu_pid=
 tpm_pid=
+events_pid=
+stop_process() {
+  local pid=$1
+  if [[ -n "$pid" ]]; then
+    kill "$pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+}
 cleanup() {
-  for pid in "$qemu_pid" "$tpm_pid"; do
-    if [[ -n "$pid" ]]; then
-      kill "$pid" 2>/dev/null || true
-      for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-      kill -KILL "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-    fi
-  done
+  stop_process "$qemu_pid"
+  stop_process "$events_pid"
+  stop_process "$tpm_pid"
   rm -rf "$scratch"
 }
 trap cleanup EXIT
@@ -42,8 +53,8 @@ trap 'exit 143' TERM HUP
 
 cd "$scratch"
 ln -s "$iso" install.iso
-# QEMU owns this private copy. mtools only reads it, including while the
-# guest is writing. Final results are read again after QEMU closes the disk.
+# Host writes are restricted to the interval between QEMU processes. Read
+# the guest's final output again after the device has closed.
 cp "$answer" answer.img
 chmod u+w answer.img
 export MTOOLSRC="$scratch/mtools.conf"
@@ -63,9 +74,13 @@ for marker in STAGE.TXT FORGE.LOG; do
     fi
   fi
 done
-ln -s "$logdir" logs
-: > logs/guest.log
-: > logs/stage.log
+for tool in mcopy mdel openssl; do command -v "$tool" >/dev/null || exit 1; done
+if grep -Fxiq 'z:/NONCE.TXT' seed-files; then
+  echo 'The preparation image must not contain NONCE.TXT.' >&2
+  exit 1
+fi
+printf 'prepare\r\n' > phase.txt
+mcopy -o phase.txt z:/PHASE.TXT
 # The SMM-based OVMF build shipped with QEMU cannot run under x86 HVF.
 # Fedora's x64 QEMU-variable-service build protects Secure Boot variables on
 # the host and includes a separate template with enrolled Microsoft keys.
@@ -82,46 +97,93 @@ test -s firmware.fd && test -s vars.json || { echo 'Incomplete Secure Boot firmw
   qemu-system-x86_64 --version
   swtpm --version
   df -h .
-} | tee logs/host.log
+} | tee "$logdir/host.log"
 mkdir tpm
-: > logs/ovmf.log
-: > logs/serial.log
 qemu-img create -q -f qcow2 system.qcow2 80G
-swtpm socket --tpm2 --tpmstate dir=tpm --ctrl type=unixio,path="$scratch/tpm.sock" > logs/swtpm.log 2>&1 &
-tpm_pid=$!
-for _ in {1..50}; do
-  [[ -S tpm.sock ]] && break
-  kill -0 "$tpm_pid" 2>/dev/null || break
-  sleep 0.2
-done
-if [[ ! -S tpm.sock ]]; then cat logs/swtpm.log >&2; exit 1; fi
-# VirtHstiDxe issues CFI status commands to verify flash write protection.
-# A read-only pflash handles these commands while keeping the firmware immutable.
-echo "Starting Windows 11 on $(sysctl -n machdep.cpu.brand_string) with HVF. Diagnostics: $logdir"
-# WinPE can fail to arm the emulated HPET on Intel HVF (stop 5C/110/19).
-# Windows falls back to slow ACPI port reads with the hypervisor CPUID bit.
-# Expose the host invariant TSC and use interrupt remapping for x2APIC.
-# HVF does not request INVPCID, so use untagged guest address spaces.
-qemu-system-x86_64 \
-  -machine q35,smm=off,hpet=off -accel hvf -cpu host,pcid=off,invpcid=off,invtsc=on,hypervisor=off \
-  -device intel-iommu,intremap=on,eim=on,dma-translation=off \
-  -smp 2,sockets=1,cores=2,threads=1 -m 6G \
-  -drive if=pflash,unit=0,format=raw,readonly=on,file=firmware.fd -device uefi-vars-x64,jsonfile=vars.json \
-  -debugcon file:logs/ovmf.log -global isa-debugcon.iobase=0x402 \
-  -d cpu_reset -D logs/cpu-reset.log \
-  -drive if=none,id=osdisk,file=system.qcow2,format=qcow2 \
-  -device ide-hd,bus=ide.0,drive=osdisk,bootindex=1 \
-  -drive if=none,id=installer,file=install.iso,media=cdrom,readonly=on,format=raw \
-  -device ide-cd,bus=ide.1,drive=installer,bootindex=2 \
-  -device qemu-xhci,id=xhci \
-  -drive if=none,id=answer,file=answer.img,format=raw,cache=writethrough \
-  -device usb-storage,bus=xhci.0,drive=answer,removable=on \
-  -chardev socket,id=chrtpm,path="$scratch/tpm.sock" \
-  -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
-  -nic user,model=e1000e -vga std -display none -monitor none \
-  -serial file:logs/serial.log -qmp unix:qmp.sock,server=on,wait=off \
-  > logs/qemu.log 2>&1 &
-qemu_pid=$!
+vm_uuid=$(uuidgen)
+vm_mac=52:54:00:46:4f:52
+
+# QEMU waits for this monitor before releasing the vCPUs. Positive guest
+# shutdown events distinguish ACPI power-off from host termination.
+observe_lifecycle() {
+  exec python3 -u - <<'PY'
+import json
+import socket
+import time
+
+with socket.socket(socket.AF_UNIX) as sock:
+    for attempt in range(150):
+        try:
+            sock.connect("events.sock")
+            break
+        except (FileNotFoundError, ConnectionRefusedError):
+            if attempt == 149:
+                raise
+            time.sleep(0.2)
+    with sock.makefile("rb") as stream:
+        if "QMP" not in json.loads(stream.readline()):
+            raise RuntimeError("Missing lifecycle monitor greeting")
+        sock.sendall(b'{"execute":"qmp_capabilities"}\n')
+        for line in stream:
+            message = json.loads(line)
+            if "error" in message:
+                raise RuntimeError(message["error"])
+            if "event" in message:
+                print(json.dumps(message))
+            if message.get("event") == "SHUTDOWN":
+                data = message.get("data", {})
+                if data.get("guest") is True and data.get("reason") == "guest-shutdown":
+                    print("GUEST_POWERED_OFF")
+PY
+}
+
+start_vm() {
+  local accel=hvf cpu=host,pcid=off,invpcid=off
+  local -a disks
+  disks=(-drive if=none,id=osdisk,file=system.qcow2,format=qcow2
+         -device ide-hd,bus=ide.0,drive=osdisk,bootindex=1)
+  # Prepare a serviced installation in software, then cold boot that same
+  # disk with hardware virtualization as the only verification accelerator.
+  if [[ "$phase" == prepare ]]; then
+    accel=tcg
+    cpu=Cascadelake-Server-v3,pcid=off,invpcid=off
+    disks+=(-drive if=none,id=installer,file=install.iso,media=cdrom,readonly=on,format=raw
+           -device ide-cd,bus=ide.1,drive=installer,bootindex=2)
+  fi
+  rm -f qmp.sock tpm.sock events.sock
+  : > logs/ovmf.log
+  : > logs/serial.log
+  : > logs/stage.log
+  : > logs/guest.log
+  swtpm socket --tpm2 --tpmstate dir=tpm --ctrl type=unixio,path="$scratch/tpm.sock" > logs/swtpm.log 2>&1 &
+  tpm_pid=$!
+  for _ in {1..50}; do
+    [[ -S tpm.sock ]] && break
+    kill -0 "$tpm_pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  if [[ ! -S tpm.sock ]]; then cat logs/swtpm.log >&2; exit 1; fi
+  echo "Starting $phase with accelerator $accel, CPU $cpu, UUID $vm_uuid, MAC $vm_mac." | tee logs/launch.log
+  qemu-system-x86_64 \
+    -machine q35,smm=off,hpet=off -accel "$accel" -cpu "$cpu" -smp 2,sockets=1,cores=2,threads=1 -m 6G -uuid "$vm_uuid" \
+    -device intel-iommu,intremap=on,eim=on,dma-translation=off \
+    -drive if=pflash,unit=0,format=raw,readonly=on,file=firmware.fd -device uefi-vars-x64,jsonfile=vars.json \
+    -debugcon file:logs/ovmf.log -global isa-debugcon.iobase=0x402 \
+    -d cpu_reset -D logs/cpu-reset.log \
+    "${disks[@]}" \
+    -device qemu-xhci,id=xhci \
+    -drive if=none,id=answer,file=answer.img,format=raw,cache=writethrough \
+    -device usb-storage,bus=xhci.0,drive=answer,removable=on \
+    -chardev socket,id=chrtpm,path="$scratch/tpm.sock" \
+    -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
+    -nic "user,model=e1000e,mac=$vm_mac" -vga std -display none -monitor none \
+    -serial file:logs/serial.log -qmp unix:qmp.sock,server=on,wait=off \
+    -qmp unix:events.sock,server=on,wait=on \
+    > logs/qemu.log 2>&1 &
+  qemu_pid=$!
+  observe_lifecycle > logs/lifecycle.log 2>&1 &
+  events_pid=$!
+}
 
 diagnose() {
   echo "Guest uptime ${1}s"
@@ -137,7 +199,7 @@ from pathlib import Path
 
 elapsed, label = sys.argv[1:]
 with socket.socket(socket.AF_UNIX) as sock:
-    sock.settimeout(3)
+    sock.settimeout(8)
     sock.connect("qmp.sock")
     with sock.makefile("rb") as commands:
         def execute(name, args):
@@ -194,7 +256,7 @@ with socket.socket(socket.AF_UNIX) as sock:
             print(f"{elapsed}s {state} {drives}", file=log)
             # Reading registers synchronizes HVF vCPUs. Leave normal startup
             # and the test run undisturbed, sampling only stalled Setup.
-            stalled = int(elapsed) >= 180 and not Path("logs/stage.log").stat().st_size
+            stalled = int(elapsed) >= 180 and not Path("logs/guest.log").stat().st_size
             for cpu in execute("query-cpus-fast", {}) if stalled else ():
                 for cmd in ("info registers", "info lapic"):
                     data = execute("human-monitor-command", {
@@ -247,72 +309,108 @@ read_guest_output() {
 }
 
 guest_failed() { grep -Eq '^FORGE_WINDOWS_11_INTEL_FAIL( |$)' logs/guest.log; }
-guest_passed() { grep -Fxq "FORGE_WINDOWS_11_INTEL_PASS $sha" logs/guest.log; }
+checkpoint_present() {
+  case $phase in
+    prepare)
+      awk -v prefix="PREPARED $sha $expected_build." '
+        index($0, prefix) == 1 {
+          revision = substr($0, length(prefix) + 1)
+          if (revision ~ /^[1-9][0-9]*$/ && revision + 0 >= 9550 && revision + 0 <= 4294967295) ok = 1
+        }
+        END { exit !ok }
+      ' logs/guest.log ;;
+    verify) grep -Fxq "PASS $sha $nonce" logs/guest.log ;;
+  esac
+}
 
-start=$SECONDS
-next_report=5
-pass_seen=0
-reason='QEMU exited before the guest reported a result.'
-while kill -0 "$qemu_pid" 2>/dev/null; do
-  elapsed=$((SECONDS - start))
-  read_guest_output || true
-  if guest_failed; then
-    reason='The guest reported a test failure.'
-    break
-  fi
-  if [[ $pass_seen == 0 ]] && guest_passed; then
-    pass_seen=$SECONDS
-    echo 'Guest suite passed. Waiting for Windows to power off.'
-  fi
-  if (( pass_seen && SECONDS - pass_seen > 120 )); then reason='Guest passed but Windows did not power off.'; break; fi
-  if (( elapsed >= 90 * 60 )); then reason='Windows installation or guest tests exceeded 90 minutes.'; break; fi
-  if (( elapsed >= next_report )); then
-    label=latest
-    if (( elapsed < 180 )); then label="boot-${next_report}s"; fi
-    diagnose "$elapsed" "$label" 2>>logs/qmp.log || echo 'QMP snapshot unavailable (see qmp.log).'
-    if (( elapsed >= 240 )) && [[ ! -f installer-read && ! -s logs/stage.log && ! -s logs/guest.log ]]; then
-      reason='UEFI did not read the Windows installation DVD within four minutes.'
+run_phase() {
+  local phase=$1 limit=$2 output="$logdir/$1"
+  local start next_report pass_seen reason elapsed label status
+  mkdir -p "$output"
+  rm -f logs
+  ln -s "$output" logs
+  start_vm
+  start=$SECONDS
+  next_report=5
+  pass_seen=0
+  reason='QEMU exited before the guest reported a result.'
+  while kill -0 "$qemu_pid" 2>/dev/null; do
+    elapsed=$((SECONDS - start))
+    read_guest_output || true
+    if guest_failed; then
+      reason='The guest reported a test failure.'
       break
     fi
-    if (( elapsed >= 20 * 60 )) && [[ ! -s logs/stage.log && ! -s logs/guest.log ]]; then
-      reason='Windows Setup did not write a checkpoint within twenty minutes.'
+    if [[ $pass_seen == 0 ]] && checkpoint_present; then
+      pass_seen=$SECONDS
+      echo "Received the $phase checkpoint. Waiting for Windows to power off."
+    fi
+    if (( pass_seen && SECONDS - pass_seen > 120 )); then reason='Guest passed but Windows did not power off.'; break; fi
+    if [[ $phase == prepare && ! -s logs/stage.log && ! -s logs/guest.log ]] && (( elapsed >= 25 * 60 )); then
+      reason='Windows Setup did not write a checkpoint within 25 minutes.'
       break
     fi
-    echo "Firmware debug output: $(wc -c < logs/ovmf.log) bytes"
-    tail -n 3 logs/ovmf.log | sed 's/^/ovmf> /'
-    if [[ ! -s logs/stage.log && ! -s logs/guest.log ]]; then
-      echo 'Waiting for Windows to write a Setup or test checkpoint on the FAT seed.'
+    if (( elapsed >= limit || SECONDS - script_start >= 285 * 60 )); then
+      reason="Timed out waiting for the $phase checkpoint and shutdown."
+      break
     fi
-    tail -n 4 logs/guest.log | sed 's/^/guest> /'
-    case $next_report in
-      5) next_report=20 ;;
-      20) next_report=60 ;;
-      60) next_report=120 ;;
-      *)
-        if [[ -s logs/stage.log ]]; then
-          next_report=$((elapsed + 120))
-        else
-          next_report=$((elapsed + 30))
-        fi ;;
-    esac
+    if ! kill -0 "$events_pid" 2>/dev/null && ! grep -Fxq GUEST_POWERED_OFF logs/lifecycle.log; then
+      reason='The lifecycle monitor exited before Windows powered off.'
+      break
+    fi
+    if (( elapsed >= next_report )); then
+      label=latest
+      if (( elapsed < 180 )); then label="boot-${next_report}s"; fi
+      diagnose "$elapsed" "$label" 2>>logs/qmp.log || echo 'QMP snapshot unavailable (see qmp.log).'
+      echo "Firmware debug output: $(wc -c < logs/ovmf.log) bytes"
+      tail -n 3 logs/ovmf.log | sed 's/^/ovmf> /'
+      if [[ ! -s logs/stage.log && ! -s logs/guest.log ]]; then
+        echo 'Waiting for Windows to write a Setup or test checkpoint on the FAT seed.'
+      fi
+      tail -n 4 logs/guest.log | sed 's/^/guest> /'
+      case $next_report in
+        5) next_report=20 ;;
+        20) next_report=60 ;;
+        60) next_report=120 ;;
+        *) next_report=$((elapsed + 120)) ;;
+      esac
+    fi
+    sleep 5
+  done
+  if ! kill -0 "$qemu_pid" 2>/dev/null; then
+    status=0
+    wait "$qemu_pid" || status=$?
+    qemu_pid=
+    wait "$events_pid" || true
+    events_pid=
+    if read_guest_output && [[ $status == 0 ]] && grep -Fxq GUEST_POWERED_OFF logs/lifecycle.log &&
+        checkpoint_present && ! guest_failed; then
+      tail -n 20 logs/guest.log | sed 's/^/guest> /'
+      stop_process "$tpm_pid"
+      tpm_pid=
+      return 0
+    fi
+    reason="$reason Exit code $status."
+  else
+    diagnose "$((SECONDS - start))" failure 2>>logs/qmp.log || true
   fi
-  sleep 5
-done
-if ! kill -0 "$qemu_pid" 2>/dev/null; then
-  status=0
-  wait "$qemu_pid" || status=$?
-  qemu_pid=
-  if read_guest_output && [[ $status == 0 ]] && guest_passed && ! guest_failed; then
-    tail -n 20 logs/guest.log | sed 's/^/guest> /'
-    exit 0
-  fi
-  reason="$reason Exit code $status."
-else
-  diagnose "$((SECONDS - start))" failure 2>>logs/qmp.log || true
-fi
-echo "$reason" >&2
-df -h . | tee -a logs/host.log
-tail -n 12 logs/ovmf.log | sed 's/^/ovmf> /' >&2
-tail -n 40 logs/qemu.log | sed 's/^/qemu> /' >&2
-tail -n 60 logs/guest.log | sed 's/^/guest> /' >&2
-exit 1
+  echo "$reason" >&2
+  df -h . | tee -a logs/host.log
+  tail -n 12 logs/ovmf.log | sed 's/^/ovmf> /' >&2
+  tail -n 40 logs/qemu.log | sed 's/^/qemu> /' >&2
+  tail -n 60 logs/guest.log | sed 's/^/guest> /' >&2
+  return 1
+}
+
+run_phase prepare $((225 * 60))
+
+# Windows and QEMU have both shut down. The prepared guest never had this
+# challenge or a chance to leave a matching verification result.
+nonce=$(openssl rand -hex 32)
+[[ "$nonce" =~ ^[0-9a-f]{64}$ ]] || exit 1
+printf '%s\r\n' "$nonce" > nonce.txt
+printf 'verify\r\n' > phase.txt
+mdel z:/FORGE.LOG
+mcopy -o nonce.txt z:/NONCE.TXT
+mcopy -o phase.txt z:/PHASE.TXT
+run_phase verify $((60 * 60))

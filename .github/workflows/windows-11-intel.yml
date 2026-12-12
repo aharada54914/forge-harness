@@ -66,7 +66,7 @@ jobs:
             iso: 888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
             sha256: 67cec5865eaa037a72ddc633a717a10a2bed50778862267223ddb9c60ef5da68
     runs-on: macos-15-intel
-    timeout-minutes: 180
+    timeout-minutes: 360
     env:
       EXPECTED_BUILD: ${{ matrix.build }}
       FORGE_TEST_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -125,7 +125,7 @@ jobs:
       - name: Select Microsoft’s unattended EFI loader on the verified DVD
         run: |
           "$RUNNER_TEMP/seed-tools/bin/python" .github/workflows/scripts/windows-11-boot-media.py "$RUNNER_TEMP/windows.iso"
-      - name: Boot Windows and verify native isolation and Overdrive
+      - name: Prepare Windows under TCG, then verify isolation and Overdrive under Intel HVF
         run: |
           bash .github/workflows/scripts/windows-11-hvf.sh "$RUNNER_TEMP/windows.iso" "$RUNNER_TEMP/forge-seed.img" "$FORGE_TEST_SHA"
       - name: Save VM diagnostics on failure
