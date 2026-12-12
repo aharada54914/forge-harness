@@ -579,8 +579,11 @@ export function verifyHookRegistration(targetRoot: string, host: HostKey): void 
       !Array.isArray(config[event]) || json(config[event][0]) !== json((mapping(required[group])[event] as unknown[])[0]))
     throw new Error('expected active Forge hook registration is missing or changed');
   // Only the validated Forge entry is started. Never execute other registered host commands.
+  // Cold startup on Windows can include a first-use executable scan. This budget
+  // applies only to the registration check, not to live hook decisions.
+  const startupMs = process.platform === 'win32' ? 12000 : 3000;
   const probe = (input: string) => spawnSync(launcher.claude.command, launcher.claude.args, {
-    input, encoding: 'utf8', cwd: target, timeout: 3000, maxBuffer: 8192, windowsHide: true,
+    input, encoding: 'utf8', cwd: target, timeout: startupMs, maxBuffer: 8192, windowsHide: true,
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, FORGE_HARNESS_ROOT: harness },
   });
   const allowed = probe(JSON.stringify({ tool_name: 'Read', tool_input: {} }));
@@ -590,8 +593,12 @@ export function verifyHookRegistration(targetRoot: string, host: HostKey): void 
     host === 'copilot' ? {toolName:'create',toolArgs:{path:'AGENTS.md',file_text:'probe'}} :
     {tool_name:'Write',tool_input:args};
   const denied = probe(JSON.stringify(blocked));
-  if (allowed.status !== 0 || denied.status !== (host === 'antigravity' ? 0 : 2))
-    throw new Error('hook startup probe failed');
+  for (const [label, result, expected] of [['read', allowed, 0], ['write', denied, host === 'antigravity' ? 0 : 2]] as const) {
+    if (result.status !== expected || result.error) {
+      const reason = (result.error as NodeJS.ErrnoException | undefined)?.code ?? result.signal ?? ('exit ' + result.status);
+      throw new Error('hook startup probe failed (' + label + ', ' + reason + ', limit ' + startupMs + 'ms)');
+    }
+  }
   const verdict = mapping(JSON.parse(denied.stdout));
   const decision = host === 'claude-code' ? mapping(verdict.hookSpecificOutput).permissionDecision :
     host === 'antigravity' ? verdict.decision : verdict.permissionDecision;

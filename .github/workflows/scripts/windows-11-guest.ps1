@@ -11,12 +11,20 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$version = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$os = Get-CimInstance Win32_OperatingSystem
+$revision = "$($os.BuildNumber).$($version.UBR)"
+if ($os.ProductType -ne 1 -or $os.Caption -notmatch '\bWindows 11\b' -or
+    $version.DisplayVersion -ne '26H2' -or $os.BuildNumber -ne '26300' -or [int]$version.UBR -lt 9550) {
+    throw "Expected Windows 11 26H2 build 26300.9550 or later in the same release, got $($os.Caption) $($version.DisplayVersion) $revision"
+}
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Install-VerifiedArchive([string]$Url, [string]$ExpectedHash, [string]$Destination) {
     $zip = "$Destination.zip"
-    Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $zip
+    & curl.exe --fail --silent --show-error --location --retry 3 --output $zip $Url
+    if ($LASTEXITCODE) { throw "Download failed for $Url" }
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne $ExpectedHash) {
         throw "SHA256 mismatch for $Url"
     }
@@ -24,7 +32,7 @@ function Install-VerifiedArchive([string]$Url, [string]$ExpectedHash, [string]$D
     Remove-Item -LiteralPath $zip
 }
 
-$work = Join-Path $env:SystemDrive ('forge-ci-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
+$work = Join-Path $env:TEMP ('forge-ci-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
     $git = Join-Path $work 'git'
@@ -56,6 +64,6 @@ try {
     Remove-Item -LiteralPath $work -Force -Recurse -ErrorAction SilentlyContinue
 }
 
-$os = Get-CimInstance Win32_OperatingSystem
 $cpu = @(Get-CimInstance Win32_Processor)[0]
-Write-Output "$($os.Caption), build $($os.BuildNumber), $($cpu.Manufacturer) $($cpu.Name), $($cpu.AddressWidth)-bit"
+Write-Output "$($os.Caption), 26H2 build $revision, $($cpu.Manufacturer) $($cpu.Name), $($cpu.AddressWidth)-bit"
+Write-Output "FORGE_WINDOWS_11_INTEL_PASS $head"

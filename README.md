@@ -390,6 +390,14 @@ Intel ジョブがスキップされた場合、Intel 環境での動作は未�
 
 専用の Windows 11 Intel x64 ランナーを使う場合は、Windows Update と Git のインストールを済ませ、Settings → Actions → Runners で登録します。リポジトリ変数 `FORGE_WINDOWS_11_INTEL_RUNNER` に専用ラベルを設定すると、そのマシンで検証します。Windows 上で同じ検証を実行するコマンドは `./.github/workflows/scripts/windows-11-intel.ps1` です。どちらの実行方法も WSL や Azure 契約は不要です。
 
+**Azure の Windows 11 26H2 Intel x64 で検証する場合**は、専用 VM にローカル標準ユーザーでサインインし、テストが終わるまでセッションを維持します。Azure Run Command は SYSTEM で起動し、テストは標準ユーザーの対話セッションで実行します。SYSTEM で直接 MXC を起動すると DLL 初期化エラー `0xC0000142` が発生する場合があります。
+
+1. MicrosoftWindowsDesktop の `windows-11:win11-26h2-ent`（ビルド 26300.9550 以降）を使用します。VM に `forge-intel-ci` タグを付け、マネージド ID や本番データを置かず、テスト専用にします。
+2. GitHub の環境 `windows-11-intel` を既定ブランチに制限します。Azure 側でこのリポジトリの当該環境に限定した OIDC 信頼を設定します。実行 ID には対象 VM の読み取りと Run Command の読み書きのみを許可します。
+3. 環境変数として `AZURE_CLIENT_ID`、`AZURE_TENANT_ID`、`AZURE_SUBSCRIPTION_ID`、`AZURE_RESOURCE_GROUP`、`AZURE_VM_NAME` を設定し、Actions の `Azure Windows 11 Intel x64` で `Run workflow` を選びます。
+
+Azure CLI にログインした Linux からも、同じ VM に対して `AZURE_RESOURCE_GROUP`、`AZURE_VM_NAME`、`GITHUB_REPOSITORY`（公開リポジトリの owner/name）、`FORGE_TEST_SHA`（40 桁）を設定し、`bash .github/workflows/scripts/windows-11-azure.sh` で実行できます。対象 SHA とゲストの成功記録が一致したときだけ合格です。ワークフローは既存 VM を使い、課金の停止や VM の削除は行いません。
+
 </details>
 
 ## 多層防御の流れ（1 回のツール実行から独立レビューまで）

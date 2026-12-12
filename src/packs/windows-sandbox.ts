@@ -151,6 +151,9 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
       const [result] = await Promise.all([wait, drained.catch(async error => {
         if (!(await wait).timedOut) throw error;
       })]);
+      if (!result.timedOut && (result.exitCode >>> 0) === 0xc0000142) {
+        throw unavailable('Windows DLL initialization failed (0xC0000142). Run the isolation check from a signed-in user desktop.');
+      }
       const out = stdout(), err = stderr();
       return {argv:[...argv], exitCode:result.timedOut ? 124 : result.exitCode,
         stdout:out.text, stderr:err.text, truncated:out.truncated || err.truncated,

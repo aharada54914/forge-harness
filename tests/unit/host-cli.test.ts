@@ -44,3 +44,24 @@ test('plugin install uses the external CLI and passes the complete marketplace p
     ['plugin','install','forge-harness@forge-harness-local'],
   ]);
 });
+
+test('an external npm .bin resolves both host packages and rejects a project-local shim', {skip:process.platform !== 'win32'}, t => {
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge external tools-')));
+  t.after(() => rmSync(base, {recursive:true, force:true}));
+  const modules = join(base, 'node_modules');
+  const shims = join(modules, '.bin');
+  mkdirSync(shims, {recursive:true});
+  const url = new URL('../../src/hostgen/host-cli.ts', import.meta.url).href;
+  for (const [name, pkg, file] of [['codex', '@openai/codex', 'codex.js'], ['claude', '@anthropic-ai/claude-code', 'claude.exe']] as const) {
+    const dir = join(modules, pkg);
+    mkdirSync(dir, {recursive:true});
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({name:pkg, bin:{[name]:file}}));
+    writeFileSync(join(dir,file), '');
+    writeFileSync(join(shims,name+'.cmd'), '@exit /b 99\r\n');
+    const script = 'const {resolveHostCli:r}=await import(process.argv[1]); console.log(JSON.stringify([r(process.argv[2],[]),r(process.argv[2],[process.argv[3]])]))';
+    const found = JSON.parse(execFileSync(process.execPath, ['--input-type=module','-e',script,url,name,base], {
+      encoding:'utf8', env:{...process.env, PATH:shims},
+    }));
+    assert.deepEqual(found, [name==='codex' ? [process.execPath,join(dir,file)] : [join(dir,file)], null]);
+  }
+});

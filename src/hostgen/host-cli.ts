@@ -1,5 +1,5 @@
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 const npmPackages: Readonly<Record<string, string>> = {
   claude: '@anthropic-ai/claude-code',
@@ -30,10 +30,12 @@ export function resolveHostCli(name: string, projectRoots: string[]): [string, .
         accessSync(target, win ? constants.F_OK : constants.X_OK);
         return [target];
       }
-      // Global npm installs publish a .cmd shim. Resolve its package's declared bin instead.
+      // Resolve npm's declared binary without passing arguments through cmd.exe.
       const pkg = npmPackages[name];
       if (!win || !pkg || !statSync(join(base, name + '.cmd'), {throwIfNoEntry:false})?.isFile()) continue;
-      const packageDir = realpathSync.native(join(base, 'node_modules', pkg));
+      const modules = basename(base).toLowerCase() === '.bin' && basename(dirname(base)).toLowerCase() === 'node_modules'
+        ? dirname(base) : join(base, 'node_modules');
+      const packageDir = realpathSync.native(join(modules, pkg));
       if (roots.some(root => inside(root, packageDir))) continue;
       const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
       const bin = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin?.[name];
