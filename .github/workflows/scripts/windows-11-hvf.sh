@@ -98,10 +98,11 @@ if [[ ! -S tpm.sock ]]; then cat logs/swtpm.log >&2; exit 1; fi
 # VirtHstiDxe issues CFI status commands to verify flash write protection.
 # A read-only pflash handles these commands while keeping the firmware immutable.
 echo "Starting Windows 11 on $(sysctl -n machdep.cpu.brand_string) with HVF. Diagnostics: $logdir"
-# This HVF backend does not request INVPCID in the secondary VM controls.
-# Keep the native Intel CPU but use untagged guest address spaces.
+# WinPE can fail to arm the emulated HPET on Intel HVF (stop 5C/110/19).
+# Let Windows select the remaining platform clocks. HVF does not request
+# INVPCID in the secondary VM controls, so use untagged address spaces.
 qemu-system-x86_64 \
-  -machine q35,smm=off -accel hvf -cpu host,pcid=off,invpcid=off -smp 2,sockets=1,cores=2,threads=1 -m 6G \
+  -machine q35,smm=off,hpet=off -accel hvf -cpu host,pcid=off,invpcid=off -smp 2,sockets=1,cores=2,threads=1 -m 6G \
   -drive if=pflash,unit=0,format=raw,readonly=on,file=firmware.fd -device uefi-vars-x64,jsonfile=vars.json \
   -debugcon file:logs/ovmf.log -global isa-debugcon.iobase=0x402 \
   -d cpu_reset -D logs/cpu-reset.log \
@@ -148,8 +149,10 @@ with socket.socket(socket.AF_UNIX) as sock:
         def winpe_stop(cpu, registers):
             # PE header offsets, timestamps and exported KiBugCheckData RVAs
             # from index 2 of the two SHA-verified boot.wim files.
-            kernels = {26100: (0x128, 0xd98db6a6, 0xf21620),
-                       26300: (0x118, 0xfda9ed74, 0xf46be0)}
+            kernels = {
+                "26100.1742": (0x128, 0xd98db6a6, 0xf21620),
+                "26100.9457": (0x118, 0xfda9ed74, 0xf46be0),
+            }
             match = re.search(r"RIP=(ffff[0-9a-f]{12})", registers)
             if not match:
                 return
