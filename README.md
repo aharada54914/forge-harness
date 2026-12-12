@@ -4,7 +4,7 @@
 
 **Overdrive Autonomous Verification Factory**
 
-Forge Harness v6.0 は、Claude Code・OpenAI Codex・GitHub Copilot・Google Antigravity（`agy`）の 4 つの AI 開発環境で使える自律検証ハーネスです。実装担当の AI（ワーカー）にコードを直させ、別のベンダーの AI に独立レビューさせる自律ループ（`Overdrive`）を回しながら、すべてのテスト実行を OS サンドボックス（macOS Seatbelt / Linux `bwrap`）に閉じ込めます。さらに、わざと仕込んだバグ（ミュータント）でテストの検出力を証明し、着手から PR マージまでの全判断を変更台帳に記録します。
+Forge Harness v6.0 は、Claude Code・OpenAI Codex・GitHub Copilot・Google Antigravity（`agy`）の 4 つの AI 開発環境で使える自律検証ハーネスです。実装担当の AI（ワーカー）にコードを直させ、別のベンダーの AI に独立レビューさせる自律ループ（`Overdrive`）を回しながら、すべてのテスト実行を OS サンドボックス（macOS Seatbelt / Linux `bwrap` / Windows 11 ProcessContainer）に閉じ込めます。さらに、わざと仕込んだバグ（ミュータント）でテストの検出力を証明し、着手から PR マージまでの全判断を変更台帳に記録します。
 
 ```sh
 forge overdrive "注文合計に数量を反映する" --check "node --test test/order.test.ts"
@@ -34,7 +34,7 @@ flowchart TD
     cli["forge CLI"]
     ledger["Overdrive 状態機械と fenced epoch 台帳"]
     packs["ドメイン契約パック (DDD / SQL / Cloud)"]
-    sandbox["OS サンドボックス (macOS Seatbelt と親 broker / Linux bwrap)"]
+    sandbox["OS サンドボックス (macOS Seatbelt / Linux bwrap / Windows 11 ProcessContainer)"]
     evidence["ミュータント検証済みゲートと別ベンダー AI の独立レビュー"]
     ready["READY_TO_SHIP (マージ待ち)"]
     shipped["DELIVERED (マージ・監査完了)"]
@@ -60,7 +60,7 @@ Forge Harness v6.0 は、`sdd-forge` の仕様駆動の規律と、`pstack` の�
 | 作業の入口 | 仕様、タスク、品質ゲート | モードと用途別プレイブック | 目標と実行可能な完了条件（`Exit Predicate`） |
 | 同一入力の差分 QA 速度 | 828.40 ms（Orders 基準値） | ベンチ対象外 | 7.59 ms（109.12 倍高速） |
 | ホストごとのツール名 | ホスト別に個別設定 | 対応表または生成時置換 | 設定ファイルの生成時に書き込むため、実行時の変換は不要 |
-| OS 隔離 | 本番 CLI のフックを起動 | 各ホストの実行環境に依存 | macOS Seatbelt / Linux `bwrap`。入れ子の子プロセスも親の制限を継承 |
+| OS 隔離 | 本番 CLI のフックを起動 | 各ホストの実行環境に依存 | macOS Seatbelt / Linux `bwrap` / Windows 11 ProcessContainer。入れ子の子プロセスも親の制限を継承 |
 | 状態の正本 | 仕様・タスク単位の成果物 | プレイブックごとの記録 | `linkSync` で確定したエポック記録と 1 つ前の記録ハッシュの連鎖 |
 | 言い訳コメント・未承認の抑制 | 品質監査で検出 | `comment-sicko` レビュー | JS/TS・Python・Go・Rust・PowerShell・SQL の字句検査＋基点 `CODEOWNERS` に紐付く署名付き免除 |
 | レビューの独立性 | 実装とゲートの役割分離 | 別セッション・複数モデル | `anthropic` / `google` / `openai` の系統を判別し、実装担当との独立性を機械判定 |
@@ -364,6 +364,7 @@ Linux で OS サンドボックスを有効にするには、次の 3 つが必�
 <details><summary><strong>Windows（Windows PowerShell 5.1・PowerShell 7）</strong></summary>
 
 ```powershell
+npm.cmd ci
 $ForgeBin = (Resolve-Path .\bin\forge.mjs).Path
 function forge { & node $ForgeBin @args }
 Set-Location C:\path\to\project
@@ -372,7 +373,43 @@ forge doctor --json
 forge doctor --isolation-preflight --json
 ```
 
-Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保護された名前付きパイプ（named pipe）を使います。生成された PowerShell ランチャーは `exit $LASTEXITCODE` で拒否コードを親プロセスへ返します。Windows PowerShell 5.1 は PowerShell 7 と既定の文字コードが異なり、日本語環境の CP932 経由では非 ASCII 文字が化ける場合があります。また、macOS Seatbelt や Linux `bwrap` に相当する Windows ネイティブのプロセス隔離プローブは未実装です。OS 隔離が必須の自律実行は、上記 `bubblewrap` 要件を満たす Linux または WSL2 環境で実行してください。
+Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保護された名前付きパイプ（named pipe）を使います。生成された PowerShell ランチャーは `exit $LASTEXITCODE` で拒否コードを親プロセスへ返します。Windows PowerShell 5.1 は PowerShell 7 と既定の文字コードが異なり、日本語環境の CP932 経由では非 ASCII 文字が化ける場合があります。
+
+Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContainer を使用します。WSL は不要です。x64 または ARM64 の Node.js を使用し、Windows Update で [Microsoft の対応ビルド](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) に更新してください。`forge doctor --isolation-preflight --json` は初期化したプロジェクト内で実行します。テストプロセスが一時領域に書けること、検証用ファイルの読み出しと作業ツリーへの書き込みが拒否されることを確認します。OS が隔離を提供できない場合、自律実行は停止します。
+
+**Windows の通常 CI** は PR ごとに Windows Server x64 で PowerShell 5.1 と 7、Windows 11 ARM64 で OS 隔離と Overdrive を検証します。
+
+**Windows 11 Intel x64 の CI** は Windows のインストールと更新に時間がかかるため、通常の PR では実行しません。必要な場合は次のいずれかで起動します。
+
+- 既定ブランチでは GitHub Actions の `Windows 11 Intel x64 verification` から `Run workflow` を選びます。
+- PR ではリポジトリ所有者が同じリポジトリから `main` 向けに、タイトルの先頭に `[intel-ci]` を付けて作成します。既存 PR はタイトル変更後に次のコミットをプッシュするか、PR を再オープンすると起動します。以後のプッシュで再実行を止めるには、この接頭辞を外します。
+
+Intel ジョブがスキップされた場合、Intel 環境での動作は未検証です。
+
+既定の実行先は GitHub Actions の Intel Mac です。Windows 11 Enterprise 26H2 x64 の公式評価版を起動します。インストールと Windows Update には QEMU のソフトウェアエミュレーションを使います。電源を切った後、同じディスクを Intel Mac のハードウェア仮想化で起動して検証します。ゲスト側で Windows 11 クライアント、Intel CPU、64 ビットの OS と Node.js を確認し、対象コミットでプラグインのインストール、フックの許可・拒否、MXC による隔離、Overdrive をテストします。セットアップの進行状況はゲストが書き込む FAT ボリュームで確認できます。
+
+専用の Windows 11 Intel x64 ランナーを使う場合は、Windows Update と Git のインストールを済ませ、Settings → Actions → Runners で登録します。リポジトリ変数 `FORGE_WINDOWS_11_INTEL_RUNNER` に専用ラベルを設定すると、そのマシンで検証します。Windows 上で同じ検証を実行するコマンドは `./.github/workflows/scripts/windows-11-intel.ps1` です。どちらの実行方法も WSL や Azure 契約は不要です。
+
+**Azure の Windows 11 26H2 Intel x64 で検証する場合**は、専用 VM にローカル標準ユーザーでサインインし、テストが終わるまでセッションを維持します。Azure Run Command は SYSTEM で起動し、テストは標準ユーザーの対話セッションで実行します。SYSTEM で直接 MXC を起動すると DLL 初期化エラー `0xC0000142` が発生する場合があります。
+
+1. MicrosoftWindowsDesktop の `windows-11:win11-26h2-ent`（ビルド 26300.9550 以降）を使用します。VM に `forge-intel-ci` タグを付け、マネージド ID や本番データを置かず、テスト専用にします。
+2. GitHub の環境 `windows-11-intel` を既定ブランチに制限します。Azure 側でこのリポジトリの当該環境に限定した OIDC 信頼を設定します。実行 ID には対象 VM の読み取りと Run Command の読み書きのみを許可します。
+3. 環境変数として `AZURE_CLIENT_ID`、`AZURE_TENANT_ID`、`AZURE_SUBSCRIPTION_ID`、`AZURE_RESOURCE_GROUP`、`AZURE_VM_NAME` を設定し、Actions の `Azure Windows 11 Intel x64` で `Run workflow` を選びます。
+
+Azure CLI にログインした Linux からも、同じ VM に対して `AZURE_RESOURCE_GROUP`、`AZURE_VM_NAME`、`GITHUB_REPOSITORY`（公開リポジトリの owner/name）、`FORGE_TEST_SHA`（40 桁）を設定し、`bash .github/workflows/scripts/windows-11-azure.sh` で実行できます。対象 SHA とゲストの成功記録が一致したときだけ合格です。ワークフローは既存 VM を使い、課金の停止や VM の削除は行いません。
+
+Azure ではプラグイン、フック、OS 隔離、Overdrive の確認に続いて `npm test` を実行します。Windows x64 の検証記録で、有効なミュータントが16件以上あり、すべて検出されたことを確認します。Windows では Node 版フックと PowerShell の登録を変異させます。Linux と macOS では引き続き C 版ランチャーを検証します。
+
+Windows の MXC 内でさらに MXC を起動すると、`0x800706D9` で拒否されることがあります。プロジェクトの `npm test` には通常のテストを登録し、`forge gate-calibration` はデスクトップから別に実行してください。各テストは個別の読み取り専用コンテナで実行されます。
+
+**実際の AI によるレビュー**は個人の認証情報を使うため、CI の対象外です。信頼できる Windows x64 環境で Claude Code と Codex にサインインし、次のコマンドをリポジトリのルートから実行します。
+
+```powershell
+node .github/workflows/scripts/windows-live-review.mjs --preflight
+node .github/workflows/scripts/windows-live-review.mjs --live
+```
+
+`--preflight` はログイン状態を調べます。未認証なら終了コード 78 を返します。`--live` は両サービスの利用枠を消費します。一時リポジトリのサンプルについて Claude が修正仕様を書き、Forge の `eval` が Codex にレビューを依頼します。別ベンダーによる合格判定、入力のハッシュ、レビュー前後の作業ツリーの一致を確認します。
 
 </details>
 

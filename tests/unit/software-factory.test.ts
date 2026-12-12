@@ -134,8 +134,8 @@ test('codegen deletes only stale machine files its manifest recorded and refuses
 test('codegen and brief refuse an --out whose existing ancestor is a symlink leaving the repository', t => {
   const root = gitRepo(t);
   const outside = tempRepo(t);
-  symlinkSync(outside, join(root, 'escape'));
-  symlinkSync(join(root, '.git'), join(root, 'gitlink'));
+  symlinkSync(outside, join(root, 'escape'), 'junction');
+  symlinkSync(join(root, '.git'), join(root, 'gitlink'), 'junction');
   put(root, 'domain/domain.yaml', pharmacy());
   for (const out of ['escape/generated', 'escape', 'gitlink/hooks', '.git/x', '.env.local/x'])
     assert.deepEqual(codes(forge(root, ['domain', 'codegen', '--out', out, '--allow-draft'], 2)), ['DOMAIN_CODEGEN_OUT_OF_REPO'], out);
@@ -145,7 +145,7 @@ test('codegen and brief refuse an --out whose existing ancestor is a symlink lea
     assert.equal(forge(root, ['brief', 'CHG-001', '--out', out], 2).code, 'INVALID_BRIEF_PATH', out);
   assert.deepEqual(readdirSync(outside), []);
   mkdirSync(join(root, 'docs'), { recursive: true });
-  symlinkSync(join(root, 'docs'), join(root, 'docs-link'));
+  symlinkSync(join(root, 'docs'), join(root, 'docs-link'), 'junction');
   forge(root, ['brief', 'CHG-001', '--out', 'docs-link/inside.md'], 0);
   assert.ok(existsSync(join(root, 'docs/inside.md')));
 });

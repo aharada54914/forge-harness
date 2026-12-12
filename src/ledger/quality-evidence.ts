@@ -143,8 +143,8 @@ export function copyWorkingInputs(root: string, copyRoot: string, installedOnly 
         else if (entry.isSymbolicLink()) {
           const target = join(copyRoot, inputSymlinkTarget(root, rel));
           // Windows needs the target type even when the copy has not reached it yet.
-          const type = process.platform === 'win32' && statSync(input).isDirectory() ? 'dir' : 'file';
-          symlinkSync(relative(dirname(out), target) || '.', out, type);
+          if (process.platform === 'win32' && statSync(input).isDirectory()) symlinkSync(target, out, 'junction');
+          else symlinkSync(relative(dirname(out), target) || '.', out, 'file');
         } else blocked('UNSUPPORTED_WORKTREE_ENTRY', rel);
       }
     }
@@ -154,7 +154,8 @@ export function copyWorkingInputs(root: string, copyRoot: string, installedOnly 
 
 /** The checkout owns its index, refs and object database. Checks cannot write to the source repository. */
 export async function inCheckCheckout<T>(root: string, head: string, files: Set<string>, fn: (cwd: string) => Promise<T>) {
-  const temp = mkdtempSync(join(tmpdir(), 'forge-evaluator-'));
+  root = realpathSync.native(root);
+  const temp = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-evaluator-')));
   const cwd = join(temp, 'tree');
   const options = {stdio:'pipe' as const, timeout:60_000};
   try {

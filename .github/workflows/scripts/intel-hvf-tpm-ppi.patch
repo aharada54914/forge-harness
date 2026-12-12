@@ -1,0 +1,22 @@
+--- hw/tpm/tpm_ppi.c.orig
++++ hw/tpm/tpm_ppi.c
+@@ -16,2 +16,3 @@
+ #include "qapi/error.h"
++#include "system/hvf.h"
+ #include "system/memory_mapping.h"
+@@ -49,2 +50,3 @@
+ {
++    size_t region_size = TPM_PPI_ADDR_SIZE;
+     size_t host_page_size = qemu_real_host_page_size();
+@@ -53,4 +55,10 @@
+                                 ROUND_UP(TPM_PPI_ADDR_SIZE, host_page_size));
++    /* Intel HVF maps RAM in complete 4 KiB pages. The x86 PPI register
++     * block occupies the first 1 KiB of an otherwise unused page. */
++    if (hvf_enabled() && host_page_size == 4096 && addr == TPM_PPI_ADDR_BASE) {
++        region_size = host_page_size;
++        memset(tpmppi->buf, 0, region_size);
++    }
+     memory_region_init_ram_device_ptr(&tpmppi->ram, obj, "tpm-ppi",
+-                                      TPM_PPI_ADDR_SIZE, tpmppi->buf);
++                                      region_size, tpmppi->buf);
+     vmstate_register_ram(&tpmppi->ram, DEVICE(obj));

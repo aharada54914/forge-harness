@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { jcsSha256 } from '../../src/pure/jcs.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { runCloudStage } from '../../src/packs/cloud.ts';
 import { put, schema, tempRepo } from './fixtures.ts';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test from 'node:test';
 
 const harness = join(import.meta.dirname,'../..');
@@ -149,9 +149,10 @@ process.stdin.on('data', chunk => input += chunk).on('end', () => {
   assert.equal(sqlite(3).db_state, 'UNKNOWN');
   assert.equal(existsSync(join(root, 'target.sqlite')), false);
   const db = new DatabaseSync(join(root, 'target.sqlite'));
-  t.after(() => db.close());
-  db.exec("CREATE TABLE _forge_migrations (path TEXT); CREATE TABLE invoices (id INTEGER, memo TEXT);");
-  for (const {path} of migrations) db.prepare('INSERT INTO _forge_migrations VALUES (?)').run(path);
+  try {
+    db.exec("CREATE TABLE _forge_migrations (path TEXT); CREATE TABLE invoices (id INTEGER, memo TEXT);");
+    for (const {path} of migrations) db.prepare('INSERT INTO _forge_migrations VALUES (?)').run(path);
+  } finally { db.close(); }
   assert.equal(sqlite(3).db_state, 'UNKNOWN', 'SQLite history cannot satisfy a PostgreSQL contract');
   assert.equal(readFileSync(join(root, 'db/migrations/001.sql'), 'utf8'), 'CREATE TABLE public.invoices (id integer, memo text);');
 });
@@ -192,16 +193,28 @@ console.log(JSON.stringify({...request, environment: mode === 'wrong' ? 'prod' :
     GITHUB_REPOSITORY: 'forge/example', FORGE_CLOUD_ATTEST_WORKFLOW: pin };
   // Only the independent verifier's allowlisted receipt bytes and signing policy pass this fixture.
   const signatures = join(root, '.forge/signatures.json');
-  put(root, '.forge/tools/gh', `#!${process.execPath}
-const fs = require('node:fs'), crypto = require('node:crypto'), args = process.argv.slice(2);
+  const tools = tempRepo(t);
+  const verifier = `const fs = require('node:fs'), crypto = require('node:crypto');
+const args = process.argv.slice(process.platform === 'win32' ? 1 : 2);
+if (process.platform === 'win32') args[0] = require('node:path').basename(args[0]);
 const [command, verify, file, ...options] = args;
 if (command !== 'attestation' || verify !== 'verify' || JSON.stringify(options) !== JSON.stringify(${JSON.stringify([
     '--repo', 'forge/example', '--signer-workflow', pin.split('@')[0], '--signer-digest', pin.split('@')[1], '--source-digest', head, '--deny-self-hosted-runners'
   ])})) process.exit(1);
 const digest = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-process.exit(JSON.parse(fs.readFileSync(${JSON.stringify(signatures)})).includes(digest) ? 0 : 1);`);
-  chmodSync(join(root, '.forge/tools/gh'), 0o755);
-  for (const [name, value] of Object.entries({PATH: join(root, '.forge/tools') + ':' + process.env.PATH, ...ci})) {
+process.exit(JSON.parse(fs.readFileSync(${JSON.stringify(signatures)})).includes(digest) ? 0 : 1);`;
+  const env: Record<string,string> = {PATH: tools + delimiter + process.env.PATH, ...ci};
+  if (process.platform === 'win32') {
+    // CreateProcess ignores shebangs. Run the same verifier for the fixture executable only.
+    const exe = join(tools,'gh.exe');
+    copyFileSync(process.execPath, exe);
+    const preload = put(tools, 'attestation.cjs', `if (process.execPath === ${JSON.stringify(exe)}) {\n${verifier}\n}`);
+    env.NODE_OPTIONS = '--require "' + preload.replaceAll('\\','/') + '"';
+  } else {
+    put(tools,'gh', '#!' + process.execPath + '\n' + verifier);
+    chmodSync(join(tools,'gh'), 0o755);
+  }
+  for (const [name, value] of Object.entries(env)) {
     const previous = process.env[name];
     t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
     process.env[name] = value;

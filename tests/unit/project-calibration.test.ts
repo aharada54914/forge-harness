@@ -206,19 +206,36 @@ test('read-only verification can run a mutation catalog without creating reposit
   put(root,'tests/pricing.test.mjs',suite);
   put(root,'.mutations',catalog.map(row => JSON.stringify(row)).join('\n'));
   const runner = join(harness,'tests/mutations/run-mutations.ts');
-  put(root,'package.json',{scripts:{test:'node ' + JSON.stringify(runner) + ' --root .'}});
-  const commands = [['npm', 'test']];
-  // The Node entry point receives --permission from the outer sandbox.
+  put(root,'package.json',{scripts:{test:'node ' + JSON.stringify(runner.replaceAll('\\','/')) + ' --root .'}});
+  const commands = [['npm','test']];
   if (process.platform === 'linux') commands.push([process.execPath, runner, '--root', '.']);
   for (const command of commands) {
     const result = await runSandboxedCommand(command,{cwd:root, readOnlyWorktree:true,
       requireOsSandbox:true, isolatedInputs:true, allowedReadDirs:[harness]});
-    assert.equal(result.exitCode,0,result.stdout + result.stderr);
-    assert.match(result.stdout,/"killed": 1/);
-    assert.ok(result.stdout.includes(JSON.stringify(catalog[0].check_command)));
+    if (process.platform === 'win32' && result.exitCode !== 0) {
+      assert.match(result.stderr,/SANDBOX_UNAVAILABLE: Windows refused nested MXC isolation \(0x800706D9\)/);
+      assert.doesNotMatch(result.stdout,/"killed":/);
+    } else {
+      assert.equal(result.exitCode,0,result.stdout + result.stderr);
+      assert.match(result.stdout,/"killed": 1/);
+      assert.ok(result.stdout.includes(JSON.stringify(catalog[0].check_command)));
+    }
     assert.equal(existsSync(join(root,'.forge')),false);
   }
-  put(root,'.mutations',catalog.map(row => JSON.stringify({...row,check_command:'/usr/bin/true'})).join('\n'));
+  if (process.platform === 'win32') {
+    // On Windows the coordinator runs on the desktop. Both the baseline and the
+    // planted command must run in fresh read-only MXC containers.
+    put(root,'package.json',{scripts:{test:catalog[0].check_command}});
+    put(root,'.mutations',catalog.map((row,i)=>JSON.stringify(i === 0 ? {...row,check_command:'npm test'} : row)).join('\n'));
+    const measured = spawnSync(process.execPath,[runner,'--root',root],{encoding:'utf8'});
+    assert.equal(measured.status,0,measured.stderr);
+    const proof = JSON.parse(measured.stdout);
+    assert.equal(proof.killed,1);
+    assert.equal(proof.trials[0].executed_command,'npm test');
+    assert.equal(proof.trials[0].classification,'KILLED');
+    assert.equal(existsSync(join(root,'.forge')),false);
+  }
+  put(root,'.mutations',catalog.map(row => JSON.stringify({...row,check_command:'node --version'})).join('\n'));
   const unrelated = spawnSync(process.execPath,[runner,'--root',root],{encoding:'utf8'});
   assert.notEqual(unrelated.status,0);
   assert.match(unrelated.stderr,/Unproven mutant/);
@@ -243,6 +260,8 @@ test('external calibration binds transitive Harness sources, packages and every 
     put(runtime,input,'original');
   }
   assert.ok(verifiedCalibration(project,runtime));
-  symlinkSync('peer',join(runtime,'.forge/bin/alias'));
+  const alias = join(runtime,'.forge/bin/alias');
+  if (process.platform === 'win32') symlinkSync(tempRepo(t), alias, 'junction');
+  else symlinkSync('peer',alias);
   assert.equal(verifiedCalibration(project,runtime),undefined);
 });

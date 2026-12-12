@@ -25,7 +25,7 @@ function sourceFiles(dir: string): string[] {
 test('code-unit order has one implementation', () => {
   const hits = sourceFiles('src').flatMap(file =>
     comparatorLines(readFileSync(file, 'utf8')).map(line => file + ':' + line));
-  assert.deepEqual(hits.map(hit => hit.split(':')[0]), ['src/packs/support.ts'], CODE_UNIT_ORDER_RULE);
+  assert.deepEqual(hits.map(hit => hit.split(':')[0]), [join('src','packs','support.ts')], CODE_UNIT_ORDER_RULE);
 });
 
 test('the check flags the copied domain-codegen comparator', () => {

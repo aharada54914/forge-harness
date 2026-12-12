@@ -516,6 +516,7 @@ async function evaluateReviews(root: string, id: string, phase: string, printInp
 }
 
 async function dispatch(argv: string[], root: string, json: boolean): Promise<DaemonResponse> {
+  if (process.platform === 'win32') root = realpathSync.native(root);
   const [command, ...args] = argv;
   const [sub, ...rest] = args;
   const send = (value: unknown) => result(value, json);
