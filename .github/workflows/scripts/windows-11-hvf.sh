@@ -99,10 +99,13 @@ if [[ ! -S tpm.sock ]]; then cat logs/swtpm.log >&2; exit 1; fi
 # A read-only pflash handles these commands while keeping the firmware immutable.
 echo "Starting Windows 11 on $(sysctl -n machdep.cpu.brand_string) with HVF. Diagnostics: $logdir"
 # WinPE can fail to arm the emulated HPET on Intel HVF (stop 5C/110/19).
-# Let Windows select the remaining platform clocks. HVF does not request
-# INVPCID in the secondary VM controls, so use untagged address spaces.
+# Windows falls back to slow ACPI port reads with the hypervisor CPUID bit.
+# Expose the host invariant TSC and use interrupt remapping for x2APIC.
+# HVF does not request INVPCID, so use untagged guest address spaces.
 qemu-system-x86_64 \
-  -machine q35,smm=off,hpet=off -accel hvf -cpu host,pcid=off,invpcid=off -smp 2,sockets=1,cores=2,threads=1 -m 6G \
+  -machine q35,smm=off,hpet=off -accel hvf -cpu host,pcid=off,invpcid=off,invtsc=on,hypervisor=off \
+  -device intel-iommu,intremap=on,eim=on,dma-translation=off \
+  -smp 2,sockets=1,cores=2,threads=1 -m 6G \
   -drive if=pflash,unit=0,format=raw,readonly=on,file=firmware.fd -device uefi-vars-x64,jsonfile=vars.json \
   -debugcon file:logs/ovmf.log -global isa-debugcon.iobase=0x402 \
   -d cpu_reset -D logs/cpu-reset.log \
