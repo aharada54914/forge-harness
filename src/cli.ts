@@ -48,6 +48,7 @@ const HELP = [
   'eval --phase spec|gate|visual --change CHG-NNN --author-model ID [--evaluator-command CMD]... [--allow-model-cli --review-file FILE...] [--print-inputs]',
   'diagnose <symptom> [--attack-premise --change ID --gate ID --premise TEXT --probe CMD]',
   'interrogate --findings FILE           Check existing local regression tests',
+  'fuzz [--target all|NAME|FILE] [--runs N] [--seed N] [--corpus DIR] [--save-corpus] [--replay-only] [--json]',
   'comment-sicko [file ...]              Scan source comments for anti-alibi findings',
   'arena <question> --candidates FILE [--change CHG-NNN]',
   'hillclimb --metric CMD [--min-runs N]',
@@ -752,6 +753,20 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       if (!run) return send(diagnostic);
       if (before !== computeWorktreeStateDigest(root)) throw new ForgeError('REVIEW_INPUTS_CHANGED',2,'interrogate');
       return send(saveQualityReceipt(root,run,'interrogate',{...diagnostic,head_sha:gitHead(root),worktree_digest:before}));
+    }
+    case 'fuzz': {
+      const a = argumentsFor(args, { strings: ['target', 'runs', 'seed', 'corpus'], flags: ['save-corpus', 'replay-only'] });
+      const name = a.get('target') ?? 'all';
+      const runs = integer(a.get('runs'), '--runs', 1, 100000);
+      const seed = integer(a.get('seed'), '--seed', 0, 0xffffffff);
+      if (a.get('corpus') === '') usage('Missing --corpus directory');
+      const { loadFuzzTargets, runFuzzSuite } = await import('./verification/fuzzer.ts');
+      const { BUILTIN_FUZZ_TARGETS, listBuiltinFuzzTargets } = await import('./verification/fuzz-targets.ts');
+      const builtin = BUILTIN_FUZZ_TARGETS.get(name);
+      const targets = name === 'all' ? listBuiltinFuzzTargets() : builtin ? [builtin] :
+        /\.(ts|mjs)$/.test(name) ? await loadFuzzTargets(root, name) : usage('Unknown fuzz target: ' + name);
+      return send(await runFuzzSuite(targets, { repoRoot: root, runs, seed, corpusDir: a.get('corpus'),
+        saveCorpus: a.flag('save-corpus'), replayOnly: a.flag('replay-only') }));
     }
     case 'comment-sicko': {
       const a = argumentsFor(args, { flags: ['diff'], max: Infinity });

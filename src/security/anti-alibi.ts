@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type TS from 'typescript';
+import { scrubSecrets } from '../packs/support.ts';
 import { isHumanApprover } from '../pure/human-approver.ts';
 import { hasWaiverReview } from './waiver-review.ts';
 
@@ -334,7 +335,7 @@ export function scanAntiAlibi(file: string, text: string, observations?: SyntaxO
   const codeLines = new Set<number>();
   const hit = (line: number, rule: string) => {
     const source = lines[line - 1] ?? '';
-    hits.push({ line, rule, excerpt: source.trim().slice(0, 160), snippet_sha256: snippetSha256(source) });
+    hits.push({ line, rule, excerpt: scrubSecrets(source.trim()).slice(0, 160), snippet_sha256: snippetSha256(source) });
   };
   const comment = (start: number, body: string) => {
     body.split(LINE_BREAK).forEach((raw, i) => {

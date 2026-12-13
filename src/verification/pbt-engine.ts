@@ -360,6 +360,8 @@ export function jsonEqual(a: unknown, b: unknown): boolean {
 // ---------------------------------------------------------------------------------------------------
 
 export interface PropertyOptions {
+  /** Set false for callers with their own seed and run budget. */
+  useEnv?: boolean;
   /** Number of random cases. Overridden by FORGE_PBT_RUNS when set. */
   runs?: number;
   /** Base seed. Overridden by FORGE_PBT_SEED when set; defaults to a hash of the property name. */
@@ -410,9 +412,10 @@ const envInt = (name: string): number | undefined => {
 };
 
 function settings(name: string, opts: PropertyOptions) {
+  const override = opts.useEnv === false ? () => undefined : envInt;
   return {
-    seed: (envInt('FORGE_PBT_SEED') ?? opts.seed ?? hashSeed(name)) >>> 0,
-    runs: Math.max(1, envInt('FORGE_PBT_RUNS') ?? opts.runs ?? 100),
+    seed: (override('FORGE_PBT_SEED') ?? opts.seed ?? hashSeed(name)) >>> 0,
+    runs: Math.max(1, override('FORGE_PBT_RUNS') ?? opts.runs ?? 100),
     maxShrinks: opts.maxShrinks ?? 400,
     maxSize: opts.maxSize ?? 30,
   };
