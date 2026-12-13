@@ -1,3 +1,4 @@
+import { launchDirectory } from './windows-path.ts';
 // Compile-time 4-host adapter generator (forge manifest sync). Every host-specific tool name,
 // hook launcher and path is stamped here so no LLM ever translates tool names at runtime.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -275,7 +276,7 @@ export const entryMjs = (harnessRel: string, hookSha: string, plugin = false, na
 // ${GENERATED_NOTE}
 // Verify the installed hook digest before running the CLI in this repository.
 // Any failure denies the tool call (fail-closed); Antigravity always exits 0 with a JSON decision.
-import { readFileSync, writeSync } from 'node:fs';
+import { readFileSync, realpathSync, writeSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
@@ -302,9 +303,14 @@ try {
   ${locate}
   const hook = join(root, 'bin', 'forge-hook.mjs');
   if (createHash('sha256').update(readFileSync(hook)).digest('hex') !== ${JSON.stringify(hookSha)}) deny('hook script digest mismatch');
-  if (args.length !== 4 || args[0] !== '--host' || args[2] !== '--cwd' || resolve(args[3]) !== repo)
-    deny('invalid launcher arguments');
-  process.chdir(repo);
+  if (args.length !== 4 || args[0] !== '--host' || args[2] !== '--cwd') deny('invalid launcher arguments');
+  const long = process.platform === 'win32' && repo.length >= 240;
+  if (long) {
+    if (realpathSync.native(args[3]) !== repo || realpathSync.native('.') !== repo) deny('unexpected Windows directory');
+  } else {
+    if (resolve(args[3]) !== repo) deny('invalid launcher arguments');
+    process.chdir(repo);
+  }
   ${nativeBlock}
   process.argv = [process.execPath, hook, '--host', host];
   await import(pathToFileURL(hook).href);
@@ -583,7 +589,7 @@ export function verifyHookRegistration(targetRoot: string, host: HostKey): void 
   // applies only to the registration check, not to live hook decisions.
   const startupMs = process.platform === 'win32' ? 12000 : 3000;
   const probe = (input: string) => spawnSync(launcher.claude.command, launcher.claude.args, {
-    input, encoding: 'utf8', cwd: target, timeout: startupMs, maxBuffer: 8192, windowsHide: true,
+    input, encoding: 'utf8', cwd: launchDirectory(target), timeout: startupMs, maxBuffer: 8192, windowsHide: true,
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, FORGE_HARNESS_ROOT: harness },
   });
   const allowed = probe(JSON.stringify({ tool_name: 'Read', tool_input: {} }));

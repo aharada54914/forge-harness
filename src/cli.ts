@@ -23,6 +23,7 @@ import { authenticatedReceipt, safeEnv, runSandboxedCommand, tokenize, finding, 
 const HARNESS = fileURLToPath(new URL('../', import.meta.url));
 const HELP = [
   'Forge Harness 6.0  •  forge <command> [options] [--json]',
+  'windows-path DIRECTORY  Print a short Windows launch path for a local directory',
   '',
   'init [directory]                      Install project adapters and build the native client',
   'build-fast                            Compile .forge/bin/forge-fast',
@@ -536,6 +537,12 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       await Promise.all([import('./overdrive/engine.ts'), import('./dashboard/server.ts'), import('./dashboard/render.ts'),
         import('./packs/ddd.ts'), import('./packs/sql.ts'), import('./packs/cloud.ts')]);
       return send({ status: 'PASS', node: process.version });
+    case 'windows-path': {
+      const a = argumentsFor(args, {max:1});
+      const {windowsPath} = await import('./hostgen/windows-path.ts');
+      const path = windowsPath(a.pos[0] ?? usage('Provide a directory'));
+      return json ? report({path}) : report(path, 0, false);
+    }
     case 'ping':
       argumentsFor(args);
       return report('pong', 0, false);

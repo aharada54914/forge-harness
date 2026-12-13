@@ -94,3 +94,9 @@ TLC 2.19 は各仕様のディレクトリで `java -cp "$TLA_JAR" tlc2.TLC -wor
 ## ライブ試行
 
 Claude の利用上限を検出し、読み取り専用の著者ディレクトリで `gemini-4-neon-high` が修正を生成した。仕様とゲートの評価は `gpt-6.2-sol` が担当し、どちらも `INDEPENDENT`。校正の終了コードは 0、2 親マージ後は `DELIVERED`、監査は 10/10 `VERIFIED`。[試行記録](../reports/pilot-trial-report.json)
+
+## Windows の起動先と OS 隔離
+
+[WindowsLaunchIdentity](WindowsLaunchIdentity.tla) は通常のパスと短縮パスを区別し、短縮先が準備後に消える場合、別ディレクトリに差し替わる場合、隔離が成立しない場合を探索する。起動先が許可済みのプロジェクトと一致し、隔離に成功した場合だけ受理する。TLC 1.7.4 で生成 59 状態、固有 38 状態、残キュー・違反・デッドロックは 0。起動時に存在だけを確認する変異で `SameProject`、隔離失敗を無視する変異で `FailClosed` の反例が出ることも CI で要求する。
+
+モデルでは起動時の照合を一つの操作に抽象化する。NTFS の操作の原子性、呼び出し中の競合、Windows API の文字数制限までは証明しない。実装ではコンテナ内でも作業ディレクトリを照合し、[Windows テスト](../tests/unit/windows-sandbox.test.ts) で書き込み禁止と保護対象の読み取り禁止を検査する。

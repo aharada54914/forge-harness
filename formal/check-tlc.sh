@@ -9,7 +9,7 @@ run_tlc() {
 }
 
 models=(*.tla)
-test "${#models[@]}" -ge 9
+test "${#models[@]}" -ge 10
 for file in "${models[@]}"; do
   model="${file%.tla}"
   run_tlc "$model" "$model.cfg" "$file" | tee "$scratch_dir/$model.log"
@@ -19,6 +19,7 @@ done
 node index-receipt-observations.ts > "$scratch_dir/IndexReceiptObserved.tla"
 cp IndexReceiptIdentity.{cfg,tla} "$scratch_dir/"
 cp OverdriveWorkflow.{cfg,tla} "$scratch_dir/"
+cp WindowsLaunchIdentity.{cfg,tla} "$scratch_dir/"
 cd "$scratch_dir"
 cp IndexReceiptIdentity.cfg observed.cfg
 echo 'CONSTANT ReceiptKey <- ObservedKey' >> observed.cfg
@@ -38,3 +39,5 @@ check_counterexample() {
 check_counterexample IndexReceiptIdentity ReceiptKey RawKey NoFalseStale
 check_counterexample IndexReceiptIdentity ReceiptKey OmitStagedKey NoFalseReady
 check_counterexample OverdriveWorkflow RequestFreshGrant LegacyRequestFreshGrant RecoveryAvailable
+check_counterexample WindowsLaunchIdentity CheckIdentity TrustCachedName SameProject
+check_counterexample WindowsLaunchIdentity RequireBoundary IgnoreBoundary FailClosed

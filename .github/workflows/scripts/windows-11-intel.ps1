@@ -44,7 +44,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "npm ci failed ($LASTEXITCODE)" }
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .github/workflows/scripts/windows-smoke.ps1
     if ($LASTEXITCODE -ne 0) { throw "Plugin installation or hook checks failed ($LASTEXITCODE)" }
-    & node.exe --test tests/unit/windows-sandbox.test.ts
+    & node.exe .github/workflows/scripts/windows-recovery.mjs
+    if ($LASTEXITCODE -ne 0) { throw "Windows recovery tests failed ($LASTEXITCODE)" }
+    & node.exe --test tests/unit/windows-sandbox.test.ts .github/workflows/scripts/windows-path.test.mjs .github/workflows/scripts/windows-review-spec.test.mjs
     if ($LASTEXITCODE -ne 0) { throw "Windows isolation tests failed ($LASTEXITCODE)" }
     & node.exe --test '--test-name-pattern=^Overdrive' tests/mutations/contracts.test.ts
     if ($LASTEXITCODE -ne 0) { throw "Overdrive tests failed ($LASTEXITCODE)" }

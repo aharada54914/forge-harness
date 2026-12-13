@@ -8,7 +8,7 @@ import { worktreeFingerprint } from '../../src/ledger/worktree-digest.ts';
 import { runSandboxedCommand } from '../../src/packs/support.ts';
 import { calibrationHarness, put, tempRepo } from './fixtures.ts';
 
-test('linked worktree verification refuses an acceptance check that changes its private dependency copy', { skip: process.platform === 'win32' }, t => {
+test('linked worktree verification refuses an acceptance check that changes its private dependency copy', t => {
   const harness = calibrationHarness(t);
   const main = tempRepo(t);
   const linked = tempRepo(t);

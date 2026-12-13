@@ -10,7 +10,7 @@ const hostName = hostIndex < 0 ? undefined : args[hostIndex + 1];
 const host = hostName === 'agy' ? 'antigravity' : hostName === 'claude' ? 'claude-code' : hostName;
 
 try {
-  enableCompileCache({
+  if (process.platform !== 'win32' || import.meta.dirname.length < 200) enableCompileCache({
     directory: resolve(import.meta.dirname, '..', '.forge', 'cache', `compile-cache-${process.platform}-${process.arch}-${process.version}`),
     portable: true,
     readOnly: process.argv.includes('--check'),

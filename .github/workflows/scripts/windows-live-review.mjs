@@ -1,4 +1,5 @@
 // Interactive desktop only. Never use personal accounts on a PR runner.
+import { prepareReview, verifiedEvaluator } from './windows-review-spec.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -73,22 +74,9 @@ try {
       '--no-session-persistence','--strict-mcp-config','--mcp-config','{"mcpServers":{}}'], 'Claude specification', 120000));
     const model = Object.keys(author.modelUsage ?? {}).find(name => modelFamily(name) === 'anthropic');
     if (!model || author.is_error || typeof author.result !== 'string' || !author.result.trim()) throw Error('No attributed Claude specification.');
-    // The goal is a 512-character summary. Bind the full specification to the
-    // reviewed Git tree and include it explicitly in the evaluator's checkout.
-    const spec = 'SPEC.md';
-    writeFileSync(join(cwd,spec),author.result,{flag:'wx'});
-    checked([...git,'-c','core.autocrlf=false','add','--',spec],'git add spec');
-    checked([...git,'-c','core.autocrlf=false','-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Record specification','--',spec],'git commit spec');
-    if (checked([...git,'show','HEAD:'+spec],'git show spec') !== author.result) throw Error('Specification changed.');
-    const plan = forge('plan','--goal','Fix add(a,b) according to SPEC.md and verify with node --test.',
-      '--risk-tier','tier-1','--check','node --test');
-    const args = ['eval','--change',plan.changeId,'--phase','spec'];
-    const inputs = forge(...args,'--print-inputs');
-    const review = forge(...args,'--author-model',model,'--allow-model-cli','--review-file','add.mjs','--review-file',spec);
-    const row = review.evaluators?.[0];
-    if (review.status !== 'PASS' || review.independence !== 'INDEPENDENT' || row?.model_family !== 'openai' ||
-        row.verdict !== 'PASS' || row.review_inputs_sha256 !== inputs.inputs_sha256 || !row.session_sha256 ||
-        !row.digest_before || row.digest_before !== row.digest_after) throw Error('Independent review was not verified.');
+    const {args, inputs, files} = prepareReview({cwd, checked, git, forge}, author.result);
+    const review = forge(...args,'--author-model',model,'--allow-model-cli',...files);
+    const row = verifiedEvaluator(review, inputs);
     console.log(JSON.stringify({status:review.status,independence:review.independence,author:model,
       reviewer:row.model_id,inputs:row.review_inputs_sha256,session:row.session_sha256}));
   }

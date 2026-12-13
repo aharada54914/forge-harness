@@ -377,6 +377,27 @@ Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保�
 
 Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContainer を使用します。WSL は不要です。x64 または ARM64 の Node.js を使用し、Windows Update で [Microsoft の対応ビルド](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) に更新してください。`forge doctor --isolation-preflight --json` は初期化したプロジェクト内で実行します。テストプロセスが一時領域に書けること、検証用ファイルの読み出しと作業ツリーへの書き込みが拒否されることを確認します。OS が隔離を提供できない場合、自律実行は停止します。
 
+**600文字のパスでの起動**　ローカル NTFS 上の Forge と既存のプロジェクトに、短い場所から PowerShell で次のようにアクセスできます。各変数は実際の絶対パスに置き換えます。最初のコマンドは依存パッケージのインストール前に実行できます。利用するホストだけにプラグインを導入し、診断の前に各ホストでプロジェクトの信頼とフックの有効化を確認してください。
+
+```powershell
+$forgeRoot = 'C:\長いインストール先\forge-harness'
+$projectRoot = 'C:\長い作業先\project'
+$forge = node "$forgeRoot\bin\forge.mjs" windows-path $forgeRoot
+if ($LASTEXITCODE) { throw 'Forge path unavailable' }
+$project = node "$forge\bin\forge.mjs" windows-path $projectRoot
+if ($LASTEXITCODE) { throw 'Project path unavailable' }
+Set-Location -LiteralPath $forge
+npm.cmd ci
+if ($LASTEXITCODE) { throw 'npm ci failed' }
+node .\bin\forge.mjs plugin install --only claude
+node .\bin\forge.mjs plugin install --only codex
+Set-Location -LiteralPath $project
+node "$forge\bin\forge.mjs" init .
+node "$forge\bin\forge.mjs" doctor --isolation-preflight --json
+```
+
+`windows-path` は必要に応じて `%LOCALAPPDATA%\ForgeHarness\paths` にジャンクションを作ります。元の場所にファイルを残し、リンクを再利用する際は接続先を確認します。Node.js、Git、TEMP、LOCALAPPDATA は短いパスを使います。PowerShell やエディタも短縮先から起動してください。単一ファイル名の長さ、UNC、外部ツールの制限は変わりません。Git for Windows ではルート自体が長いと `git status` や `git commit` が失敗することがあります。Git 操作を含む開発には短いルートを使い、その下の長いファイル名には `git config --local core.longpaths true` を設定してください。[検証結果とスキップ24件の内訳](docs/windows-verification.md)
+
 **Windows の通常 CI** は PR ごとに Windows Server x64 で PowerShell 5.1 と 7、Windows 11 ARM64 で OS 隔離と Overdrive を検証します。
 
 **Windows 11 Intel x64 の CI** は Windows のインストールと更新に時間がかかるため、通常の PR では実行しません。必要な場合は次のいずれかで起動します。
