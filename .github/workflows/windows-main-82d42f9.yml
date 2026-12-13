@@ -30,30 +30,30 @@ jobs:
           Get-CimInstance Win32_Processor | Select-Object Manufacturer, Architecture, AddressWidth | Format-List
           node -p process.arch
       - run: npm.cmd ci
-      - name: Unmodified main calibration
-        run: node --test '--test-name-pattern=^read-only verification can run' tests/unit/project-calibration.test.ts
-      - name: Compare native path lookup at runner entry
-        if: always()
+      - name: Compare project path with the canonical runner location
         run: |
           @'
           const fs = require('node:fs');
           const file = 'tests/mutations/run-mutations.ts';
           const before = fs.readFileSync(file,'utf8');
-          const after = before.replace('realpathSync(values.root ?? harness)', 'realpathSync.native(values.root ?? harness)');
-          if (before === after) throw Error('Missing entry point');
+          const after = before.replaceAll('realpathSync(harness)',"resolve(realpathSync.native(import.meta.filename), '../../..')").replaceAll('realpathSync(', 'realpathSync.native(');
+          if (before===after) throw Error('No comparison');
           fs.writeFileSync(file,after);
           '@ | node
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git diff -- tests/mutations/run-mutations.ts
+          git diff --stat
           node --test '--test-name-pattern=^read-only verification can run' tests/unit/project-calibration.test.ts
-      - name: Compare native path lookup throughout the runner
+      - name: Check for npm recursion only on npm test
         if: always()
         run: |
+          git restore -- tests/mutations/run-mutations.ts
           @'
           const fs = require('node:fs');
           const file = 'tests/mutations/run-mutations.ts';
           const before = fs.readFileSync(file,'utf8');
-          fs.writeFileSync(file,before.replaceAll('realpathSync(', 'realpathSync.native('));
+          const after = before.replace('realpathSync(values.root ?? harness)', 'realpathSync.native(values.root ?? harness)').replace("project === realpathSync(harness) && m.check_command === 'npm test'", "m.check_command === 'npm test' && project === realpathSync.native(harness)");
+          if (before===after) throw Error('No comparison');
+          fs.writeFileSync(file,after);
           '@ | node
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git diff --stat
