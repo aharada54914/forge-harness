@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { buildNativeFastClient, nativeStampMatches } from '../daemon/build-fast-client.ts';
 import { ensurePeerCredentialBinaries } from '../daemon/peer-credentials.ts';
+import { resolveHostCli } from './host-cli.ts';
 import { parseYaml } from '../packs/yaml.ts';
 
 export type HostKey = 'claude-code' | 'codex' | 'copilot' | 'antigravity';
@@ -578,8 +579,11 @@ export function verifyHookRegistration(targetRoot: string, host: HostKey): void 
       !Array.isArray(config[event]) || json(config[event][0]) !== json((mapping(required[group])[event] as unknown[])[0]))
     throw new Error('expected active Forge hook registration is missing or changed');
   // Only the validated Forge entry is started. Never execute other registered host commands.
+  // Cold startup on Windows can include a first-use executable scan. This budget
+  // applies only to the registration check, not to live hook decisions.
+  const startupMs = process.platform === 'win32' ? 12000 : 3000;
   const probe = (input: string) => spawnSync(launcher.claude.command, launcher.claude.args, {
-    input, encoding: 'utf8', cwd: target, timeout: 3000, maxBuffer: 8192, windowsHide: true,
+    input, encoding: 'utf8', cwd: target, timeout: startupMs, maxBuffer: 8192, windowsHide: true,
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, FORGE_HARNESS_ROOT: harness },
   });
   const allowed = probe(JSON.stringify({ tool_name: 'Read', tool_input: {} }));
@@ -589,8 +593,12 @@ export function verifyHookRegistration(targetRoot: string, host: HostKey): void 
     host === 'copilot' ? {toolName:'create',toolArgs:{path:'AGENTS.md',file_text:'probe'}} :
     {tool_name:'Write',tool_input:args};
   const denied = probe(JSON.stringify(blocked));
-  if (allowed.status !== 0 || denied.status !== (host === 'antigravity' ? 0 : 2))
-    throw new Error('hook startup probe failed');
+  for (const [label, result, expected] of [['read', allowed, 0], ['write', denied, host === 'antigravity' ? 0 : 2]] as const) {
+    if (result.status !== expected || result.error) {
+      const reason = (result.error as NodeJS.ErrnoException | undefined)?.code ?? result.signal ?? ('exit ' + result.status);
+      throw new Error('hook startup probe failed (' + label + ', ' + reason + ', limit ' + startupMs + 'ms)');
+    }
+  }
   const verdict = mapping(JSON.parse(denied.stdout));
   const decision = host === 'claude-code' ? mapping(verdict.hookSpecificOutput).permissionDecision :
     host === 'antigravity' ? verdict.decision : verdict.permissionDecision;
@@ -848,14 +856,16 @@ export const installPluginToHosts = (harnessRoot: string, hosts: string[], dryRu
       const [bin, ...args] = argv;
       if (!bin) continue;
       try {
-        const out = execFileSync(bin, args, { encoding: 'utf8', shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 });
-        step.results.push({ argv, exitCode: 0, output: out.trim().slice(0, 2000) });
-      } catch (e) {
-        const err = e as { status?: number | null; stderr?: string; message?: string; code?: string };
-        if (err.code === 'ENOENT') {
+        const command = resolveHostCli(bin, [harness, process.cwd()]);
+        if (!command) {
           step.skipped = `${bin} CLI not found on PATH; bundle staged at ${pluginDir}`;
           break;
         }
+        const [executable, ...prefix] = command;
+        const out = execFileSync(executable, [...prefix, ...args], { encoding: 'utf8', shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 });
+        step.results.push({ argv, exitCode: 0, output: out.trim().slice(0, 2000) });
+      } catch (e) {
+        const err = e as { status?: number | null; stderr?: string; message?: string; code?: string };
         const exitCode = typeof err.status === 'number' ? err.status : 1;
         step.results.push({ argv, exitCode, output: String(err.stderr ?? err.message ?? '').trim().slice(0, 2000) });
         errors.push(`${host}: \`${argv.join(' ')}\` failed (exit ${exitCode})`);

@@ -49,6 +49,7 @@ export async function observations() {
       if(cli.status!==exit || (exit===3 && !cli.stdout.includes('SQL_STATE_UNKNOWN')))
         throw Error('SQL completion bound failed: '+JSON.stringify({bound,exit,status:cli.status,stdout:cli.stdout,stderr:cli.stderr}));
     }
+    write('observe.cjs',"process.stdout.write(require('node:fs').readFileSync('cloud.json'))");
     const intent={unit_id:'sample',environment:'fixture',provider:'aws'};
     const receipt={provider_resource_id:'stack',provider_resource_ids:['A','B'],provider_change_ref:'change',
       source_revision:head,preview_sha256:'a'.repeat(64),applied_at:iso(-30000),completed_at:iso(-10000),issued_at:iso(-10000)};
@@ -56,7 +57,7 @@ export async function observations() {
       exact:['B','A'],missing:['A'],extra:['A','B','C'],changeRef:['A','change']})) {
       write('cloud.json',JSON.stringify({...intent,...receipt,provider_resource_ids:resources,observed_at:iso(offset),
         stack_status:'UPDATE_COMPLETE',in_progress_operations:[],drift_status:'IN_SYNC',resource_health:'HEALTHY',contract_outputs_verified:true}));
-      const result=await providerObservation(root,intent,receipt,{observerCommand:'/bin/cat cloud.json',now},true);
+      const result=await providerObservation(root,intent,receipt,{observerCommand:'node observe.cjs',now},true);
       cases.push({pack:'Cloud',time,set,engine:true,limits:true,expected:set==='exact' && ['completed','now'].includes(time)?'VERIFIED':'UNKNOWN',actual:result==='IN_SYNC'?'VERIFIED':result});
     }
     const report=search('SideEffectObservation',cases.map((c,i)=>({i,phase:c.pack==='SQL'?'UNKNOWN':'SYNTHESIZED',finished:false})),s=>{

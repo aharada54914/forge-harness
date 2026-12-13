@@ -17,12 +17,14 @@ export async function internals(relative:string, names:string[]) {
   try {return await import(url.href);} finally {hook.deregister();}
 }
 export function scratch() {
-  const root=realpathSync(mkdtempSync(join(tmpdir(),'forge-formal-')));
-  return {root,close:()=>rmSync(root,{recursive:true,force:true})};
+  const root=realpathSync.native(mkdtempSync(join(tmpdir(),'forge-formal-')));
+  return {root,close:()=>rmSync(root,{recursive:true,force:true,maxRetries:5})};
 }
 export function git(root:string,args:string[],input?:string) {
   return execFileSync('git',args,{cwd:root,input,encoding:'utf8',stdio:['pipe','pipe','pipe'],env:{
-    PATH:process.env.PATH,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',
+    PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,GIT_CONFIG_NOSYSTEM:'1',
+    GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_CONFIG_COUNT:'1',
+    GIT_CONFIG_KEY_0:'core.autocrlf',GIT_CONFIG_VALUE_0:'false',
     GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'fixture@localhost',GIT_COMMITTER_NAME:'Fixture',
     GIT_COMMITTER_EMAIL:'fixture@localhost',GIT_AUTHOR_DATE:'2026-01-01T00:00:00Z',GIT_COMMITTER_DATE:'2026-01-01T00:00:00Z'
   }}).trim();

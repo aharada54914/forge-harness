@@ -100,7 +100,7 @@ test('verify checks the committed exit predicate independently of the declared s
   assert.equal(initial.checks.find((c: {name:string}) => c.name === 'ledger:CHG-001').exitCode, 0);
   writeFileSync(predicate, original + '\n');
   const failure = call(root, process.execPath, args, 1).checks.find((c: {name: string}) => c.name === 'ledger:CHG-001');
-  assert.match(failure.detail, /SPEC_DRIFT: changes\/CHG-001\/exit-predicate\.json/);
+  assert.match(failure.detail.replaceAll('\\','/'), /SPEC_DRIFT: changes\/CHG-001\/exit-predicate\.json/);
 });
 
 test('warm RPC observes in-place changes, file creation and deletion', {skip: process.platform === 'win32'}, t => {

@@ -58,7 +58,13 @@ export function acceptanceCommand(m: CalibrationMutant, selected?: string): stri
 }
 
 export function mutationCatalog(root: string): CalibrationMutant[] {
-  return readFileSync(projectFile(root, '.mutations'), 'utf8').split('\n').filter(line => line.trim()).map(line => JSON.parse(line));
+  return readFileSync(projectFile(root, '.mutations'), 'utf8').split('\n').filter(line => line.trim()).map(line => {
+    const row: CalibrationMutant & {win32?: Pick<CalibrationMutant,'id'|'path'|'find'|'replace'|'title'>} = JSON.parse(line);
+    if (process.platform !== 'win32' || !row.win32) return row;
+    // The Windows launcher uses Node and PowerShell. Keep the same gate, test, command and expected outcome.
+    const {id, path, find, replace, title} = row.win32;
+    return {...row, id, path, find, replace, title};
+  });
 }
 
 function projectFile(root: string, path: string) {

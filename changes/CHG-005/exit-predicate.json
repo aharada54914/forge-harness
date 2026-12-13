@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Native Windows plugin execution without WSL",
+    "check_commands": [
+      "npm run typecheck"
+    ]
+  },
+  "playbook": "auto"
+}

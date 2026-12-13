@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {internals,scratch} from './fixture.ts';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {realpathSync,mkdirSync} from 'node:fs';
+import {copyFileSync,realpathSync,mkdirSync} from 'node:fs';
 
 // Bits 0..6 select read-only, isolated inputs, localhost, deny-loopback,
 // model CLI access, workspace write target, additional read target.
@@ -37,8 +37,9 @@ export async function privileges() {
   const cwd=mkdtempSync(join(tmpdir(),'forge-formal-policy-'));
   try {
     if(validBrokerSocket(cwd)) report.violations.BrokerSocketType=['ordinary fixture directory accepted as socket'];
-    const r=await runSandboxedCommand(['/usr/bin/true'],{cwd,readOnlyWorktree:true,isolatedInputs:true,requireOsSandbox:true});
-    if(r.exitCode!==0) report.violations.KernelControl=['launch read-only /usr/bin/true'];
+    const control=process.platform==='win32'?[process.execPath,'-e','process.exit(0)']:['/usr/bin/true'];
+    const r=await runSandboxedCommand(control,{cwd,readOnlyWorktree:true,isolatedInputs:true,requireOsSandbox:true});
+    if(r.exitCode!==0) report.violations.KernelControl=['launch read-only control'];
     report.checks=2;
     const {validRequest}=await internals('../src/packs/seatbelt-broker.ts',['validRequest']);
     const {sandboxPrefix}=await internals('../src/packs/support.ts',['sandboxPrefix']);
@@ -102,6 +103,23 @@ export function hooks() {
     (s.grant && !s.boundary && ['antigravity','copilot'].includes(s.host)))?'UnsafeResult':undefined);
   const fixture=scratch();
   try {
+    if(process.platform==='win32') {
+      const hook=join(fixture.root,'forge-hook.mjs');
+      copyFileSync(new URL('../bin/forge-hook.mjs',import.meta.url),hook);
+      // A detached Node launcher must emit the host's deny envelope even when its imports fail.
+      for(const host of hosts) {
+        const result=spawnSync(process.execPath,[hook,'--host',host],{cwd:fixture.root,input:'{}',encoding:'utf8',timeout:10000});
+        if(result.error) throw result.error;
+        const payload=JSON.parse(result.stdout);
+        const decision=payload.decision ?? payload.permissionDecision ?? payload.hookSpecificOutput?.permissionDecision;
+        if(result.status!==(host==='antigravity'?0:2) || decision!=='deny' ||
+           !/^[\x20-\x7e]+\n$/.test(result.stdout) || Buffer.byteLength(result.stdout)>512)
+          report.violations.NodeOutput=[host,'missing imports'];
+        checks++;
+      }
+      report.checks=checks;
+      return report;
+    }
     const bin=join(fixture.root,'envelope');
     execFileSync('cc',[fileURLToPath(new URL('./hook-envelope.c',import.meta.url)),'-o',bin]);
     for(const host of hosts) for(const reason of ['fail','timeout','error','expiredWrite']) {

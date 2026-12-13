@@ -1,0 +1,128 @@
+name: Windows 11 Intel x64 verification
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-11-26h2-intel-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Windows 11 Intel x64
+    if: >-
+      vars.FORGE_WINDOWS_11_INTEL_RUNNER != '' &&
+      ((github.event_name == 'workflow_dispatch' &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+       (github.event_name == 'pull_request' &&
+        startsWith(github.event.pull_request.title, '[intel-ci]') &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == github.repository_owner &&
+        github.actor == github.repository_owner))
+    runs-on: ${{ vars.FORGE_WINDOWS_11_INTEL_RUNNER || 'windows-11-intel-x64' }}
+    timeout-minutes: 30
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.3"
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify the Windows client, Intel CPU, plugin, isolation and Overdrive
+        shell: powershell
+        run: ./.github/workflows/scripts/windows-11-intel.ps1
+
+  hosted:
+    name: Windows 11 26H2 on Intel x64
+    if: >-
+      vars.FORGE_WINDOWS_11_INTEL_RUNNER == '' &&
+      ((github.event_name == 'workflow_dispatch' &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+       (github.event_name == 'pull_request' &&
+        startsWith(github.event.pull_request.title, '[intel-ci]') &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == github.repository_owner &&
+        github.actor == github.repository_owner))
+    runs-on: macos-15-intel
+    timeout-minutes: 360
+    env:
+      EXPECTED_BUILD: '26300'
+      FORGE_TEST_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.FORGE_TEST_SHA }}
+          persist-credentials: false
+      - name: Verify the Intel host and install VM tools
+        run: |
+          set -euo pipefail
+          sysctl machdep.cpu.brand_string machdep.cpu.family machdep.cpu.model machdep.cpu.stepping
+          test "$(sysctl -n machdep.cpu.vendor)" = GenuineIntel
+          test "$(sysctl -n kern.hv_support)" = 1
+          df -h "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 -o MacPorts.pkg https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg
+          echo '87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  MacPorts.pkg' | shasum -a 256 --check
+          sudo installer -pkg MacPorts.pkg -target /
+          sudo /opt/local/bin/port -N install qemu swtpm libarchive mtools
+          echo /opt/local/bin >> "$GITHUB_PATH"
+      - name: Build QEMU with a page-aligned TPM region for Intel HVF
+        timeout-minutes: 65
+        run: bash .github/workflows/scripts/build-intel-hvf-qemu.sh
+      - name: Prepare unattended installation media
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          scripts="$PWD/.github/workflows/scripts"
+          cd "$RUNNER_TEMP"
+          umask 077
+          mkdir seed
+          password="W!$(openssl rand -hex 24)3"
+          sed "s/__FORGE_VM_PASSWORD__/$password/g" "$scripts/windows-11-answer.xml" > seed/Autounattend.xml
+          printf '%s\n' "$GITHUB_REPOSITORY" > seed/repo.txt
+          printf '%s\n' "$FORGE_TEST_SHA" > seed/sha.txt
+          sed "s/__FORGE_WINDOWS_BUILD__/$EXPECTED_BUILD/g" "$scripts/windows-11-firstboot.ps1" > seed/firstboot.ps1
+          cp "$scripts/windows-11-guest.ps1" seed/guest.ps1
+          python3 -m venv seed-tools
+          echo 'pycdlib==1.22.0 --hash=sha256:bfa0b3631345a14b2741fe088398b6b8dc2838442ea607fd07d027dcc67b9e94' > seed-tools/requirements.txt
+          seed-tools/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r seed-tools/requirements.txt
+          touch seed/FORGECI.TAG
+          mkfile -n 64m forge-seed.img
+          mformat -i forge-seed.img -F -v FORGECI ::
+          mcopy -i forge-seed.img seed/* ::/
+      - name: Download and verify Microsoft evaluation media
+        timeout-minutes: 25
+        working-directory: ${{ runner.temp }}
+        env:
+          ISO_FILE: 26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso
+          ISO_SHA256: bc3f24086ebadc94489066b5ad78089e2cf5c3491e90e790bb81a2b199c10e38
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 -o windows.iso "https://software-static.download.prss.microsoft.com/dbazure/$ISO_FILE"
+          printf '%s  windows.iso\n' "$ISO_SHA256" | shasum -a 256 --check
+      - name: Select Microsoft’s unattended EFI loader on the verified DVD
+        run: |
+          "$RUNNER_TEMP/seed-tools/bin/python" .github/workflows/scripts/windows-11-boot-media.py "$RUNNER_TEMP/windows.iso"
+      - name: Prepare Windows under TCG, then verify isolation and Overdrive under Intel HVF
+        run: |
+          bash .github/workflows/scripts/windows-11-hvf.sh "$RUNNER_TEMP/windows.iso" "$RUNNER_TEMP/forge-seed.img" "$FORGE_TEST_SHA"
+      - name: Save VM diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-11-26H2-diagnostics
+          path: ${{ runner.temp }}/forge-windows-11-hvf-logs/
+          if-no-files-found: ignore
+          retention-days: 2

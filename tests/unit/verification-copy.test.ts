@@ -84,8 +84,10 @@ test('verification copies relocate absolute workspace links and enforce the fing
   const head = git('rev-parse','HEAD').toString().trim();
   mkdirSync(join(root,'node_modules/@scope'),{recursive:true});
   const depLink = join(root,'node_modules/@scope/pkg');
-  symlinkSync(join(root,'packages/pkg'), depLink);
-  symlinkSync(join(root,'packages/pkg/index.mjs'), join(root,'entry'));
+  symlinkSync(join(root,'packages/pkg'), depLink, 'junction');
+  const windows = process.platform === 'win32';
+  if (windows) symlinkSync(join(root,'packages/pkg'), join(root,'entry'), 'junction');
+  else symlinkSync(join(root,'packages/pkg/index.mjs'), join(root,'entry'));
   const hidden = [
     'packages/pkg/.git/private', 'packages/pkg/.DS_Store',
     'node_modules/module/.git', 'node_modules/module/.DS_Store', 'node_modules/module/.env.test',
@@ -101,13 +103,13 @@ test('verification copies relocate absolute workspace links and enforce the fing
     assert.equal(existsSync(join(copy,'.git')),false);
     assert.equal(existsSync(join(copy,'.git/HEAD')),false);
     assert.deepEqual(worktreeFingerprint(copy,true), snapshot);
-    assert.equal(readlinkSync(join(copy,'node_modules/@scope/pkg')), '../../packages/pkg');
+    assert.equal(readlinkSync(join(copy,'node_modules/@scope/pkg')), windows ? join(copy,'packages/pkg') : '../../packages/pkg');
     assert.equal(realpathSync(join(copy,'node_modules/@scope/pkg')), join(copy,'packages/pkg'));
-    assert.equal(realpathSync(join(copy,'entry')), join(copy,'packages/pkg/index.mjs'));
+    assert.equal(realpathSync(join(copy, windows ? 'entry/index.mjs' : 'entry')), join(copy,'packages/pkg/index.mjs'));
     for (const file of hidden) assert.equal(existsSync(join(copy,file)),false,file);
   });
   rmSync(depLink);
-  symlinkSync('../../packages/pkg',depLink);
+  symlinkSync(windows ? join(root,'packages/pkg') : '../../packages/pkg',depLink,'junction');
   assert.deepEqual(worktreeFingerprint(root,true),snapshot);
   put(root, 'packages/pkg/index.mjs', 'export default 2');
   const edited = worktreeFingerprint(root,true);
@@ -122,11 +124,11 @@ test('verification copies relocate absolute workspace links and enforce the fing
     assert.equal(result.stdout,'export default 2');
   }
   const outside = realpathSync(tempRepo(t));
-  symlinkSync(outside,join(root,'outside'));
+  symlinkSync(outside,join(root,'outside'),'junction');
   assert.throws(() => worktreeFingerprint(root,true), {code:'EXTERNAL_WORKTREE_SYMLINK'});
   await assert.rejects(inVerificationCopy(root,head,async () => {}), {code:'EXTERNAL_WORKTREE_SYMLINK'});
   rmSync(join(root,'outside'));
-  symlinkSync(outside,join(root,'node_modules/outside'));
+  symlinkSync(outside,join(root,'node_modules/outside'),'junction');
   assert.throws(() => worktreeFingerprint(root,true), {code:'EXTERNAL_DEPENDENCY_DIRECTORY'});
   await assert.rejects(inVerificationCopy(root,head,async () => {}), {code:'EXTERNAL_DEPENDENCY_DIRECTORY'});
 });

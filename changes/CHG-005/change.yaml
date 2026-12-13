@@ -1,0 +1,23 @@
+title: Native Windows plugin execution without WSL
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-005/exit-predicate.json
+    baseline_sha256: b997fa3a81586602a3e0a7e30c79cd82d7a3bab9a8075ae563d2a008034f1187
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-005
+execution_mode: overdrive
+change_kind: feature
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-005/decisions.tsv

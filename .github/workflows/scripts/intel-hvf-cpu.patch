@@ -1,0 +1,54 @@
+--- target/i386/hvf/hvf.c.orig
++++ target/i386/hvf/hvf.c
+@@ -83,4 +83,8 @@
+ void vmx_update_tpr(CPUState *cpu)
+ {
++    if (!(rvmcs(cpu->accel->fd, VMCS_PRI_PROC_BASED_CTLS) &
++          VMCS_PRI_PROC_BASED_CTLS_TPR_SHADOW)) {
++        return;
++    }
+     /* TODO: need integrate APIC handling */
+     X86CPU *x86_cpu = X86_CPU(cpu);
+@@ -99,4 +103,8 @@
+ static void update_apic_tpr(CPUState *cpu)
+ {
++    if (!(rvmcs(cpu->accel->fd, VMCS_PRI_PROC_BASED_CTLS) &
++          VMCS_PRI_PROC_BASED_CTLS_TPR_SHADOW)) {
++        return;
++    }
+     X86CPU *x86_cpu = X86_CPU(cpu);
+     int tpr = rreg(cpu->accel->fd, HV_X86_TPR) >> 4;
+@@ -325,9 +333,18 @@
+                    VMCS_PRI_PROC_BASED_CTLS_MWAIT |
+                    VMCS_PRI_PROC_BASED_CTLS_TSC_OFFSET |
+-                   VMCS_PRI_PROC_BASED_CTLS_TPR_SHADOW) |
++                   VMCS_PRI_PROC_BASED_CTLS_CR8_LOAD |
++                   VMCS_PRI_PROC_BASED_CTLS_CR8_STORE) |
+           VMCS_PRI_PROC_BASED_CTLS_SEC_CONTROL);
+-
++
++    /* The emulated local APIC must own both CR8 reads and writes. */
++    reqCap = rvmcs(cpu->accel->fd, VMCS_PRI_PROC_BASED_CTLS);
++    if (!(reqCap & VMCS_PRI_PROC_BASED_CTLS_CR8_LOAD) ||
++        !(reqCap & VMCS_PRI_PROC_BASED_CTLS_CR8_STORE) ||
++        (reqCap & VMCS_PRI_PROC_BASED_CTLS_TPR_SHADOW)) {
++        error_report("HVF lacks explicit CR8 exits: 0x%llx", (unsigned long long)reqCap);
++        return -1;
++    }
+     reqCap = VMCS_PRI_PROC_BASED2_CTLS_APIC_ACCESSES;
+-
++
+     /* Is RDTSCP support in CPUID?  If so, enable it in the VMCS. */
+     if (hvf_get_supported_cpuid(0x80000001, 0, R_EDX) & CPUID_EXT2_RDTSCP) {
+@@ -590,4 +607,11 @@
+         val = env->msr_ia32_misc_enable;
+         break;
++    case MSR_MTRRcap:
++        /* Report the fixed and variable ranges already handled below. */
++        if (env->features[FEAT_1_EDX] & CPUID_MTRR) {
++            val = MSR_MTRRcap_VCNT | MSR_MTRRcap_FIXRANGE_SUPPORT |
++                MSR_MTRRcap_WC_SUPPORTED;
++        }
++        break;
+     case MSR_MTRRphysBase(0):
+     case MSR_MTRRphysBase(1):
