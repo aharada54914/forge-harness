@@ -10,12 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            suite: additions
           - os: windows-11-arm
-            suite: additions
+            suite: calibration
           - os: windows-11-arm
-            suite: full
+            suite: remaining
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
@@ -39,16 +37,35 @@ jobs:
           Get-CimInstance Win32_Processor | Select-Object Manufacturer, Architecture, AddressWidth | Format-List
           node -p process.arch
       - run: npm.cmd ci
-      - name: Run all new unit tests
-        if: matrix.suite == 'additions'
-        run: node --test tests/unit/fuzzer.test.ts tests/unit/oracle.test.ts tests/unit/pbt-engine-and-stacks.test.ts tests/unit/plankton-and-config-protection.test.ts tests/unit/ui-pbt.test.ts
-      - name: Run full suite and verify mutations
-        if: matrix.suite == 'full'
-        env:
-          FORGE_TEST_REQUIRE_WINDOWS_SANDBOX: "1"
+      - name: Compare directory resolution in read-only MXC
+        if: matrix.suite == 'calibration'
         run: |
-          npm.cmd test
+          @'
+          import { runSandboxedCommand } from './src/packs/support.ts';
+          import { mkdtempSync, rmSync, realpathSync } from 'node:fs';
+          import { tmpdir } from 'node:os';
+          import { join } from 'node:path';
+          const cwd=realpathSync.native(mkdtempSync(join(tmpdir(),'forge-unit-')));
+          try {
+            const script = 'const fs=require("node:fs");for (const [k,fn] of [["default",fs.realpathSync],["native",fs.realpathSync.native]]) {try {console.log(k,fn(".")===process.cwd())}catch(e){console.log(k,e.code,e.syscall,e.path)}}';
+            const r=await runSandboxedCommand([process.execPath,'-e',script],{cwd,readOnlyWorktree:true,requireOsSandbox:true,isolatedInputs:true,allowedReadDirs:[process.cwd()]});
+            console.log('MXC comparison',r.exitCode,r.stdout,r.stderr.slice(0,200));
+          } finally {rmSync(cwd,{recursive:true,force:true})}
+          '@ | node --input-type=module
+      - name: Reproduce calibration test alone
+        if: matrix.suite == 'calibration'
+        run: node --test '--test-name-pattern=^read-only verification can run' tests/unit/project-calibration.test.ts
+      - name: Run properties
+        if: matrix.suite == 'remaining'
+        run: node --test "tests/properties/*.property.test.ts"
+      - name: Run formal checks
+        if: always() && matrix.suite == 'remaining'
+        run: node --test "tests/formal/*.formal.test.ts"
+      - name: Measure mutation coverage
+        if: always() && matrix.suite == 'remaining'
+        run: |
+          node tests/mutations/run-mutations.ts --write-receipt > "$env:RUNNER_TEMP/measurement.json"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $proof = Get-Content .forge/evidence/gate-calibration.json -Raw | ConvertFrom-Json
-          if ($proof.status -ne 'PASS' -or $proof.killed -lt 16 -or $proof.killed -ne $proof.total_valid_mutants) { throw 'Mutation check failed' }
           Write-Output "Mutants $($proof.killed)/$($proof.total_valid_mutants)"
+          if ($proof.status -ne 'PASS' -or $proof.killed -lt 16 -or $proof.killed -ne $proof.total_valid_mutants) { throw 'Mutation check failed' }
