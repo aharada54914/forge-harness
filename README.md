@@ -477,6 +477,11 @@ sequenceDiagram
 | 複数の設計案を並べて比較する | `forge arena` | 候補ごとの合否・差分サイズ・勝者 |
 | 疑わしい挙動をテストで再現させる | `adversary-breaker` / `forge interrogate` | `run_proof` と未再現件数 |
 | 言い訳コメントや未承認の警告抑制を探す | `comment-sicko` / `forge comment-sicko --diff` | ファイル・行番号・違反理由 |
+| ポインタ切れ・ADR 実行可能ルール・スタック設定を監査する | `forge doctor --hygiene` / `forge.config.json` | 検出スタック、保護設定一覧、リンク切れ診断 |
+| 編集直後の自動整形・AI アンチパターン・設定保護・完了ゲートを強制する | `forge hook pre\|post\|stop`（Plankton パターン） | 構造化 `additionalContext`、設定改ざん遮断、完了検証 |
+| 不正・境界データでバグや情報漏えいを自動探索する | `forge fuzz [--target all\|NAME\|FILE] [--save-corpus]` | 縮小済み反例と `.forge/fuzz-corpus/` 回帰コーパス |
+| 振る舞いオラクル・README 仕様・オラクルの検出力の穴を検証する | `forge oracle run` / `readme` / `gaps` | 最小反例 witness、README 実行結果、ミュータント gap |
+| Accessibility Tree で UI を自律探索し不変条件違反を見つける | `forge ui-pbt [--url URL \| --dashboard] [--emit-playwright FILE]` | 最小操作列 witness と Playwright 再現テスト |
 | テストが本当にバグを捕まえるか確かめる | `forge gate-calibration` / `forge verify` | 検出したミュータント数と出力ハッシュ |
 | 別ベンダー AI で実装を監査する | `gate-evaluator-a` / `forge eval --phase gate` | `independence` と観点別判定 |
 | SQL の適用状態を本番・検証 DB で観測する | `forge-sql` / `forge sql observe` | `db_state` と観測時刻 |
@@ -513,7 +518,9 @@ xychart-beta
 | 回帰テスト | 単体・敵対的入力・契約 143 件（うち単体 127 件）、認可 2 件、形式 8 件 | 3 OS マトリクスで継続検証 |
 | 敵対的コマンド遮断テスト | 80/80 遮断（100%） | 境界突破・危険コマンドをフックで確実に拒否 |
 | 縮小付きプロパティテスト（PBT） | 68 プロパティ（12 スイート） | 自動生成した入力から最小の反例を探索 |
-| ミュータント校正 | ハーネス本体の意味変異 16/16 検出 | 無効変異は対照群として分母から除外 |
+| ミュータント校正 | ハーネス本体の意味変異 27/27 検出（`sensitivity: 1`） | 既存 16 件＋衛生・フック・ファズ・オラクル・UI-PBT 11 件。無効変異は対照群として分母から除外 |
+| 組み込みファズスイート（`forge fuzz`） | 6 ターゲット（`hook-guard` / `yaml` / `jcs` / `schema` / `windows-path` / `anti-alibi`）クラッシュ 0 件 | 最小縮小・シークレットマスク・回帰コーパス再生に対応 |
+| プロパティベース UI 検証（`forge ui-pbt`） | 7 汎用不変条件＋カスタムプロパティ、実 Chrome CDP で DADS 7 ビュー自動探索 PASS | Accessibility Tree 駆動・最小操作列縮小・Playwright 再現コード生成 |
 | TypeScript 有限モデル検証 | 8 モデル、14,649 状態、85,238 遷移 | 探索範囲で不変条件違反・デッドロック 0 件 |
 | TLA+ / TLC 2.19 | 9 仕様すべて完走（Git index と検証証跡の鮮度を含む） | 状態表現が異なるため TS と TLC は別集計 |
 

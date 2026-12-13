@@ -42,6 +42,8 @@ flowchart TD
 | 診断コード | 原因（何が起きたか） | 復旧コマンドと対処 |
 | --- | --- | --- |
 | `HOOK_BYPASS_DETECTED` | `PreToolUse` フックが無効、またはランチャー設定が正本と一致しない | ホスト側のフック無効設定や信頼状態を直し、`forge manifest sync` → `forge doctor --isolation-preflight` |
+| `CONFIG_PROTECTION` / `HOOK_BYPASS_ATTEMPT` | リンター・フォーマッター・型・テスト設定の直接編集、または `git --no-verify` を検知 | 設定やフックを回避せず、ソースコード側の違反を修正する（設定変更は人間 PR） |
+| `BROWSER_UNAVAILABLE` | `forge ui-pbt` 実行時にヘッドレス Chrome / Chromium バイナリが見つからない | Chrome / Chromium を導入するか、`FORGE_CHROME_BIN` に実行パスを指定する |
 | `ISOLATION_BOUNDARY_UNAVAILABLE` / `SANDBOX_UNAVAILABLE` | OS 隔離プローブやサンドボックス起動に失敗（Linux のマスク inode 不一致を含む） | Seatbelt または `--bind-fd` / `--ro-bind-fd` 対応 `bwrap`（0.10.0 以降またはバックポート版）＋非特権ユーザー名前空間・seccomp の環境で `forge doctor --isolation-preflight` |
 | `UNISOLATED_LIVE_CREDENTIALS` | 環境変数や作業ツリー内に実資格情報・追跡済み `.env` が残っている | クリーンな隔離環境へ切り替えて `forge doctor --isolation-preflight` |
 | `MUTATION_CATALOG_REQUIRED` / `UNCALIBRATED_GATE` | `.mutations` がない、ハッシュが古い、またはテストにミュータント校正済みゲートがない | `.mutations` を整備し、`forge gate-calibration` → `forge verify --change ID` |
@@ -85,7 +87,7 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 | コマンドと主なフラグ | 用途・前提条件 | 出力と証跡 |
 | --- | --- | --- |
 | `forge init [DIR]` | 対象リポジトリを初期化し 4 ホスト設定を生成 | `sync`、`native`、`status` |
-| `forge doctor [--isolation-preflight]` | Node・manifest、または OS 隔離環境を診断 | 環境情報、隔離時は `ok`・`issues`・終了コード |
+| `forge doctor [--isolation-preflight] [--hygiene]` | Node・manifest、OS 隔離環境、またはポインタ・ADR・スタック設定の衛生を診断 | 環境情報、隔離時は `ok`・`issues`、`--hygiene` 時は `stacks`・`findings` |
 | `forge plan FEATURE` | 初回機能を登録（`--goal TEXT` でも指定可） | 機能変更宣言と初期台帳 |
 | `forge change [GOAL] --kind KIND` | `feature` / `bugfix` / `spec-amendment` / `refactor` / `deprecation` を登録 | 変更宣言、影響範囲、開始状態 |
 | `forge hotfix start INCIDENT` | 緊急対応を起票（`--severity SEV1\|SEV2`、`--commander NAME`） | `tier-2` 緊急経路と事後検証の記録 |
@@ -120,6 +122,11 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 | `forge verify [--scope SCOPE] [--change ID] [--force] [--merged-sha SHA]` | `all`（既定）で完了条件を実行。`app` はコメント、`ddd` / `sql` / `cloud` は各契約。`--force` はキャッシュ再利用を抑止 | 個別 `checks`、校正状態、検証 receipt |
 | `forge eval --change ID --phase PHASE` | `spec` / `gate` / `visual` の独立レビューを検証・実行。`--print-inputs` は入力ハッシュ表示のみ | `eval-<phase>.json`（対象・実装担当 AI・評価者・独立性） |
 | `forge comment-sicko [FILE ...] [--diff]` | 言い訳コメントや未承認の警告抑制を字句解析で検出。`--diff` は追加行のみ | `findings`（ファイル・行・理由）と免除署名検証 |
+| `forge fuzz [--target all\|NAME\|FILE] [--runs N] [--seed N] [--corpus DIR] [--save-corpus] [--replay-only]` | 組み込み 6 ターゲットまたは対象プロジェクトのファズを実行。回帰コーパスを優先再生 | `crashes`（縮小済み最小入力・署名・再現シード）と `.forge/fuzz-corpus/` |
+| `forge oracle run FILE [--runs N] [--max-steps N] [--seed N]` | 独立参照モデルと実装へランダム履歴を実行し、不一致・Laws 違反を最小履歴へ縮小 | `witness`（最小履歴・分岐ステップ・モデル/実装出力差） |
+| `forge oracle readme [FILE]` | Markdown 内の `forge-spec` コードブロックを抽出・実行しドキュメント腐敗を検出 | ブロックごとの合否・ファイル・行番号 |
+| `forge oracle gaps FILE --mutations FILE [--runs N] [--max-steps N] [--seed N]` | 隔離コピーへミュータントを注入してオラクルの検出力（gap）を証明 | `killed`、`survived`、`sensitivity`、`gaps` |
+| `forge ui-pbt [--url URL \| --dashboard] [--runs N] [--max-steps N] [--seed N] [--driver auto\|cdp\|playwright-cli] [--emit-playwright FILE]` | Accessibility Tree から操作要素を自律発見し、汎用 7 不変条件＋カスタムプロパティ違反を縮小・Playwright 再現コード化 | `discoveredControls`、`witness`（最小操作列・`playwrightCode`） |
 
 `forge eval` の実行時は `--author-model MODEL` を指定します。既定では `changes/ID/reviews/<role>.json` の署名済みレビューを読みます。`--allow-model-cli` を付けると組み込み Codex 評価器を使用し、追加の `--review-file FILE` を繰り返し指定できます。[評価処理](../src/cli.ts)・[組み込み評価器](../src/ledger/codex-review.ts)
 
@@ -190,7 +197,7 @@ SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-cont
 | `forge verify-skill init APP` | 対象アプリ向けの検証スキルを初期化 | 生成されたスキルファイル |
 | `forge manifest sync [--check] [--force]` | 4 ホスト設定を正本から再生成。`--check` で手動改変を検知 | 同期結果と対象ファイル一覧 |
 | `forge plugin install [--only HOST,...] [--dry-run] [--stage-only]` | `claude` / `codex` / `copilot` / `agy` へプラグイン登録 | ステージ結果または登録結果 |
-| `forge hook pre-tool --host HOST` / `post-tool --host HOST` | ホストのツール実行イベントを標準入力から判定 | ホスト固有の stdout / stderr と終了コード |
+| `forge hook pre\|post\|stop --host HOST` | ホストの `PreToolUse`（境界・設定保護・`--no-verify` 遮断）・`PostToolUse`（Plankton 自動整形/リント/AI アンチパターン）・`Stop`（完了ゲート）を判定 | ホスト固有の stdout / stderr、`additionalContext`、終了コード |
 | `forge build-fast` | POSIX 向け C11 クライアントをビルド | `.forge/bin/forge-fast` |
 | `forge daemon start` / `status` / `stop` | 常駐カーネルデーモンの起動・状態確認・停止 | `socketPath`、稼働状態 |
 | `forge batch [DIR]` | 標準入力の JSON 配列（1〜256 件）をまとめて実行 | 各操作の `exitCode`・`stdout`・`stderr` 配列 |
