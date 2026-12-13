@@ -30,13 +30,21 @@ try {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
   const hook = join(root, 'bin', 'forge-hook.mjs');
   if (createHash('sha256').update(readFileSync(hook)).digest('hex') !== "c772d756dcf9dff12705a61f10152a6e89425f801bd8ae33c98e80885faeb503") deny('hook script digest mismatch');
-  if (args.length !== 4 || args[0] !== '--host' || args[2] !== '--cwd') deny('invalid launcher arguments');
+  const event = args[4];
+  if (!(args.length === 4 || args.length === 5 && ['post', 'stop'].includes(event)) || args[0] !== '--host' || args[2] !== '--cwd') deny('invalid launcher arguments');
   const long = process.platform === 'win32' && repo.length >= 240;
   if (long) {
     if (realpathSync.native(args[3]) !== repo || realpathSync.native('.') !== repo) deny('unexpected Windows directory');
   } else {
     if (resolve(args[3]) !== repo) deny('invalid launcher arguments');
     process.chdir(repo);
+  }
+  if (event) {
+    const { runHookCommand } = await import(pathToFileURL(join(root, 'src', 'commands', 'lifecycle-hook.ts')).href);
+    const result = await runHookCommand(repo, [event, '--host', host], root);
+    writeSync(1, result.stdout);
+    writeSync(2, result.stderr);
+    process.exit(result.exitCode);
   }
   const nativePath = join(root, '.forge', 'bin', 'forge-fast');
   if (process.platform !== 'win32') {

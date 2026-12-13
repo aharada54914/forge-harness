@@ -37,6 +37,9 @@ Drive every change through the `forge` CLI. Never edit `changes/*/state.json`,
 ## 3. Quality and evidence
 - `forge verify` — deterministic sensors (manifest drift, domain, SQL, cloud).
 - `forge eval --phase spec|gate|visual --change CHG-NNN` — aggregates isolated reviewer verdicts.
+- `forge fuzz [--target all|NAME|FILE] [--runs N] [--save-corpus] [--replay-only]` — mutation/adversarial fuzzing with regression corpus.
+- `forge oracle run|readme|gaps` — model-based behavioral laws, executable README specs, and mutation gap proofs.
+- `forge ui-pbt [--url URL | --dashboard] [--emit-playwright FILE]` — Accessibility-Tree property-based UI exploration and shrinking.
 - `forge hillclimb --metric "<cmd>" --target lower|higher --candidates <file.json> [--min-runs 5]`
 - `forge ablate --target <skill-or-doc> --tasks <file.json> --arm-command "<cmd {arm} {task}>"`
 - A gate counts only after planted-mutation calibration (every valid mutant KILLED).
@@ -54,7 +57,8 @@ Drive every change through the `forge` CLI. Never edit `changes/*/state.json`,
 - `forge dashboard verify-app <app>` — scaffolds `verify-<app>` Feature Map + `.mutations`.
 
 ## 6. Environment
-- `forge doctor [--isolation-preflight] [--cloud]` before any autonomous run.
+- `forge doctor [--isolation-preflight] [--hygiene] [--cloud]` before any autonomous run (checks isolation, pointer hygiene, ADR rules, and `forge.config.json` stack packs).
+- `forge hook pre|post|stop` enforces config protection, `--no-verify` blocking, Plankton PostToolUse auto-format/lint feedback, and Stop completion gating.
 - `forge manifest sync --check` must report zero drift before shipping.
 - `forge daemon start` keeps a warm kernel; `forge build-fast` builds the native client.
 

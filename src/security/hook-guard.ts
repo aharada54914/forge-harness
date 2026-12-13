@@ -6,6 +6,7 @@ import { resolveHostCli } from '../hostgen/host-cli.ts';
 import { GUARDED_TOOLS, verifyHookRegistration } from '../hostgen/sync.ts';
 import { activeWaiver, executableCode, isScannableSource, scanAntiAlibi } from './anti-alibi.ts';
 export { scanAntiAlibi } from './anti-alibi.ts';
+import { BASE_PROTECTED_CONFIGS, effectiveProtectedConfigs, loadProjectStackConfig } from '../packs/stacks.ts';
 import { parseYaml } from '../packs/yaml.ts';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,6 +35,8 @@ interface GuardContext {
   cwd: string;
   reason?: string;
   ps?: boolean;
+  protectedConfigs: string[];
+  blockNoVerify: boolean;
   toolCwd?: string;
   env: NodeJS.ProcessEnv;
 }
@@ -111,7 +114,7 @@ function parseArgs(v: unknown): Record<string, unknown> {
 
 const CODEX_TOOLS = new Set(['apply_patch', 'shell', 'local_shell', 'shell_command', 'exec_command', 'unified_exec', 'container.exec']);
 
-function normalizePayload(raw: unknown): NormalizedCall {
+export function normalizePayload(raw: unknown): NormalizedCall {
   if (!isObject(raw)) throw new Error('hook payload must be a JSON object');
   if (isObject(raw.toolCall)) {
     const name = raw.toolCall.name;
@@ -143,7 +146,7 @@ const READ_ONLY_TOOLS = new Set([
 const DELETE_TOOLS = new Set(['delete_file', 'remove_file', 'delete', 'rm']);
 
 const PATH_KEYS = [
-  'file_path', 'filePath', 'filepath', 'path', 'target_file', 'TargetFile', 'targetFile', 'notebook_path', 'AbsolutePath',
+  'file_path', 'filePath', 'filepath', 'path', 'Path', 'target_file', 'TargetFile', 'targetFile', 'notebook_path', 'AbsolutePath',
   'absolute_path', 'file', 'filename', 'destination', 'new_path', 'old_path', 'source', 'SourceFile', 'DestinationFile', 'newPath', 'oldPath',
 ];
 const NEW_CONTENT_KEYS = [
@@ -230,9 +233,9 @@ function normalizePath(raw: string, ctx: GuardContext, mutating = false): string
   const rel = path.relative(root, file).replace(/\\/g, '/');
   // Preserve protection of a managed pathname even when the file itself is a symlink.
   const lexical = path.relative(root, path.resolve(ctx.toolCwd ?? root, raw.replace(/\\/g, '/'))).replace(/\\/g, '/');
-  if (protectedReason(rel, ctx)) return rel;
+  if (protectedReason(rel, ctx) || isProtectedConfig(rel, ctx)) return rel;
   if (PROTECTED_PATHS.some(([pattern]) => pattern.test(lexical.toLowerCase())) ||
-      /^domain\/domain\.ya?ml$/i.test(lexical) || TEST_FILE.test(lexical)) return lexical;
+      /^domain\/domain\.ya?ml$/i.test(lexical) || TEST_FILE.test(lexical) || isProtectedConfig(lexical, ctx)) return lexical;
   return rel;
 }
 
@@ -241,6 +244,24 @@ function protectedReason(rel: string, ctx: GuardContext): string | undefined {
   for (const [re, label] of PROTECTED_PATHS) if (re.test(rel)) return label;
   if (/^domain\/domain\.ya?ml$/.test(rel) && domainLocked(ctx)) return 'Locked/Verified-Locked domain/domain.yaml';
   return undefined;
+}
+
+function isProtectedConfig(rel: string, ctx: GuardContext): boolean {
+  const name = path.posix.basename(rel).toLowerCase();
+  return ctx.protectedConfigs.some(pattern => {
+    const glob = pattern.replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase();
+    const target = glob.includes('/') ? rel.toLowerCase() : name;
+    return target === glob || /[*?{[(+!@]/.test(glob) && path.matchesGlob(target, glob);
+  });
+}
+
+function protectedWrite(rel: string, ctx: GuardContext): Violation | undefined {
+  const label = protectedReason(rel, ctx);
+  if (label) return tamper(label, rel);
+  if (isProtectedConfig(rel, ctx)) return {
+    code: 'CONFIG_PROTECTION', detail: 'ERROR: protected configuration. WHY: configuration determines which quality checks run',
+    remediation: `FIX: Fix the source code instead of modifying protected linter/formatter/test configuration (${rel}). Human PR required for config changes.`,
+  };
 }
 
 function domainLocked(ctx: GuardContext): boolean {
@@ -266,8 +287,8 @@ function inspectDirectory(raw: string, ctx: GuardContext): Violation | undefined
       if (++visited > 2000) throw new Error('Directory mutation too large to inspect');
       const file = path.join(entry.parentPath, entry.name);
       const rel = normalizePath(file, ctx);
-      const label = protectedReason(rel, ctx);
-      if (label) return tamper(label, rel);
+      const violation = protectedWrite(rel, ctx);
+      if (violation) return violation;
       if (TEST_FILE.test(rel) && !testDeletionApproved(rel, ctx)) return testDeletion(rel);
       if (entry.isDirectory()) pending.push(file);
     }
@@ -393,13 +414,23 @@ function parsePatch(text: string): PatchFile[] {
   return files;
 }
 
+export function editedPaths(call: NormalizedCall): string[] {
+  const name = call.toolName.toLowerCase();
+  if (name === 'apply_patch') {
+    const patch = commandText(call.args.command ?? call.args.input ?? call.args.patch) ?? '';
+    return parsePatch(patch).filter(f => f.op !== 'delete' && !f.movedAway).map(f => f.file);
+  }
+  if (!FILE_TOOLS.has(name) || DELETE_TOOLS.has(name) || call.args.command === 'view') return [];
+  return [...stringsAt(call.args, [...PATH_KEYS, 'paths']), ...nestedEdits(call.args).flatMap(e => stringsAt(e, PATH_KEYS))];
+}
+
 function checkPatch(text: string, ctx: GuardContext): Violation | undefined {
   const files = parsePatch(text);
   if (!files.length || !text.trim().startsWith('*** Begin Patch') || !text.trimEnd().endsWith('*** End Patch')) throw new Error('Invalid patch');
   for (const f of files) {
     const rel = normalizePath(f.file, ctx, true);
-    const label = protectedReason(rel, ctx);
-    if (label) return tamper(label, rel);
+    const violation = protectedWrite(rel, ctx);
+    if (violation) return violation;
     if (TEST_FILE.test(rel)) {
       const exists = fs.existsSync(targetPath(f.file, ctx));
       if ((f.op === 'delete' || f.movedAway) && !testDeletionApproved(rel, ctx)) return testDeletion(rel);
@@ -531,6 +562,25 @@ function gitSubcommand(rest: string[]): { sub: string; args: string[] } {
   return { sub: (rest[i] ?? '').toLowerCase(), args: rest.slice(i + 1) };
 }
 
+function bypassesHooks(sub: string, args: string[]): boolean {
+  if (!['commit', 'merge', 'push', 'cherry-pick', 'revert'].includes(sub)) return false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') break;
+    if (arg === '--no-verify') return true;
+    if (['--message', '--file', '--author', '--date', '--reuse-message', '--reedit-message'].includes(arg)) { i++; continue; }
+    if (sub !== 'commit' || !/^-[^-]/.test(arg)) continue;
+    for (let j = 1; j < arg.length; j++) {
+      if (arg[j] === 'n') return true;
+      if ('mFCct'.includes(arg[j])) {
+        if (j === arg.length - 1) i++;
+        break;
+      }
+    }
+  }
+  return false;
+}
+
 function isReadOnlyStatement(head: string, rest: string[], statement: string): boolean {
   if (head === 'git') return READ_ONLY_GIT.has(gitSubcommand(rest).sub);
   if (!READ_ONLY_HEADS.has(head)) return false;
@@ -551,7 +601,7 @@ function redirectTargets(statement: string, overwriteOnly = false): string[] {
 }
 
 /** Inline interpreter scripts (node -e, python -c, ...) may not name or assemble control-plane paths. */
-function inlineScriptViolation(head: string, words: string[], statement: string): Violation | undefined {
+function inlineScriptViolation(head: string, words: string[], statement: string, ctx: GuardContext): Violation | undefined {
   if (!DEV_HEADS.has(head) || !words.some(w => INLINE_FLAG.test(w))) return undefined;
   if (INLINE_OBFUSCATION.test(statement)) {
     return { code: 'OBFUSCATED_COMMAND', detail: `${head} inline script assembles or decodes code at run time`,
@@ -559,7 +609,15 @@ function inlineScriptViolation(head: string, words: string[], statement: string)
   }
   const plain = statement.toLowerCase().replace(/[\\,]/g, '/').replace(/["'`+\s]/g, '');
   const hit = INLINE_PROTECTED.exec(plain);
-  if (!hit) return undefined;
+  if (!hit) {
+    if (/writeFile|appendFile|createWriteStream|unlink|rename|truncate|\bopen\s*\([^)]*,\s*['"][wax+]/i.test(statement)) {
+      for (const literal of statement.matchAll(/(['"])([^'"\n]+)\1/g)) {
+        const v = protectedWrite(normalizePath(literal[2], ctx), ctx);
+        if (v) return v;
+      }
+    }
+    return undefined;
+  }
   return tamper('the control plane from an inline ' + head + ' script', hit[0].replace(/^[^\w.]/, ''));
 }
 
@@ -745,24 +803,27 @@ function checkStatement(statement: string, ctx: GuardContext, depth: number): Vi
   }
   if (!head || ['eval', 'iex', 'invoke-expression', 'start-process', 'saps', 'source'].includes(head))
     throw new Error('Uninspectable command invocation');
+  const git = head === 'git' ? gitSubcommand(rest) : undefined;
+  if (ctx.blockNoVerify && git && bypassesHooks(git.sub, git.args)) return {
+    code: 'HOOK_BYPASS_ATTEMPT', detail: 'ERROR: Git hook bypass requested. WHY: local hooks enforce repository checks',
+    remediation: 'FIX: Run Git with verification enabled and resolve any reported failures.',
+  };
   const door = checkOneWayDoors(head, rest, words, statement, ctx);
   if (door) return door;
-  if (!inspectable(head, rest, words)) throw new Error('Unsupported shell command');
-  const inline = inlineScriptViolation(head, words, statement);
+  const inline = inlineScriptViolation(head, words, statement, ctx);
   if (inline) return inline;
 
   const overwritten = new Set(redirectTargets(statement, true));
   for (const target of redirectTargets(statement)) {
     if (/[*?`$%~]/.test(target)) throw new Error('Dynamic redirection target');
     const rel = normalizePath(target, ctx, true);
-    const label = protectedReason(rel, ctx);
-    if (label) return tamper(label, rel);
+    const violation = protectedWrite(rel, ctx);
+    if (violation) return violation;
     if (overwritten.has(target)) {
       const v = testOverwrite(target, rel, ctx);
       if (v) return v;
     }
   }
-  const git = head === 'git' ? gitSubcommand(rest) : undefined;
   const targets = [...pathTokens(statement).filter(t => !t.startsWith('-')), ...composedTargets(head, rest, ctx)];
   const mutating = !isReadOnlyStatement(head, rest, statement);
   // Hard-link ambiguity matters for files the command itself rewrites, not for toolchain arguments.
@@ -777,7 +838,26 @@ function checkStatement(statement: string, ctx: GuardContext, depth: number): Vi
       const label = protectedReason(rel, ctx);
       if (label) return tamper(label, rel);
     }
+    let configTargets: string[] = [];
+    if (COPY_HEADS.has(head)) {
+      const dest = rest.findIndex(arg => arg.toLowerCase() === '-destination');
+      configTargets = [dest >= 0 ? rest[dest + 1] : rest.at(-1), ...composedTargets(head, rest, ctx)]
+        .filter(target => target !== undefined);
+    } else if (fileMutation || ['sed', 'awk', 'perl'].includes(head) || git && ['mv', 'rm', 'restore', 'checkout'].includes(git.sub)) {
+      configTargets = targets;
+    } else if (['tsc', 'cc', 'clang', 'gcc', 'go'].includes(head)) {
+      configTargets = rest.flatMap((arg, i) => {
+        if (['-o', '--outFile', '--out'].includes(arg)) return rest.slice(i + 1, i + 2);
+        const attached = /^(?:-o|--outFile=|--out=)(.+)$/.exec(arg);
+        return attached ? [attached[1]] : [];
+      });
+    }
+    for (const target of configTargets) {
+      const violation = protectedWrite(normalizePath(target, ctx), ctx);
+      if (violation) return violation;
+    }
   }
+  if (!inspectable(head, rest, words)) throw new Error('Unsupported shell command');
   const operands = (git ? git.args : rest).filter(t => !t.startsWith('-'));
   if (DELETE_HEADS.has(head) || MOVE_HEADS.has(head) || git?.sub === 'rm' || git?.sub === 'mv') {
     const sources = DELETE_HEADS.has(head) || git?.sub === 'rm' ? operands : operands.slice(0, -1);
@@ -1011,8 +1091,8 @@ function checkFileTool(call: NormalizedCall, ctx: GuardContext): Violation | und
   if (!DELETE_TOOLS.has(name) && !moving && !contents.length) throw new Error('Missing file edit content');
   for (const raw of paths) {
     const rel = normalizePath(raw, ctx, true);
-    const label = protectedReason(rel, ctx);
-    if (label) return tamper(label, rel);
+    const violation = protectedWrite(rel, ctx);
+    if (violation) return violation;
     if (DELETE_TOOLS.has(name) || moving) {
       const nested = inspectDirectory(raw, ctx);
       if (nested) return nested;
@@ -1062,11 +1142,12 @@ function inspect(call: NormalizedCall, ctx: GuardContext): Violation | undefined
     return checkCommand(cmd, { ...ctx, ps: /powershell|pwsh/.test(name) });
   }
   if (READ_ONLY_TOOLS.has(name)) return undefined;
+  if (name === 'str_replace_editor' && call.args.command === 'view') return undefined;
   if (FILE_TOOLS.has(name)) return checkFileTool(call, ctx);
   throw new Error('Unrecognized tool');
 }
 
-function asciiJson(value: unknown): string {
+export function asciiJson(value: unknown): string {
   return JSON.stringify(value).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
@@ -1125,7 +1206,9 @@ export function evaluatePreToolHook(
     detected = call.host;
     const cwd = opts.cwd ?? process.cwd();
     const reason = call.args.retirement_reason ?? call.args.reason ?? (isObject(raw) ? raw.reason : undefined);
-    const ctx: GuardContext = { cwd, reason: typeof reason === 'string' ? reason : undefined, env: opts.env ?? process.env };
+    const config = loadProjectStackConfig(cwd, path.resolve(import.meta.dirname, '../..'));
+    const ctx: GuardContext = { cwd, protectedConfigs: [...BASE_PROTECTED_CONFIGS, ...effectiveProtectedConfigs(config)],
+      blockNoVerify: config.plankton?.blockNoVerify !== false, reason: typeof reason === 'string' ? reason : undefined, env: opts.env ?? process.env };
     const workdir = call.args.workdir ?? call.args.cwd ?? call.args.Cwd ?? (isObject(raw) ? raw.tool_cwd ?? raw.cwd : undefined);
     if (workdir !== undefined) {
       if (typeof workdir !== 'string') throw new Error('Invalid working directory');

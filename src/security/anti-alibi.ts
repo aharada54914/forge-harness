@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type TS from 'typescript';
+import { scrubSecrets } from '../packs/support.ts';
 import { isHumanApprover } from '../pure/human-approver.ts';
 import { hasWaiverReview } from './waiver-review.ts';
 
@@ -21,7 +22,12 @@ export const snippetSha256 = (line: string) => createHash('sha256').update(line.
 type CommentSink = (startLine: number, body: string, offset: number) => void;
 type LiteralSink = (from: number, to: number, wholeLine?: boolean) => void;
 
-function jsSyntax(file: string, text: string, comment: CommentSink, cast: (line: number) => void, literal?: LiteralSink) {
+interface SyntaxObservations {
+  commentLine?: (line: number) => void;
+  explicitAny?: (line: number) => void;
+}
+
+function jsSyntax(file: string, text: string, comment: CommentSink, cast: (line: number) => void, literal?: LiteralSink, observations?: SyntaxObservations) {
   const ts: typeof TS = load('typescript');
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
   const literals = new Map<number, number>();
@@ -31,6 +37,7 @@ function jsSyntax(file: string, text: string, comment: CommentSink, cast: (line:
     if (ts.isLiteralExpression(node) || ts.isTemplateLiteralToken(node) || ts.isJsxText(node)) {
       literals.set(ts.isJsxText(node) ? node.pos : node.getStart(source), node.end);
     }
+    if (observations?.explicitAny && node.kind === ts.SyntaxKind.AnyKeyword) observations.explicitAny(line(node.getStart(source)));
     if (ts.isAsExpression(node)) {
       let left = node.expression;
       while (ts.isParenthesizedExpression(left)) left = left.expression;
@@ -295,8 +302,8 @@ export function lexComments(text: string, dialect: Dialect, comment: CommentSink
   }
 }
 
-function commentsOf(file: string, text: string, comment: CommentSink, cast: (line: number) => void, literal?: LiteralSink) {
-  if (/\.[cm]?[jt]sx?$/i.test(file)) jsSyntax(file, text, comment, cast, literal);
+function commentsOf(file: string, text: string, comment: CommentSink, cast: (line: number) => void, literal?: LiteralSink, observations?: SyntaxObservations) {
+  if (/\.[cm]?[jt]sx?$/i.test(file)) jsSyntax(file, text, comment, cast, literal, observations);
   else {
     const dialect = dialectOf(file);
     if (dialect) lexComments(text, dialect, comment, literal);
@@ -321,25 +328,26 @@ export function executableCode(file: string, text: string): string {
   return out + text.slice(cursor);
 }
 
-export function scanAntiAlibi(file: string, text: string): AlibiHit[] {
+export function scanAntiAlibi(file: string, text: string, observations?: SyntaxObservations): AlibiHit[] {
   if (!isScannableSource(file)) return [];
   const lines = text.split(LINE_BREAK);
   const hits: AlibiHit[] = [];
   const codeLines = new Set<number>();
   const hit = (line: number, rule: string) => {
     const source = lines[line - 1] ?? '';
-    hits.push({ line, rule, excerpt: source.trim().slice(0, 160), snippet_sha256: snippetSha256(source) });
+    hits.push({ line, rule, excerpt: scrubSecrets(source.trim()).slice(0, 160), snippet_sha256: snippetSha256(source) });
   };
   const comment = (start: number, body: string) => {
     body.split(LINE_BREAK).forEach((raw, i) => {
       const line = start + i;
+      if (raw.trim()) observations?.commentLine?.(line);
       if (SUPPRESSION.test(raw) || /@ts-expect-error\b/.test(raw) && !TRACKING_ID.test(raw)) hit(line, 'ALIBI_SUPPRESSION');
       if (ALIBI.test(raw) && !TRACKING_ID.test(raw)) hit(line, 'ALIBI_COMMENT');
       const code = raw.trim().replace(/^(?:\/\*+|\/+|\*|<#|#|--|<!--)\s*/, '').replace(/\s*(?:\*\/|#>)$/, '');
       if (CODE_LINE.test(code)) codeLines.add(line);
     });
   };
-  commentsOf(file, text, comment, line => hit(line, 'ALIBI_SUPPRESSION'));
+  commentsOf(file, text, comment, line => hit(line, 'ALIBI_SUPPRESSION'), undefined, observations);
   for (const n of codeLines) {
     if (codeLines.has(n - 1) && codeLines.has(n + 1) || codeLines.has(n + 1) && codeLines.has(n + 2) ||
       codeLines.has(n - 1) && codeLines.has(n - 2)) hit(n, 'COMMENTED_OUT_CODE');

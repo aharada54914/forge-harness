@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Evolve Forge Harness with 2-layer stack packs, Plankton hooks, fuzzing, Oracle/README specs, and property-based UI testing",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}

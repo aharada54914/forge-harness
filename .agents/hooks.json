@@ -8,6 +8,21 @@
         "timeout": 10,
         "_forgeManaged": true
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "command": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host antigravity --cwd . post",
+        "timeout": 60,
+        "_forgeManaged": true
+      }
+    ],
+    "Stop": [
+      {
+        "command": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host antigravity --cwd . stop",
+        "timeout": 60,
+        "_forgeManaged": true
+      }
     ]
   }
 }

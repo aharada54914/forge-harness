@@ -14,11 +14,19 @@ export function verifiedDirectory(target: string, link: string): string {
   return link;
 }
 
+export function isLocalWindowsPath(directory: string): boolean {
+  return /^[a-z]:\\/i.test(directory);
+}
+
+export function needsShortWindowsPath(directory: string): boolean {
+  return directory.length >= 240;
+}
+
 export function windowsPath(directory: string): string {
   if (process.platform !== 'win32') invalid('This command requires Windows.');
   const target = realpathSync.native(resolve(directory));
-  if (!statSync(target).isDirectory() || !/^[a-z]:\\/i.test(target)) invalid('Use a local directory.');
-  if (target.length < 240) return target;
+  if (!statSync(target).isDirectory() || !isLocalWindowsPath(target)) invalid('Use a local directory.');
+  if (!needsShortWindowsPath(target)) return target;
   const home = process.env.LOCALAPPDATA;
   if (!home || !isAbsolute(home)) invalid('A local application data directory is required.');
   const parent = join(home, 'ForgeHarness', 'paths');
@@ -40,9 +48,9 @@ export function windowsPath(directory: string): string {
 }
 
 export function launchDirectory(directory: string): string {
-  if (process.platform !== 'win32' || directory.length < 240) return directory;
+  if (process.platform !== 'win32' || !needsShortWindowsPath(directory)) return directory;
   const current = process.cwd();
-  if (current.length < 240 && realpathSync.native(current) === directory) return current;
+  if (!needsShortWindowsPath(current) && realpathSync.native(current) === directory) return current;
   return windowsPath(directory);
 }
 
@@ -51,7 +59,7 @@ export function launchDirectory(directory: string): string {
 export function windowsIndex(root: string) {
   if (process.platform !== 'win32') return;
   const physical = realpathSync.native(root);
-  if (physical.length < 240 || !lstatSync(join(physical,'.git'), {throwIfNoEntry:false})?.isDirectory()) return;
+  if (!needsShortWindowsPath(physical) || !lstatSync(join(physical,'.git'), {throwIfNoEntry:false})?.isDirectory()) return;
   const dir = join(launchDirectory(physical), '.git');
   return {dir, cwd:dirname(process.execPath), args:['--git-dir',dir,'--bare'], index:join(dir,'index')};
 }
