@@ -1,3 +1,4 @@
+import { launchDirectory, windowsIndex } from '../hostgen/windows-path.ts';
 import { nativeSeatbeltStatus, stagePeerRuntime, type PeerRuntime } from '../daemon/peer-credentials.ts';
 import { privateSocketDirectory } from '../daemon/socket-directory.ts';
 import { requestNestedCommand, serveNestedCommands, unavailable, validBrokerSocket } from './seatbelt-broker.ts';
@@ -144,7 +145,10 @@ export const schemaErrors = (schemaName: string, data: unknown, harnessRoot: str
 // ---------- git ----------
 export const git = (cwd: string, args: string[]): { ok: boolean; out: string } => {
   try {
-    const out = execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true });
+    const metadataOnly = ['check-ref-format','config','log','merge-base','rev-list','show-ref'].includes(args[0]) ||
+      (args[0] === 'rev-parse' && ['--verify','HEAD^{tree}','--path-format=absolute'].includes(args[1]));
+    const metadata = metadataOnly ? windowsIndex(cwd) : undefined;
+    const out = execFileSync('git', [...(metadata?.args ?? []), ...args], { cwd: metadata?.cwd ?? launchDirectory(cwd), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true });
     return { ok: true, out: out.trim() };
   } catch {
     return { ok: false, out: '' };

@@ -9,10 +9,16 @@ import { harness, put, tempRepo } from './fixtures.ts';
 const windowsOnly = {skip: process.platform !== 'win32'};
 const required = process.env.FORGE_TEST_REQUIRE_WINDOWS_SANDBOX === '1';
 
-test('a Windows test subprocess can write scratch but cannot read masked inputs or modify its checkout', windowsOnly, async t => {
+for (const long of [false, true]) test(
+  'Windows protects files and permits scratch writes at ' + (long ? '600 characters' : 'a short path'), windowsOnly, async t => {
   const outer = tempRepo(t);
-  const cwd = join(outer, "日本語 & project's checkout");
-  mkdirSync(cwd);
+  let cwd = join(outer, "日本語 & project's checkout");
+  if (long) {
+    while (cwd.length < 500) cwd = join(cwd, 'a'.repeat(64));
+    cwd = join(cwd, 'b'.repeat(599 - cwd.length));
+    assert.equal(cwd.length, 600);
+  }
+  mkdirSync(cwd, {recursive:true});
   put(cwd, 'input.txt', 'visible');
   put(cwd, '.env.fixture', 'synthetic fixture');
   put(cwd, '.forge/cache/fixture', 'synthetic fixture');

@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Support native Windows installation and operation under 600-character paths",
+    "check_commands": [
+      "npm run typecheck"
+    ]
+  },
+  "playbook": "auto"
+}

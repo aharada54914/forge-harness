@@ -9,7 +9,7 @@ import { validateDomain } from '../packs/ddd.ts';
 import { validateSqlContract } from '../packs/sql.ts';
 import { planAndValidateCloud } from '../packs/cloud.ts';
 import { classifyRestack } from '../pure/transitions.ts';
-import { saveReconcilePrepare } from '../ledger/quality-evidence.ts';
+import { changedPaths, saveReconcilePrepare } from '../ledger/quality-evidence.ts';
 
 type Parser = (args: string[], definition: { strings?: string[]; flags?: string[]; repeated?: string[]; max?: number }) =>
   { pos: string[]; get(key: string): string | undefined; flag(key: string): boolean; all(key: string): string[]; need(key: string): string };
@@ -59,9 +59,7 @@ function layer(path: string) {
   return 'app';
 }
 function impact(root: string, baseline: string) {
-  const names = (args: string[]) => gitOutput(root, args).split('\0').filter(Boolean);
-  const paths = [...new Set([...names(['diff', '--name-only', '-z', baseline, '--']),
-    ...names(['ls-files', '--others', '--exclude-standard', '-z'])])].sort();
+  const paths = changedPaths(root, baseline);
   const affected = [...new Set(paths.map(layer))];
   return { touched_paths: paths, affected_layers: affected, test_changes: paths.filter(path => layer(path) === 'tests') };
 }

@@ -1,3 +1,4 @@
+import { windowsIndex } from '../hostgen/windows-path.ts';
 import { execFileSync } from 'node:child_process';
 import { gitWorktree } from './git-head.ts';
 import { hash, randomUUID } from 'node:crypto';
@@ -183,10 +184,12 @@ function stagedIndexDigest(root: string, indexPath: string) {
     throw new ForgeError('INVALID_GIT_METADATA', EXIT_CODES.BLOCKED, 'Invalid Git index path');
   }
   const defaultPath = process.platform === 'win32' ? path.join(process.env.ProgramFiles || 'C:\\Program Files','Git','cmd') : '/usr/bin:/bin';
+  const index = indexPath === path.join(root,'.git','index') ? windowsIndex(root) : undefined;
+  const location = index?.args ?? ['-C',root,'--git-dir',path.dirname(indexPath),'--work-tree',root];
   const git = (...args: string[]) => execFileSync('git', [
-    '-C', root, '--no-optional-locks', '--git-dir', path.dirname(indexPath), '--work-tree', root,
+    ...location, '--no-optional-locks',
     '-c', 'core.fsmonitor=false', ...args,
-  ], {env:{...process.env, PATH:[process.env.PATH, defaultPath].filter(Boolean).join(path.delimiter), GIT_INDEX_FILE:indexPath},
+  ], {cwd:index?.cwd, env:{...process.env, PATH:[process.env.PATH, defaultPath].filter(Boolean).join(path.delimiter), GIT_INDEX_FILE:index?.index ?? indexPath},
     stdio:['ignore','pipe','pipe'], maxBuffer:256 * 1024 * 1024});
   try {
     const entries = git('ls-files', '--full-name', '--stage', '-v', '-z');

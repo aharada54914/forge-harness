@@ -1,3 +1,4 @@
+import { windowsIndex } from '../hostgen/windows-path.ts';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -90,8 +91,10 @@ const LOCAL_WORKFLOW_OUTPUTS = [
 ];
 
 function installLocalWorkflowExcludes(root: string) {
-  const top = git(root, ['rev-parse', '--show-toplevel']);
-  if (!top.ok || fs.realpathSync.native(top.out) !== fs.realpathSync.native(root)) return;
+  if (!windowsIndex(root)) {
+    const top = git(root, ['rev-parse', '--show-toplevel']);
+    if (!top.ok || fs.realpathSync.native(top.out) !== fs.realpathSync.native(root)) return;
+  }
   const result = git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
   if (!result.ok) throw new ForgeError('GIT_EXCLUDE_UNAVAILABLE', 2, 'Cannot locate the local Git exclude file.');
   const dir = nodePath.dirname(result.out);

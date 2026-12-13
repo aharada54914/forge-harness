@@ -9,7 +9,7 @@ import { assertDecisionCellsSafe, readDecisionRows } from '../../src/ledger/work
 import { validateAgainstSchemaFile } from '../../src/pure/schema-validator.ts';
 import { parseYaml } from '../../src/packs/yaml.ts';
 import { adrBlockers, readAdrLedger, recordAdr, type MiniAdr } from '../../src/overdrive/adr-brief.ts';
-import { scrubSecrets, sha256 } from '../../src/packs/support.ts';
+import { safeEnv, scrubSecrets, sha256 } from '../../src/packs/support.ts';
 import { lockDomain, renderStatechart, writeStatechartEvidence } from '../../src/packs/ddd.ts';
 import { harness, ledgerThrough, put, readyToShip, tempRepo } from './fixtures.ts';
 
@@ -595,16 +595,16 @@ test('Mini-ADR ledger: provisional work continues, one-way doors wait, overrides
 });
 
 // Use the fixture's Antigravity hook and enclosing sandbox independently of the developer's editor.
-function isolatedForge(root: string) {
+function isolatedForge(root: string, t: TestContext) {
   forge(root, ['init', root], 0);
   for (const dir of ['.claude', '.codex', '.github/hooks']) rmSync(join(root, dir), { recursive: true, force: true });
-  const fixtureEnv = Object.fromEntries(Object.entries(env).filter(([key]) => /^(PATH|HOME|TMPDIR|FORGE_PEER_RUNTIME|FORGE_OS_SANDBOX_.*|FORGE_SANDBOX_.*)$/.test(key)));
+  const fixtureEnv = safeEnv(tempRepo(t));
   return {fixtureEnv, cli: (args: string[], expected = 0) => forge(root, args, expected, fixtureEnv)};
 }
 
-test('unblock resumes a governed tier-0 change without issuing an autonomous grant', { skip: process.platform === 'win32' }, t => {
+test('unblock resumes a governed tier-0 change without issuing an autonomous grant', t => {
   const root = gitRepo(t);
-  const {cli} = isolatedForge(root);
+  const {cli} = isolatedForge(root, t);
   const id = 'CHG-001';
   ledgerThrough(root, id, ['SCOPING', 'SPEC_APPROVED', 'IMPLEMENTING', 'BLOCKED']);
   assert.equal(cli(['unblock', id, '--reverify']).state, 'SELF_CHECKING');
@@ -613,9 +613,9 @@ test('unblock resumes a governed tier-0 change without issuing an autonomous gra
   assert.equal(resumed.autonomy_grant, undefined);
 });
 
-test('governed hotfix recovery remains blocked when approval is missing or stale', { skip: process.platform === 'win32' }, t => {
+test('governed hotfix recovery remains blocked when approval is missing or stale', t => {
   const root = gitRepo(t);
-  const {cli} = isolatedForge(root);
+  const {cli} = isolatedForge(root, t);
   for (const [id, targetSha, expected] of [
     ['CHG-001', '', 'APPROVAL_REQUIRED'], ['CHG-002', 'f'.repeat(40), 'APPROVAL_STALE'],
   ] as const) {
@@ -631,10 +631,10 @@ test('governed hotfix recovery remains blocked when approval is missing or stale
   }
 });
 
-test('an irreversible ADR at SPEC_APPROVED resumes through approval and stops at IMPLEMENTING', { skip: process.platform === 'win32' }, t => {
+test('an irreversible ADR at SPEC_APPROVED resumes through approval and stops at IMPLEMENTING', t => {
   const root = gitRepo(t);
   const id = 'CHG-001';
-  const {cli, fixtureEnv} = isolatedForge(root);
+  const {cli, fixtureEnv} = isolatedForge(root, t);
   cli(['plan', 'Review irreversible choice', '--risk-tier', 'tier-0']);
   const fixture = pathToFileURL(join(harness, 'tests/unit/fixtures.ts')).href;
   const prepare = spawnSync(process.execPath, ['--input-type=module', '-e', 'import { approveTierZero } from ' + JSON.stringify(fixture) +

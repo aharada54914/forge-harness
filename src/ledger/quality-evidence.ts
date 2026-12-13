@@ -1,7 +1,8 @@
+import { windowsIndex } from '../hostgen/windows-path.ts';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, lstatSync, readdirSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { ForgeError, type WorkflowRun, type WorkflowState } from '../contracts.ts';
 import { cmpCodeUnit, git, gitHead, readYamlFile, scrubSecrets, sha256File, writeAtomic } from '../packs/support.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
@@ -107,6 +108,29 @@ export function requireIndependentEvaluations(root: string, run: WorkflowRun) {
       blocked('EVALUATOR_NOT_INDEPENDENT', name + ' was not reviewed by a model family independent of the author');
     }
   }
+}
+
+// Git for Windows resolves a worktree junction before loading core.longpaths.
+// Limit the short copy to change discovery. Never use it to attest a clean checkout.
+export function changedPaths(root: string, baseline: string) {
+  const index = windowsIndex(root);
+  const copy = index && realpathSync.native(mkdtempSync(join(tmpdir(),'forge-impact-')));
+  try {
+    if (copy && index) {
+      if (!relative(root,copy).startsWith('..' + sep) && !isAbsolute(relative(root,copy)))
+        blocked('INVALID_VERIFICATION_DIRECTORY', 'The temporary directory is inside the worktree.');
+      copyWorkingInputs(root,copy);
+    }
+    const names = (args: string[]) => {
+      const result = copy && index
+        ? git(copy, ['--no-optional-locks','--git-dir',index.dir,'--work-tree',copy,'-c','core.longpaths=true','-c','core.fsmonitor=false',...args])
+        : git(root,args);
+      if (!result.ok) blocked('GIT_COMMAND_FAILED', args[0] + ' failed');
+      return result.out.split('\0').filter(Boolean);
+    };
+    return [...new Set([...names(['diff','--name-only','-z',baseline,'--']),
+      ...names(['ls-files','--others','--exclude-standard','-z'])])].sort();
+  } finally { if (copy) rmSync(copy,{recursive:true,force:true,maxRetries:3}); }
 }
 
 /** Copy only inputs in the fingerprint, relocating every alias to its canonical target in this copy. */
@@ -257,13 +281,7 @@ export function reconcileProposal(root: string, run: WorkflowRun) {
     const current = existsSync(resolve(root, ref.path)) ? sha256File(local(root, ref.path)) : null;
     return {...ref, current_sha256: current, changed: current !== ref.baseline_sha256};
   });
-  const names = (args: string[]) => {
-    const result = git(root, args);
-    if (!result.ok) blocked('GIT_COMMAND_FAILED', args[0]);
-    return result.out.split('\0').filter(Boolean);
-  };
-  const touched_paths = [...new Set([...names(['diff','--name-only','-z',run.history[0].git_sha,'--']),
-    ...names(['ls-files','--others','--exclude-standard','-z'])])].sort();
+  const touched_paths = changedPaths(root, run.history[0].git_sha);
   return {change_id: run.change_id, head_sha: gitHead(root), living_spec_refs, impact: {touched_paths}};
 }
 

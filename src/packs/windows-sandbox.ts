@@ -1,10 +1,11 @@
-import { readdirSync, realpathSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1';
 import type { CmdResult, SandboxOptions } from './support.ts';
 import { excludedWorktreeInput } from '../ledger/worktree-digest.ts';
+import { verifiedDirectory } from '../hostgen/windows-path.ts';
 import { unavailable } from './seatbelt-broker.ts';
 
 const canonical = realpathSync.native;
@@ -17,7 +18,11 @@ export function windowsCommandLine(argv: readonly string[]): string {
 // Windows redirects TEMP into a per-container package directory on process startup.
 const launchInContainer = [
   'const fs = require("node:fs"), path = require("node:path"), cp = require("node:child_process");',
-  'const [scratch, executable, ...args] = process.argv.slice(1);',
+  'const [scratch, expected, executable, ...args] = process.argv.slice(1);',
+  'if (expected) {',
+  '  const {dev, ino} = fs.statSync(".", {bigint:true});',
+  '  if (dev + ":" + ino !== expected) throw Error("Unexpected Windows working directory");',
+  '}',
   'const rel = path.relative(scratch, process.env.TEMP);',
   'if (path.isAbsolute(rel) || rel === ".." || rel.startsWith(".." + path.sep)) throw Error("Unexpected container TEMP");',
   'fs.mkdirSync(process.env.TEMP, {recursive:true});',
@@ -86,6 +91,8 @@ function collect(stream: Readable | null) {
 export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOptions, temp: string,
                                        environment: NodeJS.ProcessEnv): Promise<CmdResult> {
   const start = performance.now();
+  const links = new Map<string, string>();
+  let linkDir: string | undefined;
   try {
     const cwd = canonical(opts.cwd);
     const command = commandPaths(argv, cwd);
@@ -118,6 +125,21 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
     if ([...readonlyPaths, ...readwritePaths].some(grant => denied.some(mask => pathWithin(mask, grant)))) {
       throw unavailable('Windows path grant overlaps a protected input.');
     }
+    // MXC rejects a long grant even with a short workingDirectory. Perform all
+    // policy checks on physical names, then translate grants and masks together.
+    // The parent owns these junctions outside the writable scratch directory.
+    for (const root of new Set(scan)) {
+      if (root.length < 240) continue;
+      linkDir ??= mkdtempSync(join(dirname(temp), 'forge-mxc-'));
+      const link = join(linkDir, String(links.size));
+      symlinkSync(dirname(root), link, 'junction');
+      links.set(root, link);
+    }
+    const short = (p: string) => {
+      for (const [root, link] of links) if (pathWithin(root,p)) return join(link, relative(dirname(root),p));
+      return p;
+    };
+    const identity = short(cwd) === cwd ? undefined : statSync(cwd, {bigint:true});
     const request: ContainerRequest = {
       containment:{type:'processcontainer', config:{
         // cmd.exe searches PATH by enumerating the runtime directory, even for node.exe.
@@ -126,18 +148,19 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
           isolation:'container', desktopSystemControl:false, systemSettings:'none', ime:false,
         },
       }},
-      command:windowsCommandLine([process.execPath, '-e', launchInContainer, '--', temp, ...command.argv]),
-      workingDirectory:cwd,
+      command:windowsCommandLine([process.execPath, '-e', launchInContainer, '--', temp, identity ? identity.dev + ':' + identity.ino : '', ...command.argv]),
+      workingDirectory:short(cwd),
       environment:{...environment, FORGE_WINDOWS_MXC:'1', NODE_OPTIONS:'--preserve-symlinks --preserve-symlinks-main'},
       timeoutMs:opts.timeoutMs ?? 600_000,
-      filesystem:{readonlyPaths:[...new Set(readonlyPaths.filter(p => !readwritePaths.includes(p)))],
-        readwritePaths:[...new Set(readwritePaths)], deniedPaths:denied},
+      filesystem:{readonlyPaths:[...new Set(readonlyPaths.filter(p => !readwritePaths.includes(p)).map(short))],
+        readwritePaths:[...new Set(readwritePaths.map(short))], deniedPaths:denied.map(short)},
       network:{egress:{default:'deny', ...(opts.allowModelCliAccess ? {allow:[{ports:[{protocol:'tcp', port:443}]}]} : {})},
         ingress:{default:'deny', hostLoopback:opts.allowLocalhost && !opts.denyLoopback ? 'allow' : 'deny'}},
       // Node initializes Windows UI DLLs even when stdio is entirely piped.
       ui:{disable:false, clipboard:'none', allowInputInjection:false},
     };
     const {spawn} = await import('@microsoft/mxc-sdk/v1');
+    for (const [root,link] of links) verifiedDirectory(dirname(root), link);
     const child = await spawn(request);
     try {
       const streams = [child.standardOutput, child.standardError];
@@ -169,5 +192,8 @@ export async function runWindowsSandbox(argv: readonly string[], opts: SandboxOp
       throw unavailable('Windows refused nested MXC isolation (0x800706D9). Run forge gate-calibration from the desktop before verification.');
     }
     throw unavailable('Windows ProcessContainer: ' + reason);
+  } finally {
+    for (const link of links.values()) unlinkSync(link);
+    if (linkDir) rmdirSync(linkDir);
   }
 }

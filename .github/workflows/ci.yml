@@ -34,7 +34,7 @@ jobs:
           npm exec -- tsc --noEmit -p tests/properties/tsconfig.json
       - name: Verify committed adapters and launchers before installation
         run: node .github/workflows/scripts/check-generated.mjs
-      - run: node --test .github/workflows/scripts/check-generated.test.mjs
+      - run: node --test .github/workflows/scripts/check-generated.test.mjs .github/workflows/scripts/windows-review-spec.test.mjs
       - name: Install native hooks without rewriting committed adapters
         shell: bash
         run: |
@@ -151,6 +151,7 @@ jobs:
         run: "'{}' | ConvertFrom-Json | Out-Null"
       - run: npm.cmd ci
       - run: npm.cmd run typecheck
+      - run: node --test .github/workflows/scripts/windows-review-spec.test.mjs .github/workflows/scripts/windows-path.test.mjs
       - run: node .github/workflows/scripts/check-generated.mjs
       - name: Check CLI and four hook protocols on Windows PowerShell 5.1
         shell: powershell
@@ -188,6 +189,8 @@ jobs:
           node-version: "24.22.3"
           package-manager-cache: false
       - run: npm.cmd ci
-      - run: node --test tests/unit/windows-sandbox.test.ts
+      - run: node --test tests/unit/windows-sandbox.test.ts .github/workflows/scripts/windows-path.test.mjs
+      - name: Require all four Windows recovery and linked worktree checks
+        run: node .github/workflows/scripts/windows-recovery.mjs
       - name: Verify the Overdrive review boundary and resume path
         run: node --test '--test-name-pattern=^Overdrive' tests/mutations/contracts.test.ts

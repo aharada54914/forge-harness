@@ -1,3 +1,4 @@
+import { launchDirectory } from '../hostgen/windows-path.ts';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -439,7 +440,7 @@ export function verifyCommittedProjection(repoRoot: string, changeId: string): W
 // stores no ledger data. It serializes short owner/rename/link operations across processes.
 function serialized<T>(p: LedgerPaths, fn: () => T): T {
   fs.mkdirSync(p.epochsDir, { recursive: true });
-  const db = new DatabaseSync(path.join(p.epochsDir, '.lease-mutex.sqlite'), { timeout: RETRY_BUDGET_MS });
+  const db = new DatabaseSync(path.join(launchDirectory(p.epochsDir), '.lease-mutex.sqlite'), { timeout: RETRY_BUDGET_MS });
   try {
     db.exec('BEGIN EXCLUSIVE');
     return fn();

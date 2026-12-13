@@ -1,3 +1,4 @@
+import { launchDirectory, windowsIndex } from '../hostgen/windows-path.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1191,7 +1192,7 @@ export async function codexTrustPreflight(cwd: string): Promise<boolean> {
   const command = resolveHostCli('codex', [root]);
   if (!command) return false;
   const [executable, ...prefix] = command;
-  const child = spawn(executable, [...prefix, 'app-server', '--stdio'], { cwd: root, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  const child = spawn(executable, [...prefix, 'app-server', '--stdio'], { cwd: launchDirectory(root), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
   child.on('error', () => child.stdout.destroy());
   child.stdin.on('error', () => child.stdout.destroy());
@@ -1230,7 +1231,7 @@ function codexRegistered(cwd: string, env: NodeJS.ProcessEnv): boolean {
     if (env[key] !== undefined) childEnv[key] = env[key];
   childEnv.PATH ??= process.env.PATH;
   return spawnSync(process.execPath, ['--input-type=module', '-e', script, import.meta.url, cwd], {
-    env: childEnv, cwd, timeout: 7500, stdio: 'ignore', windowsHide: true,
+    env: childEnv, cwd: launchDirectory(cwd), timeout: 7500, stdio: 'ignore', windowsHide: true,
   }).status === 0;
 }
 
@@ -1433,8 +1434,10 @@ export function runIsolationPreflight(
     if (v !== undefined && live(v)) issues.push(`UNISOLATED_LIVE_CREDENTIALS: ${name} in process environment`);
   }
   // ls-files reads Git's index. It does not open the working files, even for symbolic links.
-  const tracked = spawnSync('git', ['ls-files', '-z', '--', '.env*', ':(glob)**/.env*'], {
-    cwd, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
+  const index = windowsIndex(cwd);
+  const tracked = spawnSync('git', [...(index?.args ?? []), 'ls-files', '-z', '--', '.env*', ':(glob)**/.env*'], {
+    cwd: index?.cwd ?? launchDirectory(cwd),
+    env: index ? {...process.env, GIT_INDEX_FILE:index.index} : process.env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (tracked.status === 0) {
     for (const file of tracked.stdout.split('\0').filter(Boolean))
