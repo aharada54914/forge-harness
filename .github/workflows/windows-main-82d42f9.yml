@@ -1,0 +1,54 @@
+name: Windows main verification 82d42f9
+on:
+  push:
+    branches: [ci/windows-main-82d42f9]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            suite: additions
+          - os: windows-11-arm
+            suite: additions
+          - os: windows-11-arm
+            suite: full
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 82d42f9673008b567f8b4c4e9f3f6ca724b5cbe8
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - name: Verify main commit and system
+        run: |
+          if ((git rev-parse HEAD) -ne '82d42f9673008b567f8b4c4e9f3f6ca724b5cbe8') { throw 'Wrong revision' }
+          git rev-parse HEAD
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber
+          Get-CimInstance Win32_Processor | Select-Object Manufacturer, Architecture, AddressWidth | Format-List
+          node -p process.arch
+      - run: npm.cmd ci
+      - name: Run all new unit tests
+        if: matrix.suite == 'additions'
+        run: node --test tests/unit/fuzzer.test.ts tests/unit/oracle.test.ts tests/unit/pbt-engine-and-stacks.test.ts tests/unit/plankton-and-config-protection.test.ts tests/unit/ui-pbt.test.ts
+      - name: Run full suite and verify mutations
+        if: matrix.suite == 'full'
+        env:
+          FORGE_TEST_REQUIRE_WINDOWS_SANDBOX: "1"
+        run: |
+          npm.cmd test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $proof = Get-Content .forge/evidence/gate-calibration.json -Raw | ConvertFrom-Json
+          if ($proof.status -ne 'PASS' -or $proof.killed -lt 16 -or $proof.killed -ne $proof.total_valid_mutants) { throw 'Mutation check failed' }
+          Write-Output "Mutants $($proof.killed)/$($proof.total_valid_mutants)"
