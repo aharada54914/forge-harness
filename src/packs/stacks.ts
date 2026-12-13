@@ -32,7 +32,7 @@ const rustConfigs = ['Cargo.toml', 'rustfmt.toml', '.rustfmt.toml', 'clippy.toml
 
 export const STACK_PACKS: Record<StackId, StackPack> = {
   'ts-biome-oxlint': {
-    id: 'ts-biome-oxlint', title: 'TypeScript and JavaScript', extensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'],
+    id: 'ts-biome-oxlint', title: 'TypeScript and JavaScript', extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'],
     formatters: [biomeFormat, { bin: 'oxlint', args: file => ['--fix', file] }],
     linters: [{ bin: 'oxlint', args: file => ['--format', 'json', file], jsonOutput: true }, biomeLint],
     typecheck: { bin: 'tsc', args: ['--noEmit'] },
@@ -66,6 +66,9 @@ export const STACK_PACKS: Record<StackId, StackPack> = {
   },
 };
 
+export const BASE_PROTECTED_CONFIGS = [...new Set([...STACK_PACKS['ts-biome-oxlint'].protectedConfigs,
+  ...ruffConfigs, ...goConfigs, ...rustConfigs, '.prettierrc*', '.swiftlint.yml', '.pre-commit-config.yaml'])];
+
 interface ConfigFile {
   schema?: 'forge-config/v1';
   stacks?: StackId[];
@@ -84,7 +87,7 @@ export function loadProjectStackConfig(root: string, harnessRoot: string) {
   const configured = statSync(file, { throwIfNoEntry: false });
   let config: ConfigFile = {};
   if (configured) {
-    if (!configured.isFile()) throw new ForgeError('INVALID_CONFIG', 2, 'forge.config.json must be a regular file');
+    if (!configured.isFile() || configured.nlink !== 1) throw new ForgeError('INVALID_CONFIG', 2, 'forge.config.json must be a regular, singly linked file');
     let input: unknown;
     try { input = JSON.parse(readFileSync(file, 'utf8')); }
     catch { throw new ForgeError('INVALID_CONFIG', 2, 'Cannot read forge.config.json as JSON'); }

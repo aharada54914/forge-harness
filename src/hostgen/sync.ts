@@ -178,11 +178,6 @@ const launch = (host: HostKey, fastBin: string | undefined, target: string, self
   };
 };
 
-const claudeHookEntry = (command: string, args: string[]) => ({
-  matcher: CLAUDE_MATCHER,
-  hooks: [{ type: 'command', command, args, onFailure: 'block', timeout: 10, _forgeManaged: true }],
-});
-
 type JsonMap = Record<string, unknown>;
 function mapping(value: unknown): JsonMap {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected an object in hook configuration');
@@ -196,56 +191,63 @@ const isForgeHook = (entry: JsonMap): boolean => {
     /^node --disallow-code-generation-from-strings ["']?\.forge\/hooks\/entry\.mjs["']? --host (claude-code|codex|copilot|antigravity)(?: --cwd \.)?$/.test(cmd));
 };
 
-const codexHooks = (posixCmd: string, ps: string): string =>
-  json({ hooks: { PreToolUse: [{ matcher: CODEX_MATCHER, hooks: [
-    { type: 'command', command: posixCmd, commandWindows: `powershell.exe -NoProfile -NonInteractive -Command "${ps}"`, onFailure: 'block', timeout: 10, _forgeManaged: true },
-  ] }] } });
-
-const copilotHooks = (posixCmd: string, ps: string): string =>
-  json({ version: 1, hooks: { preToolUse: [
-    { type: 'command', bash: posixCmd, powershell: ps, cwd: '.', timeoutSec: 10, _forgeManaged: true },
-  ] } });
-
-const antigravityHooks = (posixCmd: string): string =>
-  json({ 'forge-guard': { enabled: true, PreToolUse: [{ matcher: '.*', command: posixCmd, timeout: 10, _forgeManaged: true }] } });
-
 export const HOOK_FILES: Readonly<Record<HostKey, string>> = {
   'claude-code': '.claude/settings.json', codex: '.codex/hooks.json', copilot: '.github/hooks/forge-hooks.json', antigravity: '.agents/hooks.json',
 };
-function hookRegistration(host: HostKey, l: Launch, windows: boolean, selfHosted = false): JsonMap {
-  const shell = selfHosted ? false : windows;
-  switch (host) {
-    case 'claude-code': return { hooks: { PreToolUse: [{ matcher: CLAUDE_MATCHER, hooks: [{ type: 'command', command: shell ? winCommand(l.powershell) : l.posix, onFailure: 'block', timeout: 10, _forgeManaged: true }] }] } };
-    case 'codex': return JSON.parse(codexHooks(l.posix, l.powershell));
-    case 'copilot': return JSON.parse(copilotHooks(l.posix, l.powershell));
-    case 'antigravity': return JSON.parse(antigravityHooks(shell ? winCommand(l.powershell) : l.posix));
+function hookRegistration(host: HostKey, pre: Launch, node: Launch, windows: boolean, plugin = false): JsonMap {
+  const events: JsonMap = {};
+  for (const [phase, name] of [['pre', 'PreToolUse'], ['post', 'PostToolUse'], ['stop', 'Stop']]) {
+    const launch = phase === 'pre' ? pre : node;
+    const suffix = phase === 'pre' ? '' : ' ' + phase;
+    const posixCmd = launch.posix + suffix;
+    const ps = launch.powershell.replace('; exit $LASTEXITCODE', suffix + '; exit $LASTEXITCODE');
+    const command = windows ? winCommand(ps) : posixCmd;
+    const timeout = phase === 'pre' ? 10 : 60;
+    const matcher = phase === 'stop' ? {} : {matcher: phase === 'post' ? [...GUARDED_TOOLS.file, ...GUARDED_TOOLS.patch].join('|') :
+      host === 'codex' ? CODEX_MATCHER : CLAUDE_MATCHER};
+    if (host === 'copilot') {
+      const key = {pre:'preToolUse', post:'postToolUse', stop:'agentStop'}[phase]!;
+      events[key] = [{type:'command', bash:posixCmd, powershell:ps, cwd:'.', timeoutSec:timeout, _forgeManaged:true}];
+    } else if (host === 'antigravity') {
+      events[name] = [{...(phase === 'stop' ? {} : {matcher:'.*'}), command, timeout, _forgeManaged:true}];
+    } else {
+      const exec = host === 'codex' ? {command:posixCmd, commandWindows: `powershell.exe -NoProfile -NonInteractive -Command "${ps}"`} :
+        plugin ? {command:launch.claude.command, args:[...launch.claude.args, ...(suffix ? [phase] : [])]} : {command};
+      events[name] = [{...matcher, hooks:[{type:'command', ...exec, onFailure:'block', timeout, _forgeManaged:true}]}];
+    }
   }
+  if (host === 'antigravity') return {'forge-guard': {enabled:true, ...events}};
+  return {...(host === 'copilot' ? {version:1} : {}), hooks:events};
 }
 function mergeHooks(existing: string | null, host: HostKey, generated: JsonMap): string {
   const base = existing === null ? {} : mapping(JSON.parse(existing));
   const group = host === 'antigravity' ? 'forge-guard' : 'hooks';
-  const event = host === 'copilot' ? 'preToolUse' : 'PreToolUse';
   const bucket = base[group] === undefined ? {} : mapping(base[group]);
   const built = mapping(generated[group]);
-  const entries = bucket[event] === undefined ? [] : bucket[event];
-  if (!Array.isArray(entries)) throw new Error(`${host}: ${event} must be an array`);
-  const preserved: JsonMap[] = [];
-  for (const raw of entries) {
-    const item = mapping(raw);
-    if (isForgeHook(item)) continue;
-    if (item.hooks !== undefined) {
-      if (!Array.isArray(item.hooks)) throw new Error(`${host}: hooks must be an array`);
-      const rest = item.hooks.filter((v: unknown) => !isForgeHook(mapping(v)));
-      if (rest.length) preserved.push({ ...item, hooks: rest });
-    } else preserved.push(item);
+  const merged = {...bucket, ...built};
+  for (const [event, required] of Object.entries(built)) {
+    if (!Array.isArray(required)) continue;
+    const entries = bucket[event] === undefined ? [] : bucket[event];
+    if (!Array.isArray(entries)) throw new Error(`${host}: ${event} must be an array`);
+    const preserved: JsonMap[] = [];
+    for (const raw of entries) {
+      const item = mapping(raw);
+      if (isForgeHook(item)) continue;
+      if (item.hooks !== undefined) {
+        if (!Array.isArray(item.hooks)) throw new Error(`${host}: hooks must be an array`);
+        const rest = item.hooks.filter((v: unknown) => !isForgeHook(mapping(v)));
+        if (rest.length) preserved.push({ ...item, hooks: rest });
+      } else preserved.push(item);
+    }
+    merged[event] = [...required, ...preserved];
   }
-  return json({ ...base, ...generated, [group]: { ...bucket, ...built, [event]: [...built[event] as unknown[], ...preserved] } });
+  return json({ ...base, ...generated, [group]: merged });
 }
 
 /** Render a registration for its installation path, independent of the OS doing the comparison. */
 export function renderHookFile(host: HostKey, target: string, fastBin: string | undefined, selfHosted: boolean, existing: string | null): string {
   const launcher = launch(host, fastBin, target, selfHosted);
-  return mergeHooks(existing, host, hookRegistration(host, launcher, !posixPath.isAbsolute(target), selfHosted));
+  return mergeHooks(existing, host, hookRegistration(host, launcher, launch(host, undefined, target, selfHosted), !selfHosted && !posixPath.isAbsolute(target)));
 }
 
 export const entryMjs = (harnessRel: string, hookSha: string, plugin = false, native?: { path: string; sha: string }, selfLocating = false): string => {
@@ -303,13 +305,21 @@ try {
   ${locate}
   const hook = join(root, 'bin', 'forge-hook.mjs');
   if (createHash('sha256').update(readFileSync(hook)).digest('hex') !== ${JSON.stringify(hookSha)}) deny('hook script digest mismatch');
-  if (args.length !== 4 || args[0] !== '--host' || args[2] !== '--cwd') deny('invalid launcher arguments');
+  const event = args[4];
+  if (!(args.length === 4 || args.length === 5 && ['post', 'stop'].includes(event)) || args[0] !== '--host' || args[2] !== '--cwd') deny('invalid launcher arguments');
   const long = process.platform === 'win32' && repo.length >= 240;
   if (long) {
     if (realpathSync.native(args[3]) !== repo || realpathSync.native('.') !== repo) deny('unexpected Windows directory');
   } else {
     if (resolve(args[3]) !== repo) deny('invalid launcher arguments');
     process.chdir(repo);
+  }
+  if (event) {
+    const { runHookCommand } = await import(pathToFileURL(join(root, 'src', 'commands', 'lifecycle-hook.ts')).href);
+    const result = await runHookCommand(repo, [event, '--host', host], root);
+    writeSync(1, result.stdout);
+    writeSync(2, result.stderr);
+    process.exit(result.exitCode);
   }
   ${nativeBlock}
   process.argv = [process.execPath, hook, '--host', host];
@@ -446,8 +456,12 @@ const codexPluginJson = (m: Manifest): string =>
 const antigravityPluginJson = (m: Manifest, agentsDir: string, hooksFile: string): string =>
   json({ name: PLUGIN_NAME, version: m.version, description: PLUGIN_DESCRIPTION, skills: './skills/', agents: agentsDir, hooks: hooksFile });
 
-const claudePluginHooks = (script: string): string =>
-  json({ hooks: { PreToolUse: [claudeHookEntry('node', [NODE_FLAG, script, '--host', 'claude-code', '--cwd', '.'])] } });
+function bundleHooks(host: HostKey, script: string): string {
+  const args = [NODE_FLAG, script, '--host', host, '--cwd', '.'];
+  const launcher = {posix: [process.execPath, ...args].map(shQuote).join(' '), powershell: psLaunch(script, host),
+    claude: {command:'node', args}};
+  return json(hookRegistration(host, launcher, launcher, false, true));
+}
 
 // ---------------------------------------------------------------- expected output set
 interface Plan {
@@ -533,7 +547,7 @@ const buildPlan = (target: string, harness: string, opts: SyncOptions): Plan => 
     files.set('.codex-plugin/plugin.json', codexPluginJson(manifest));
     files.set('.antigravity-plugin/plugin.json', antigravityPluginJson(manifest, './.agents/agents/', './.agents/hooks.json'));
     files.set('.forge/hooks/plugin-entry.mjs', entryMjs('.', hookSha, true, undefined, true));
-    files.set('hooks/hooks.json', claudePluginHooks('${CLAUDE_PLUGIN_ROOT}/.forge/hooks/plugin-entry.mjs'));
+    files.set('hooks/hooks.json', bundleHooks('claude-code', '${CLAUDE_PLUGIN_ROOT}/.forge/hooks/plugin-entry.mjs'));
   }
 
   for (const [path, body] of files) if (/\{\{[A-Z_]+\}\}/.test(body)) errors.push(`${path}: UNEXPANDED_PLACEHOLDER`);
@@ -577,12 +591,12 @@ export function verifyHookRegistration(targetRoot: string, host: HostKey): void 
   }
   const registered = mapping(JSON.parse(readFileSync(targetFile(target, HOOK_FILES[host]), 'utf8')));
   const group = host === 'antigravity' ? 'forge-guard' : 'hooks';
-  const event = host === 'copilot' ? 'preToolUse' : 'PreToolUse';
   const config = mapping(registered[group]);
   const launcher = launch(host, fast, target, selfHosted);
-  const required = hookRegistration(host, launcher, process.platform === 'win32', selfHosted);
+  const required = hookRegistration(host, launcher, launch(host, undefined, target, selfHosted), !selfHosted && process.platform === 'win32');
   if (registered.disableAllHooks === true || (host === 'antigravity' && config.enabled !== true) ||
-      !Array.isArray(config[event]) || json(config[event][0]) !== json((mapping(required[group])[event] as unknown[])[0]))
+      Object.entries(mapping(required[group])).some(([event, entries]) => Array.isArray(entries) &&
+        (!Array.isArray(config[event]) || json(config[event][0]) !== json(entries[0]))))
     throw new Error('expected active Forge hook registration is missing or changed');
   // Only the validated Forge entry is started. Never execute other registered host commands.
   // Cold startup on Windows can include a first-use executable scan. This budget
@@ -786,25 +800,23 @@ const stageBundle = (harness: string, pluginDir: string, host: HostKey, m: Manif
   for (const s of m.skills) files.set(`skills/${s.name}/SKILL.md`, readFileSync(join(harness, s.path), 'utf8'));
   const script = posix(join(pluginDir, 'entry.mjs'));
   files.set('entry.mjs', entryMjs(harness, sha(readFileSync(join(harness, 'bin', 'forge-hook.mjs'))), true));
-  const posixCmd = [process.execPath, NODE_FLAG, script, '--host', host, '--cwd', '.'].map(shQuote).join(' ');
-  const ps = psLaunch(script, host);
   if (host === 'claude-code') {
     files.set('.claude-plugin/plugin.json', claudePluginJson(m, false));
     for (const a of agents) files.set(`agents/${a.def.role}.md`, claudeAgent(a.def, a.src));
-    files.set('hooks/hooks.json', claudePluginHooks(script));
+    files.set('hooks/hooks.json', bundleHooks(host, script));
   } else if (host === 'codex') {
     files.set('.codex-plugin/plugin.json', codexPluginJson(m));
     files.set('plugin.json', rootPluginJson(m));
     for (const a of agents) files.set(`.codex/agents/${a.def.role}.toml`, codexAgent(a.def, a.src));
-    files.set('.codex/hooks.json', codexHooks(posixCmd, ps));
+    files.set('.codex/hooks.json', bundleHooks(host, script));
   } else if (host === 'copilot') {
     files.set('plugin.json', rootPluginJson(m));
     for (const a of agents) files.set(`.github/agents/${a.def.role}.agent.md`, copilotAgent(a.def, a.src));
-    files.set('.github/hooks/forge-hooks.json', copilotHooks(posixCmd, ps));
+    files.set('.github/hooks/forge-hooks.json', bundleHooks(host, script));
   } else {
     files.set('.antigravity-plugin/plugin.json', antigravityPluginJson(m, './agents/', './hooks.json'));
     for (const a of agents) files.set(`agents/${a.def.role}.md`, antigravityAgent(a.def, a.src));
-    files.set('hooks.json', antigravityHooks(posixCmd));
+    files.set('hooks.json', bundleHooks(host, script));
   }
   return files;
 };

@@ -35,7 +35,7 @@ const HELP = [
   'manifest sync [--check]               Generate or compare the four host adapters',
   'plugin install [--only HOST,...] [--dry-run] [--stage-only]',
   '',
-  'hook pre|post                          Run a host hook',
+  'hook pre|post|stop                     Run a host hook',
   'plan, change, reconcile, impact, worktree, retro, hotfix, ship, drift',
   'gate-calibration                      Measure the mandatory gate mutants',
   'spec-baseline [--check]               Record or compare specification files',
@@ -603,7 +603,7 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       const hosts = a.all('only').flatMap((s) => s.split(',').map((x) => x.trim()));
       return send(installPluginToHosts(HARNESS, hosts, a.flag('dry-run'), a.flag('stage-only')));
     }
-    case 'hook': return (await import('./commands/lifecycle-hook.ts')).runHookCommand(root,args);
+    case 'hook': return (await import('./commands/lifecycle-hook.ts')).runHookCommand(root,args,HARNESS);
     case 'plan': case 'change': case 'reconcile': case 'impact': case 'worktree': case 'retro':
     case 'hotfix': case 'ship': case 'drift':
       return send(await (await import('./commands/lifecycle.ts')).runLifecycle(command,args,root,HARNESS,argumentsFor));

@@ -14,6 +14,35 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|create|str_replace_editor|str_replace|write_to_file|replace_file_content|multi_replace_file_content|delete_file|remove_file|rename_file|move_file|delete|rm|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host codex --cwd . post",
+            "commandWindows": "powershell.exe -NoProfile -NonInteractive -Command \"& node '.forge/hooks/entry.mjs' --host codex --cwd . post; exit $LASTEXITCODE\"",
+            "onFailure": "block",
+            "timeout": 60,
+            "_forgeManaged": true
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host codex --cwd . stop",
+            "commandWindows": "powershell.exe -NoProfile -NonInteractive -Command \"& node '.forge/hooks/entry.mjs' --host codex --cwd . stop; exit $LASTEXITCODE\"",
+            "onFailure": "block",
+            "timeout": 60,
+            "_forgeManaged": true
+          }
+        ]
+      }
     ]
   }
 }
