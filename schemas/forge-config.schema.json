@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge-harness.dev/schemas/forge-config.schema.json",
+  "examples": [{ "schema": "forge-config/v1", "stacks": ["ts-biome-oxlint", "web-ui"] }],
+  "title": "Forge project configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema"],
+  "$defs": {
+    "relativePath": {
+      "type": "string", "minLength": 1,
+      "pattern": "^(?![/\\\\]|[A-Za-z]:)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))[^\\u0000]+$"
+    }
+  },
+  "properties": {
+    "schema": { "const": "forge-config/v1" },
+    "stacks": {
+      "type": "array", "uniqueItems": true,
+      "items": { "enum": ["ts-biome-oxlint", "python-ruff", "go-golangci", "rust-clippy", "web-ui"] }
+    },
+    "protectedConfigs": { "type": "array", "items": { "$ref": "#/$defs/relativePath" } },
+    "adrRulesDir": { "$ref": "#/$defs/relativePath", "default": "docs/adr" },
+    "plankton": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "autoFormat": { "type": "boolean" },
+        "maxDiagnostics": { "type": "integer", "minimum": 0 },
+        "subprocessFix": { "type": "boolean" },
+        "maxCommentRatio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "blockExplicitAny": { "type": "boolean" },
+        "blockNoVerify": { "type": "boolean" }
+      }
+    },
+    "hygiene": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "maxPointerDocLines": { "type": "integer", "minimum": 0, "default": 200 },
+        "pointerDocs": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/relativePath" } }
+      }
+    }
+  }
+}

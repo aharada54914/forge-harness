@@ -31,7 +31,7 @@ const HELP = [
   'batch [directory]                     Evaluate ordered spec-baseline, spec-drift, sync-check, doctor, hook and verify operations',
   '                                      Each entry has an op. For hook, include the host event as payload and optionally host.',
   '                                      Returns ordered {exitCode, stdout, stderr} rows. A denied hook fails the batch.',
-  'doctor [--isolation-preflight]        Check runtime or preflight the current environment',
+  'doctor [--isolation-preflight] [--hygiene]  Check runtime, isolation or repository hygiene',
   'manifest sync [--check]               Generate or compare the four host adapters',
   'plugin install [--only HOST,...] [--dry-run] [--stage-only]',
   '',
@@ -581,7 +581,15 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       return queryDaemonOrFallback(cwd, request, () => handleDaemonRequest(request, cwd));
     }
     case 'doctor': {
-      const a = argumentsFor(args, { flags: ['isolation-preflight'] });
+      const a = argumentsFor(args, { flags: ['isolation-preflight', 'hygiene'] });
+      if (a.flag('hygiene')) {
+        const { runRepositoryHygiene } = await import('./verification/hygiene.ts');
+        const hygiene = runRepositoryHygiene(root, HARNESS);
+        if (!a.flag('isolation-preflight')) return send(hygiene);
+        const isolation = doctor(root, true);
+        return send({ hygiene, isolation, exitCode: Math.max(hygiene.exitCode, isolation.exitCode),
+          status: isolation.exitCode ? isolation.status : hygiene.status });
+      }
       return send(doctor(root, a.flag('isolation-preflight')));
     }
     case 'manifest': {

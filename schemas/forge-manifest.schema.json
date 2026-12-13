@@ -101,7 +101,8 @@
           "kind": {
             "enum": [
               "core",
-              "domain-pack"
+              "domain-pack",
+              "stack-pack"
             ]
           },
           "required": {

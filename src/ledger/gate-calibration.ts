@@ -34,6 +34,8 @@ const gateSources: Record<string, string[]> = {
   'state-transitions': ['src/pure/transitions.ts'],
   'hook-guard': ['src/security/hook-guard.ts'],
   'ledger': ['src/ledger/epoch-store.ts', 'src/ledger/worktree-digest.ts', 'src/ledger/git-head.ts'],
+  'repository-hygiene': ['src/verification/hygiene.ts', 'src/cli.ts', 'src/packs/stacks.ts'],
+  'stack-config': ['src/packs/stacks.ts', 'schemas/forge-config.schema.json', 'src/pure/schema-validator.ts'],
   'sql-expand-contract': ['src/packs/sql.ts'],
   'ddd-statechart': ['src/packs/ddd.ts'],
   'anti-alibi': ['src/security/anti-alibi.ts', 'src/security/hook-guard.ts', 'src/security/waiver-review.ts', 'src/pure/human-approver.ts', 'src/packs/support.ts'],

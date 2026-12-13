@@ -1,0 +1,23 @@
+title: "Evolve Forge Harness with 2-layer stack packs, Plankton hooks, fuzzing, Oracle/README specs, and property-based UI testing"
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-007/exit-predicate.json
+    baseline_sha256: e2a2c4bf2e27561c1eb117b729b325f0743f137804170143a086ee7f6890b52a
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-007
+execution_mode: overdrive
+change_kind: feature
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-007/decisions.tsv
