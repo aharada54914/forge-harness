@@ -39,6 +39,7 @@ const gateSources: Record<string, string[]> = {
   'ledger': ['src/ledger/epoch-store.ts', 'src/ledger/worktree-digest.ts', 'src/ledger/git-head.ts'],
   'fuzz-engine': ['src/verification/fuzzer.ts', 'src/verification/fuzz-targets.ts', 'src/cli.ts'],
   'oracle-verification': ['src/packs/oracle.ts', 'src/cli.ts'],
+  'ui-property-testing': ['src/packs/ui-pbt.ts', 'src/cli.ts'],
   'repository-hygiene': ['src/verification/hygiene.ts', 'src/cli.ts', 'src/packs/stacks.ts'],
   'stack-config': ['src/packs/stacks.ts', 'schemas/forge-config.schema.json', 'src/pure/schema-validator.ts'],
   'sql-expand-contract': ['src/packs/sql.ts'],

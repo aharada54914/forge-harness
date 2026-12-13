@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { computeWorktreeStateDigest, worktreeFingerprint } from './ledger/worktree-digest.ts';
 import { allowSingleVendorFallback, cleanHead, evaluatorIndependence, inVerificationCopy, inCheckCheckout, reviewInputs, reviewerRoles, saveQualityReceipt, validPerspectiveReview } from './ledger/quality-evidence.ts';
@@ -18,7 +18,7 @@ import { jcsSha256 } from './pure/jcs.ts';
 import { validateAgainstSchemaFile } from './pure/schema-validator.ts';
 import { evaluatePreToolHook, runIsolationPreflight, scanAntiAlibi } from './security/hook-guard.ts';
 import { activeWaiver, isScannableSource } from './security/anti-alibi.ts';
-import { authenticatedReceipt, safeEnv, runSandboxedCommand, tokenize, finding, gitHead, makeDiagnostic, readYamlFile, scrubSecrets, sha256File, walk, type Diagnostic, type Finding } from './packs/support.ts';
+import { authenticatedReceipt, safeEnv, safeRepoOutputPath, runSandboxedCommand, tokenize, finding, gitHead, makeDiagnostic, readYamlFile, scrubSecrets, sha256File, walk, writeAtomic, type Diagnostic, type Finding } from './packs/support.ts';
 
 const HARNESS = fileURLToPath(new URL('../', import.meta.url));
 const HELP = [
@@ -49,6 +49,8 @@ const HELP = [
   'diagnose <symptom> [--attack-premise --change ID --gate ID --premise TEXT --probe CMD]',
   'interrogate --findings FILE           Check existing local regression tests',
   'fuzz [--target all|NAME|FILE] [--runs N] [--seed N] [--corpus DIR] [--save-corpus] [--replay-only] [--json]',
+  'ui-pbt [--url URL | --dashboard] [--runs N] [--max-steps N] [--seed N] [--driver auto|cdp] [--emit-playwright FILE] [--json]',
+  '                                      Optional --driver playwright-cli uses an installed @playwright/cli for control actions',
   'oracle run FILE [--runs N] [--max-steps N] [--seed N] [--json]',
   'oracle readme [FILE] [--json]',
   'oracle gaps FILE --mutations FILE [--runs N] [--max-steps N] [--seed N] [--json]',
@@ -770,6 +772,35 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
         /\.(ts|mjs)$/.test(name) ? await loadFuzzTargets(root, name) : usage('Unknown fuzz target: ' + name);
       return send(await runFuzzSuite(targets, { repoRoot: root, runs, seed, corpusDir: a.get('corpus'),
         saveCorpus: a.flag('save-corpus'), replayOnly: a.flag('replay-only') }));
+    }
+    case 'ui-pbt': {
+      const a = argumentsFor(args, { strings: ['url', 'runs', 'max-steps', 'seed', 'driver', 'emit-playwright'], flags: ['dashboard'] });
+      const url = a.get('url');
+      if ((url !== undefined) === a.flag('dashboard')) usage('Specify exactly one of --url or --dashboard');
+      if (url !== undefined && (!/^https?:\/\//i.test(url) || !URL.canParse(url))) usage('Expected an HTTP or HTTPS URL');
+      const mode = a.get('driver') ?? 'auto';
+      if (!['auto', 'cdp', 'playwright-cli'].includes(mode)) usage('Expected --driver auto, cdp or playwright-cli');
+      const output = a.get('emit-playwright');
+      const path = output && safeRepoOutputPath(root, output);
+      if (output !== undefined && (!path || (existsSync(path) && !statSync(path).isFile()))) usage('Expected a project file for --emit-playwright');
+      const opts = {
+        runs: integer(a.get('runs'), '--runs', 1, 100000),
+        maxSteps: integer(a.get('max-steps'), '--max-steps', 1, 100000),
+        seed: integer(a.get('seed'), '--seed', 0, 0xffffffff),
+        playwrightCli: mode === 'playwright-cli',
+      };
+      const { createCdpUiDriver, exploreDashboardUi, exploreUiProperties } = await import('./packs/ui-pbt.ts');
+      async function exploreUrl(url: string) {
+        const driver = await createCdpUiDriver({ playwrightCli: opts.playwrightCli });
+        try { return await exploreUiProperties({ ...opts, driver, url }); }
+        finally { await driver.close(); }
+      }
+      const result = url ? await exploreUrl(url) : await exploreDashboardUi(root, HARNESS, opts);
+      if (path && result.status === 'FAIL') {
+        mkdirSync(dirname(path), { recursive: true });
+        writeAtomic(path, result.witness.playwrightCode);
+      }
+      return send(result);
     }
     case 'oracle': {
       const { runOracleFile, runOracleGaps, runReadmeSpecs } = await import('./packs/oracle.ts');
