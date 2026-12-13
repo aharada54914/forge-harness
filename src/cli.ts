@@ -49,6 +49,9 @@ const HELP = [
   'diagnose <symptom> [--attack-premise --change ID --gate ID --premise TEXT --probe CMD]',
   'interrogate --findings FILE           Check existing local regression tests',
   'fuzz [--target all|NAME|FILE] [--runs N] [--seed N] [--corpus DIR] [--save-corpus] [--replay-only] [--json]',
+  'oracle run FILE [--runs N] [--max-steps N] [--seed N] [--json]',
+  'oracle readme [FILE] [--json]',
+  'oracle gaps FILE --mutations FILE [--runs N] [--max-steps N] [--seed N] [--json]',
   'comment-sicko [file ...]              Scan source comments for anti-alibi findings',
   'arena <question> --candidates FILE [--change CHG-NNN]',
   'hillclimb --metric CMD [--min-runs N]',
@@ -767,6 +770,22 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
         /\.(ts|mjs)$/.test(name) ? await loadFuzzTargets(root, name) : usage('Unknown fuzz target: ' + name);
       return send(await runFuzzSuite(targets, { repoRoot: root, runs, seed, corpusDir: a.get('corpus'),
         saveCorpus: a.flag('save-corpus'), replayOnly: a.flag('replay-only') }));
+    }
+    case 'oracle': {
+      const { runOracleFile, runOracleGaps, runReadmeSpecs } = await import('./packs/oracle.ts');
+      if (sub === 'readme') return send(await runReadmeSpecs(root, argumentsFor(rest, { max: 1 }).pos[0]));
+      if (sub !== 'run' && sub !== 'gaps') usage('Expected oracle run, readme or gaps');
+      const strings = ['runs', 'max-steps', 'seed'];
+      if (sub === 'gaps') strings.push('mutations');
+      const a = argumentsFor(rest, { max: 1, strings });
+      const specPath = a.pos[0] || usage('Provide an oracle spec file');
+      const options = {
+        runs: integer(a.get('runs'), '--runs', 1, 100000),
+        maxSteps: integer(a.get('max-steps'), '--max-steps', 1, 100000),
+        seed: integer(a.get('seed'), '--seed', 0, 0xffffffff),
+      };
+      if (sub === 'gaps') return send(await runOracleGaps({ repoRoot: root, specPath, mutationsPath: a.need('mutations'), ...options }));
+      return send(await runOracleFile(root, specPath, options));
     }
     case 'comment-sicko': {
       const a = argumentsFor(args, { flags: ['diff'], max: Infinity });
