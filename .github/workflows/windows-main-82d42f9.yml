@@ -1,13 +1,25 @@
-name: Windows main verification 82d42f9
+name: Windows candidate validation on 82d42f9
 on:
   push:
     branches: [ci/windows-main-82d42f9]
 permissions:
   contents: read
 jobs:
+  capabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check for Intel virtual machine support
+        run: |
+          lscpu | grep -E 'Vendor ID|Model name|Virtualization|Hypervisor'
+          if test -c /dev/kvm; then echo 'KVM available'; else echo 'KVM unavailable'; fi
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
     runs-on: windows-11-arm
-    timeout-minutes: 12
+    timeout-minutes: 35
     env:
       FORGE_TEST_REQUIRE_WINDOWS_SANDBOX: "1"
       GIT_CONFIG_COUNT: "1"
@@ -20,6 +32,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
+          architecture: ${{ matrix.arch }}
           node-version: "24.22.3"
           package-manager-cache: false
       - name: Verify main commit and system
@@ -30,31 +43,30 @@ jobs:
           Get-CimInstance Win32_Processor | Select-Object Manufacturer, Architecture, AddressWidth | Format-List
           node -p process.arch
       - run: npm.cmd ci
-      - name: Compare project path with the canonical runner location
+      - name: Apply candidate only to temporary checkout
         run: |
-          @'
-          const fs = require('node:fs');
-          const file = 'tests/mutations/run-mutations.ts';
-          const before = fs.readFileSync(file,'utf8');
-          const after = before.replaceAll('realpathSync(harness)',"resolve(realpathSync.native(import.meta.filename), '../../..')").replaceAll('realpathSync(', 'realpathSync.native(');
-          if (before===after) throw Error('No comparison');
-          fs.writeFileSync(file,after);
-          '@ | node
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git diff --stat
-          node --test '--test-name-pattern=^read-only verification can run' tests/unit/project-calibration.test.ts
-      - name: Check for npm recursion only on npm test
-        if: always()
-        run: |
-          git restore -- tests/mutations/run-mutations.ts
           @'
           const fs = require('node:fs');
           const file = 'tests/mutations/run-mutations.ts';
           const before = fs.readFileSync(file,'utf8');
           const after = before.replace('realpathSync(values.root ?? harness)', 'realpathSync.native(values.root ?? harness)').replace("project === realpathSync(harness) && m.check_command === 'npm test'", "m.check_command === 'npm test' && project === realpathSync.native(harness)");
-          if (before===after) throw Error('No comparison');
+          const digest = require('node:crypto').createHash('sha256').update(after).digest('hex');
+          if (digest !== 'cd3b6040c74620af337e4fe61601c08bbde3555def01c7d9bc182f683f435bf1') throw Error('Unexpected candidate');
+          console.log('Candidate verified',digest);
           fs.writeFileSync(file,after);
           '@ | node
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git diff --stat
-          node --test '--test-name-pattern=^read-only verification can run' tests/unit/project-calibration.test.ts
+      - name: Validate MXC, long paths and review boundary
+        run: node --test .github/workflows/scripts/windows-path.test.mjs tests/unit/windows-sandbox.test.ts
+      - name: Test calibration with x64 Node under Windows on Arm
+        if: always() && matrix.arch == 'x64'
+        run: node --test '--test-name-pattern=^read-only verification can run' tests/unit/project-calibration.test.ts
+      - name: Run the full suite on native Windows ARM64
+        if: always() && matrix.arch == 'arm64'
+        run: |
+          npm.cmd test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $proof = Get-Content .forge/evidence/gate-calibration.json -Raw | ConvertFrom-Json
+          Write-Output "Mutants $($proof.killed)/$($proof.total_valid_mutants)"
+          if ($proof.status -ne 'PASS' -or $proof.killed -lt 27 -or $proof.killed -ne $proof.total_valid_mutants) { throw 'Mutation check failed' }
