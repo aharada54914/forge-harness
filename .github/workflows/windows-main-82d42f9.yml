@@ -6,17 +6,10 @@ permissions:
   contents: read
 jobs:
   verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-11-arm
-            suite: calibration
-          - os: windows-11-arm
-            suite: remaining
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    runs-on: windows-11-arm
+    timeout-minutes: 12
     env:
+      FORGE_TEST_REQUIRE_WINDOWS_SANDBOX: "1"
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: "false"
@@ -37,35 +30,31 @@ jobs:
           Get-CimInstance Win32_Processor | Select-Object Manufacturer, Architecture, AddressWidth | Format-List
           node -p process.arch
       - run: npm.cmd ci
-      - name: Compare directory resolution in read-only MXC
-        if: matrix.suite == 'calibration'
+      - name: Unmodified main calibration
+        run: node --test '--test-name-pattern=^read-only verification can run' tests/unit/project-calibration.test.ts
+      - name: Compare native path lookup at runner entry
+        if: always()
         run: |
           @'
-          import { runSandboxedCommand } from './src/packs/support.ts';
-          import { mkdtempSync, rmSync, realpathSync } from 'node:fs';
-          import { tmpdir } from 'node:os';
-          import { join } from 'node:path';
-          const cwd=realpathSync.native(mkdtempSync(join(tmpdir(),'forge-unit-')));
-          try {
-            const script = 'const fs=require("node:fs");for (const [k,fn] of [["default",fs.realpathSync],["native",fs.realpathSync.native]]) {try {console.log(k,fn(".")===process.cwd())}catch(e){console.log(k,e.code,e.syscall,e.path)}}';
-            const r=await runSandboxedCommand([process.execPath,'-e',script],{cwd,readOnlyWorktree:true,requireOsSandbox:true,isolatedInputs:true,allowedReadDirs:[process.cwd()]});
-            console.log('MXC comparison',r.exitCode,r.stdout,r.stderr.slice(0,200));
-          } finally {rmSync(cwd,{recursive:true,force:true})}
-          '@ | node --input-type=module
-      - name: Reproduce calibration test alone
-        if: matrix.suite == 'calibration'
-        run: node --test '--test-name-pattern=^read-only verification can run' tests/unit/project-calibration.test.ts
-      - name: Run properties
-        if: matrix.suite == 'remaining'
-        run: node --test "tests/properties/*.property.test.ts"
-      - name: Run formal checks
-        if: always() && matrix.suite == 'remaining'
-        run: node --test "tests/formal/*.formal.test.ts"
-      - name: Measure mutation coverage
-        if: always() && matrix.suite == 'remaining'
-        run: |
-          node tests/mutations/run-mutations.ts --write-receipt > "$env:RUNNER_TEMP/measurement.json"
+          const fs = require('node:fs');
+          const file = 'tests/mutations/run-mutations.ts';
+          const before = fs.readFileSync(file,'utf8');
+          const after = before.replace('realpathSync(values.root ?? harness)', 'realpathSync.native(values.root ?? harness)');
+          if (before === after) throw Error('Missing entry point');
+          fs.writeFileSync(file,after);
+          '@ | node
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $proof = Get-Content .forge/evidence/gate-calibration.json -Raw | ConvertFrom-Json
-          Write-Output "Mutants $($proof.killed)/$($proof.total_valid_mutants)"
-          if ($proof.status -ne 'PASS' -or $proof.killed -lt 16 -or $proof.killed -ne $proof.total_valid_mutants) { throw 'Mutation check failed' }
+          git diff -- tests/mutations/run-mutations.ts
+          node --test '--test-name-pattern=^read-only verification can run' tests/unit/project-calibration.test.ts
+      - name: Compare native path lookup throughout the runner
+        if: always()
+        run: |
+          @'
+          const fs = require('node:fs');
+          const file = 'tests/mutations/run-mutations.ts';
+          const before = fs.readFileSync(file,'utf8');
+          fs.writeFileSync(file,before.replaceAll('realpathSync(', 'realpathSync.native('));
+          '@ | node
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --stat
+          node --test '--test-name-pattern=^read-only verification can run' tests/unit/project-calibration.test.ts
