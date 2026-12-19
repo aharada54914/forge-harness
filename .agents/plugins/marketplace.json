@@ -1,0 +1,12 @@
+{
+  "name": "forge-extensions",
+  "interface": {"displayName": "Forge Harness Extensions"},
+  "plugins": [
+    {
+      "name": "forge-playbooks",
+      "source": {"source": "local", "path": "./extensions/forge-playbooks"},
+      "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+      "category": "Productivity"
+    }
+  ]
+}

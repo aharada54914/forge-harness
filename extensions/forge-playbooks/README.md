@@ -46,6 +46,36 @@ npm install --save-dev --ignore-scripts /path/to/forge-playbooks-0.1.0.tgz
 npm exec -- forge-pb inspect
 ```
 
+## Codex / Claude Code
+
+[Forge Harness](../../README.md) · [Codex](../../.agents/plugins/marketplace.json) · [Claude Code](../../.claude-plugin/marketplace.json)
+
+### Codex（Bash）
+
+```sh
+cd /path/to/forge-harness
+codex plugin marketplace add "$PWD"
+codex plugin add forge-playbooks@forge-extensions
+codex plugin list --marketplace forge-extensions --json
+```
+
+### Claude Code（Bash）
+
+```sh
+cd /path/to/forge-harness
+claude plugin marketplace add "$PWD"
+claude plugin install forge-playbooks@forge-extensions
+claude plugin list
+```
+
+### CLI（Bash）
+
+```sh
+cd /path/to/orders
+export PATH="$PWD/node_modules/.bin:$PATH"
+forge-pb inspect
+```
+
 ## 分野の選択
 
 検証したいプロジェクトのルートで`forge-pb inspect`を実行して構成を調べます。`forge-pb route`に依頼内容と変更ファイルのパスを渡すと、関係する分野とその理由がわかります。設計相談だけなら`--design`を付け、独立した変更で自動追加のReleaseが不要な場合は`--independent`で理由を添えます。配備自体が対象ならReleaseは残ります。
