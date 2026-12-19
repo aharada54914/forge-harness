@@ -1,0 +1,44 @@
+{
+  "name": "forge-playbooks",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Adaptive engineering playbooks and project verification for Forge Harness",
+  "engines": {
+    "node": ">=24.22.3"
+  },
+  "bin": {
+    "forge-pb": "./bin/forge-pb.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./probe": "./src/domains/ui-probe.mjs",
+    "./bridge": "./src/bridge.mjs",
+    "./workspace": "./src/workspace.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "contracts",
+    "playbooks",
+    "profiles",
+    "examples",
+    "skills",
+    "SKILL-GENERATION.md",
+    ".claude-plugin",
+    ".codex-plugin",
+    "ARENA.md",
+    "qa"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "demo": "node bin/forge-pb.mjs demo"
+  },
+  "dependencies": {
+    "ajv": "8.17.1",
+    "ajv-formats": "3.0.1"
+  },
+  "devDependencies": {
+    "playwright-core": "1.53.2"
+  }
+}

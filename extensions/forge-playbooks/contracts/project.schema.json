@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "forge-pb/project/v1"
+    },
+    "app": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+    },
+    "surfaces": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "web",
+          "api",
+          "job",
+          "sql",
+          "iac",
+          "powerapps",
+          "device",
+          "integration"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "owners": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "glob": {
+            "type": "string",
+            "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_./* -]{0,199}$",
+            "not": {
+              "pattern": "(^|/)\\.\\.(/|$)|//"
+            }
+          },
+          "books": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "cloud",
+                "data",
+                "app",
+                "ui",
+                "release"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "glob",
+          "books"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "drivers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "phase": {
+            "enum": [
+              "local",
+              "preview",
+              "postdeploy"
+            ]
+          },
+          "runner": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "env": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          }
+        },
+        "required": [
+          "id",
+          "phase",
+          "runner",
+          "env"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "book": {
+            "enum": [
+              "cloud",
+              "data",
+              "app",
+              "ui",
+              "release"
+            ]
+          },
+          "scenarios": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "book",
+          "scenarios"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema",
+    "app",
+    "surfaces",
+    "owners",
+    "drivers",
+    "routes"
+  ]
+}

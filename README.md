@@ -10,7 +10,7 @@ Forge Harness v6.0 は、Claude Code・OpenAI Codex・GitHub Copilot・Google An
 forge overdrive "注文合計に数量を反映する" --check "node --test test/order.test.ts"
 ```
 
-AI エージェントに開発を任せると、テストを緩めて強引に合格させたり、古いコミットのテスト結果を使い回したり、仕様の曖昧な部分を勝手な思い込みで進めてしまう事故が起きます。Forge Harness は「目標と完了条件」を入口で固定し、途中の判断と検証結果を変更台帳（`changes/CHG-NNN/`）に積み上げ、人が確認してマージした事実までを切り分けて記録します。別の AI ホストや翌朝のセッションから同じ変更を開いても、どこまで検証済みで何が未完了なのかを一目で把握できます。
+AI エージェントに開発を任せると、テストを緩めて強引に合格させたり、古いコミットのテスト結果を使い回したり、仕様の曖昧な部分を勝手な思い込みで進めてしまう事故が起きます。Forge Harness は「目標と権限」を保ちながら、途中の判断と検証結果を変更台帳（`changes/CHG-NNN/`）に積み上げ、人が確認してマージした事実までを切り分けて記録します。別の AI ホストや翌朝のセッションから同じ変更を開いても、どこまで検証済みで何が未完了なのかを一目で把握できます。
 
 | まず知りたいこと | 読む場所 |
 | --- | --- |
@@ -20,6 +20,23 @@ AI エージェントに開発を任せると、テストを緩めて強引に�
 | 使っている AI ホストに組み込みたい | [ホスト別セットアップ](#hosts) |
 | ハッシュ検証・台帳復旧・OS 隔離の仕組みを知りたい | [アーキテクチャ](docs/architecture.md) |
 | コマンド・フラグ・終了コード・スキーマを引きたい | [リファレンス](docs/reference.md) |
+| プロジェクトごとの検証手順を作りたい | [Forge Playbooks](extensions/forge-playbooks/README.md) |
+
+## Forge Playbooks
+
+Forge PlaybooksはForge Harnessと組み合わせて使える独立した開発支援プラグインです。クラウド、データ、アプリ、UI、リリースの5分野から今回確認する範囲を選び、プロジェクトごとの検証手順を作れます。pstack本体を改変する必要はありません。
+
+当初の目標と権限を保ったまま、新しい事実に合わせて検証手順を変えられます。`forge plan show`で最新の版を読み、`forge plan revise`で変更理由と計画を登録してください。別の変更が先に登録された場合は最新版を読み直して計画を作り直し、登録後に再検証を行います。
+
+```sh
+npm ci
+cd extensions/forge-playbooks
+npm ci --ignore-scripts
+npm run demo
+node qa/harness.mjs ../..
+```
+
+[導入と使い方](extensions/forge-playbooks/README.md) · [検証計画の改訂](docs/reference.md#adaptive)
 
 ## 全体の仕組み
 

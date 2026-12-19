@@ -47,7 +47,7 @@ const gateSources: Record<string, string[]> = {
   'anti-alibi': ['src/security/anti-alibi.ts', 'src/security/hook-guard.ts', 'src/security/waiver-review.ts', 'src/pure/human-approver.ts', 'src/packs/support.ts'],
   'native-launcher': ['native/forge-fast.c', 'bin/forge-hook.mjs'],
   'host-registration': ['src/hostgen/sync.ts', 'src/overdrive/engine.ts'],
-  'overdrive-evidence': ['src/packs/support.ts', 'src/packs/cloud.ts', 'src/ledger/worktree-digest.ts', 'src/ledger/git-head.ts', 'src/ledger/quality-evidence.ts', 'src/overdrive/engine.ts', 'src/cli.ts', 'src/pure/transitions.ts'],
+  'overdrive-evidence': ['src/ledger/adaptive-plan.ts', 'src/packs/support.ts', 'src/packs/cloud.ts', 'src/ledger/worktree-digest.ts', 'src/ledger/git-head.ts', 'src/ledger/quality-evidence.ts', 'src/overdrive/engine.ts', 'src/cli.ts', 'src/pure/transitions.ts'],
 };
 const PROJECT_FILE = /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/;
 const CONTROL_PLANE = /^(?:changes|node_modules)\//;

@@ -4,6 +4,51 @@
 
 [導入と実行例](../README.md) · [アーキテクチャ](architecture.md) · [CLI 本体](../src/cli.ts) · [ライフサイクル引数処理](../src/commands/lifecycle.ts)
 
+<a id="adaptive"></a>
+## Forge Playbooks と検証計画の改訂
+
+[導入と使い方](../extensions/forge-playbooks/README.md) · [入力例と処理の順序](../extensions/forge-playbooks/qa/harness.mjs)
+
+次の各コマンドは対象プロジェクトのルートで実行します。`CHG-001`は`forge plan`が返した変更IDに、目標は登録した文面に置き換えてください。入力用のJSONはそれぞれの実行前に用意し、ローカルに導入した`forge-pb`は`npm exec -- forge-pb`と読み替えます。
+
+従来の`forge verify-skill init orders`はWebの起動確認用ひな形を作ります。プロジェクトに合わせて先に下書きを保存しておき、`--project`を付けると、Forgeがその最新版を参照する入口を`.agents`と`.claude`に作ります。既存の異なるファイルは上書きしません。
+
+```sh
+forge-pb skill draft --app orders --write
+forge verify-skill init orders --project
+```
+
+プロジェクトの`.forge-pb/gates.json`に`forge-pb/gates/v2`形式で目標、制約、実行先、チェックID、対応する検証コマンドを設定し、レビュー後にGitへコミットします。検証には変更着手時のコミット時点の登録簿を使い、`plan`に渡す目標文は登録簿の`goal.outcome`と一致させてください。
+
+```sh
+forge plan "Save orders using the API" --check "node --test"
+```
+
+当初の目標と権限を保ったまま、新しい事実に合わせて検証手順を変えられます。`forge plan show`で最新の版を読み、`forge plan revise`で変更理由と計画を登録してください。別の変更が先に登録された場合は最新版を読み直して計画を作り直し、登録後に再検証を行います。
+
+`plan`は変更の影響範囲から検証計画を作成し、`revise`は各検査と要件を対応付けて改訂案を作成し、`bridge`はその改訂案をForgeが取り込める形式へ変換します。三つのコマンドの`--input`には必要なデータを一つにまとめたJSONを指定し、具体的な組み立て方は`qa/harness.mjs`の`round`関数を参考にしてください。
+
+```sh
+forge plan show --change CHG-001 --json > state.json
+forge-pb plan --input input.json > plan.json
+forge-pb revise --input proposal.json > revision.json
+forge-pb bridge --input link.json > selection.json
+forge plan revise --change CHG-001 --file selection.json --json
+```
+
+計画の登録成功はテストの合格を意味しません。`forge gate-calibration`は事前に用意した不具合を検査で検出できるかを確認するため、ルートに`.mutations`の設定が必要です。`forge verify`で検査を実行しますが、配備後にしか分からない結果は別に確認し、実行先が不明なときや必要な証跡がない場合は合格扱いにしません。
+
+```sh
+forge gate-calibration
+forge verify --change CHG-001
+```
+
+取り込み時に別の変更も入ってコードが変わった場合、検証した版と取り込み後の版を照合して必要な検査を再実行します。従来のnpmプロジェクトに加えて、`package.json`を持たないプロジェクトでも、事前に定めたNode.jsやPythonの対応コマンドで試験でき、結果が空の場合は成功になりません。
+
+```sh
+forge verify --change CHG-001 --merged-sha "$(git rev-parse HEAD)"
+```
+
 ## 1. 終了コードと復旧手順
 
 Forge Harness の全コマンドは、結果の意味を次の 5 つの終了コードで統一して返します。
@@ -88,6 +133,8 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 | --- | --- | --- |
 | `forge init [DIR]` | 対象リポジトリを初期化し 4 ホスト設定を生成 | `sync`、`native`、`status` |
 | `forge doctor [--isolation-preflight] [--hygiene]` | Node・manifest、OS 隔離環境、またはポインタ・ADR・スタック設定の衛生を診断 | 環境情報、隔離時は `ok`・`issues`、`--hygiene` 時は `stacks`・`findings` |
+| `forge plan show --change ID --json` | 最新の版を読み取る | 検証計画と改訂番号 |
+| `forge plan revise --change ID --file FILE --json` | 改訂案を登録する | 改訂番号とダイジェスト |
 | `forge plan FEATURE` | 初回機能を登録（`--goal TEXT` でも指定可） | 機能変更宣言と初期台帳 |
 | `forge change [GOAL] --kind KIND` | `feature` / `bugfix` / `spec-amendment` / `refactor` / `deprecation` を登録 | 変更宣言、影響範囲、開始状態 |
 | `forge hotfix start INCIDENT` | 緊急対応を起票（`--severity SEV1\|SEV2`、`--commander NAME`） | `tier-2` 緊急経路と事後検証の記録 |
@@ -194,7 +241,7 @@ SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-cont
 | `forge dashboard --export FILE` | 静的 HTML レポートを出力 | `path`、`revision` |
 | `forge dashboard --serve [--port N]` | `127.0.0.1` でダッシュボードを配信（`--export` と排他） | `url`、`bootstrapUrl`、`port` |
 | `forge wfi ACTION [WFI-NNN] [--payload FILE]` | `create` / `audit` / `revise` / `approve` / `apply` / `verify` / `reject` / `show` | `docs/workflow-improvements/WFI-NNN.yaml` |
-| `forge verify-skill init APP` | 対象アプリ向けの検証スキルを初期化 | 生成されたスキルファイル |
+| `forge verify-skill init APP [--project]` | 対象アプリ向けの検証スキルを初期化 | 生成されたスキルファイル |
 | `forge manifest sync [--check] [--force]` | 4 ホスト設定を正本から再生成。`--check` で手動改変を検知 | 同期結果と対象ファイル一覧 |
 | `forge plugin install [--only HOST,...] [--dry-run] [--stage-only]` | `claude` / `codex` / `copilot` / `agy` へプラグイン登録 | ステージ結果または登録結果 |
 | `forge hook pre\|post\|stop --host HOST` | ホストの `PreToolUse`（境界・設定保護・`--no-verify` 遮断）・`PostToolUse`（Plankton 自動整形/リント/AI アンチパターン）・`Stop`（完了ゲート）を判定 | ホスト固有の stdout / stderr、`additionalContext`、終了コード |

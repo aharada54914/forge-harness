@@ -1,0 +1,24 @@
+{
+  "schema": "forge-pb/goal/v1",
+  "app": "minutes",
+  "outcome": "確認済みの議事録を欠落や重複なく保存し、必要な音声を維持する。",
+  "authority": [
+    "sandbox",
+    "staging-synthetic"
+  ],
+  "limits": [
+    "合成データに限定。実際の音声、本番への書込みは禁止。"
+  ],
+  "obligations": [
+    {
+      "id": "retain",
+      "rule": "承認した版で両保存を確認できるまで音声を維持する",
+      "origin": "Minutes 保存条件"
+    },
+    {
+      "id": "recover",
+      "rule": "失敗を識別して再試行でき、再送時にも結果は一件",
+      "origin": "例示用の追加受入条件"
+    }
+  ]
+}

@@ -105,6 +105,7 @@ export interface WorkflowRun {
   execution_mode: ExecutionMode;
   risk_tier: RiskTier;
   state: WorkflowState;
+  plan_revision_sha256?: string;
   spec_baseline_sha256?: string;
   coverage_complete: boolean;
   open_questions_count: number;

@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "forge-pb/plan/v1"
+    },
+    "app": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+    },
+    "mode": {
+      "enum": [
+        "design",
+        "change"
+      ]
+    },
+    "base": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "pluginSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "projectSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "skillSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "registrySha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "policySha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "books": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "cloud",
+          "data",
+          "app",
+          "ui",
+          "release"
+        ]
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "reasons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "book": {
+            "enum": [
+              "cloud",
+              "data",
+              "app",
+              "ui",
+              "release"
+            ]
+          },
+          "signal": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          }
+        },
+        "required": [
+          "book",
+          "signal"
+        ]
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "scenario": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "driver": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "phase": {
+            "enum": [
+              "local",
+              "preview",
+              "postdeploy"
+            ]
+          },
+          "requires": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "scenario",
+          "driver",
+          "phase",
+          "requires"
+        ]
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "independent": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 450,
+      "pattern": "\\S"
+    }
+  },
+  "required": [
+    "schema",
+    "app",
+    "mode",
+    "base",
+    "pluginSha256",
+    "projectSha256",
+    "skillSha256",
+    "registrySha256",
+    "policySha256",
+    "books",
+    "reasons",
+    "checks"
+  ]
+}

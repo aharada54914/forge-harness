@@ -1,0 +1,59 @@
+{
+  "phase": "postdeploy",
+  "revision": "1111111111111111111111111111111111111111",
+  "environment": "staging",
+  "runId": "trial-12",
+  "artifactSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "policy": {
+    "weights": [5, 100],
+    "requiredChecks": ["contract", "migration", "smoke"],
+    "minRequests": 200,
+    "minSeconds": 300,
+    "maxErrorBps": 50,
+    "maxP95Ms": 300,
+    "rtoSeconds": 600,
+    "rpoSeconds": 30
+  },
+  "ci": {
+    "revision": "1111111111111111111111111111111111111111",
+    "runId": "trial-12",
+    "artifactSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checks": {"contract": "pass", "migration": "pass", "smoke": "pass"}
+  },
+  "compatibility": {"mode":"expand","newReadsOld":true,"oldReadsNew":true},
+  "recovery": {
+    "runbook": "runbooks/restore.md",
+    "strategy": "rollback",
+    "drillPassed": true,
+    "durationSeconds": 180,
+    "lostSeconds": 0
+  },
+  "stages": [
+    {
+      "weight": 5,
+      "runId": "trial-12",
+      "environment": "staging",
+      "artifactSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "state": "applied",
+      "startSeconds": 0,
+      "endSeconds": 300,
+      "businessPassed": true,
+      "requests": 200,
+      "errors": 1,
+      "p95Ms": 300
+    },
+    {
+      "weight": 100,
+      "runId": "trial-12",
+      "environment": "staging",
+      "artifactSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "state": "applied",
+      "startSeconds": 305,
+      "endSeconds": 620,
+      "businessPassed": true,
+      "requests": 2100,
+      "errors": 2,
+      "p95Ms": 248
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "forge-extensions",
+  "owner": {
+    "name": "Forge Harness"
+  },
+  "plugins": [
+    {
+      "name": "forge-playbooks",
+      "source": "./extensions/forge-playbooks",
+      "version": "0.1.0",
+      "description": "Engineering playbooks and adaptive verification planning for Forge Harness"
+    }
+  ],
+  "description": "Engineering playbooks and adaptive verification planning for Forge Harness"
+}

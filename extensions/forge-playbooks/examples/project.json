@@ -1,0 +1,76 @@
+{
+  "schema": "forge-pb/project/v1",
+  "app": "minutes",
+  "surfaces": [
+    "integration",
+    "powerapps",
+    "api"
+  ],
+  "owners": [
+    {
+      "glob": "src/export/**",
+      "books": [
+        "data",
+        "app"
+      ]
+    },
+    {
+      "glob": "screens/**",
+      "books": [
+        "ui"
+      ]
+    }
+  ],
+  "drivers": [
+    {
+      "id": "driver.partial",
+      "phase": "local",
+      "runner": "node-test",
+      "env": "sandbox"
+    },
+    {
+      "id": "driver.revision",
+      "phase": "local",
+      "runner": "node-test",
+      "env": "sandbox"
+    },
+    {
+      "id": "driver.recover",
+      "phase": "preview",
+      "runner": "device-test",
+      "env": "staging-synthetic"
+    },
+    {
+      "id": "driver.replay",
+      "phase": "postdeploy",
+      "runner": "synthetic-probe",
+      "env": "staging-synthetic"
+    }
+  ],
+  "routes": [
+    {
+      "book": "app",
+      "scenarios": [
+        "partial"
+      ]
+    },
+    {
+      "book": "data",
+      "scenarios": [
+        "revision"
+      ]
+    },
+    {
+      "book": "ui",
+      "scenarios": [
+        "recover"
+      ]
+    },
+    {
+      "book": "release",
+      "scenarios": [
+        "replay"
+      ]
+    }
+  ]
+}

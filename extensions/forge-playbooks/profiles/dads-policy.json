@@ -1,0 +1,143 @@
+{
+  "version": "2.18.4",
+  "published": "2026-12-09",
+  "attribution": "デジタル庁デザインシステムウェブサイト https://design.digital.go.jp/dads/ を参照し、本提案用に編集・加工。検査方式・判定は独自案。",
+  "rules": [
+    {
+      "id": "text",
+      "source": "https://design.digital.go.jp/dads/foundations/color/",
+      "check": "文字と背景の比率を各状態で測る。画像背景など算定できない場合は目視へ。",
+      "method": "auto",
+      "unit": "contrast",
+      "min": 4.5
+    },
+    {
+      "id": "boundary",
+      "source": "https://design.digital.go.jp/dads/guidance/local-design-system/",
+      "check": "必要な境界・区切り線と隣接面の比率を測る。影のみに依存しない。",
+      "method": "auto",
+      "unit": "contrast",
+      "min": 3
+    },
+    {
+      "id": "body",
+      "source": "https://design.digital.go.jp/dads/guidance/local-design-system/",
+      "check": "本文・UIの基準サイズを照合。個別部品の規定を調べ、例外の根拠を記録。",
+      "method": "review",
+      "unit": "cssPx",
+      "min": 16
+    },
+    {
+      "id": "leading",
+      "source": "https://design.digital.go.jp/dads/guidance/local-design-system/",
+      "check": "読み物の本文について行高を文字サイズで割る。",
+      "method": "auto",
+      "unit": "ratio",
+      "min": 1.5
+    },
+    {
+      "id": "target",
+      "source": "https://design.digital.go.jp/dads/components/button/usage/",
+      "check": "ボタンの操作領域を縦横とも測定。小型は周囲の余白と隣接領域の重なりも確認。",
+      "method": "mixed",
+      "unit": "cssPx",
+      "min": 44
+    },
+    {
+      "id": "focus",
+      "source": "https://design.digital.go.jp/dads/guidance/local-design-system/",
+      "check": "キーボードで移動し黒外周・黄内側のフォーカス表現、強制カラー時の識別と遮蔽を確認。",
+      "method": "mixed"
+    },
+    {
+      "id": "color",
+      "source": "https://design.digital.go.jp/dads/foundations/color/",
+      "check": "意味色の対応を維持。成功・要注意・エラーを、色を除いても分かるようにする。",
+      "method": "review"
+    },
+    {
+      "id": "link",
+      "source": "https://design.digital.go.jp/dads/guidance/local-design-system/",
+      "check": "本文中リンクは下線等を併用し、移動と実行を適切な要素に割り当てる。",
+      "method": "mixed"
+    },
+    {
+      "id": "fluid",
+      "source": "https://design.digital.go.jp/dads/guidance/local-design-system/",
+      "check": "可変幅で表示し、読み上げの順と視覚上の順序が作業を妨げないか確認。",
+      "method": "mixed"
+    },
+    {
+      "id": "zoom",
+      "source": "https://design.digital.go.jp/dads/foundations/typography/accessibility/",
+      "check": "文字200%と代替フォントで入力、折り返し、主操作到達を再試験。",
+      "method": "mixed"
+    },
+    {
+      "id": "spacing",
+      "source": "https://design.digital.go.jp/dads/foundations/spacing/",
+      "check": "関連する項目のまとまりと同種要素の間隔を確認。8pxは一例。",
+      "method": "review"
+    },
+    {
+      "id": "priority",
+      "source": "https://design.digital.go.jp/dads/components/button/accessibility/",
+      "check": "主従を形状でも表現。無効を原則避け、必要時は近くに理由と解除方法を示す。",
+      "method": "mixed"
+    },
+    {
+      "id": "label",
+      "source": "https://design.digital.go.jp/dads/components/input-text/accessibility/",
+      "check": "ラベル・条件・例を入力中も保つ。原則プレースホルダーを使わない。",
+      "method": "mixed"
+    },
+    {
+      "id": "error",
+      "source": "https://design.digital.go.jp/dads/components/input-text/usage/",
+      "check": "対象直下に原因と訂正方法。要否は※、エラー冒頭は＊。入力値を保つ。",
+      "method": "mixed"
+    },
+    {
+      "id": "announce",
+      "source": "https://design.digital.go.jp/dads/components/input-text/accessibility/",
+      "check": "個別の入力エラーをaria-liveで逐次通知しない。入力とエラーの対応を読み上げで確認。",
+      "method": "mixed"
+    },
+    {
+      "id": "table",
+      "source": "https://design.digital.go.jp/dads/components/table/accessibility/",
+      "check": "セルと見出しの関連を検査。複雑な結合は表の分割を検討。",
+      "method": "mixed"
+    },
+    {
+      "id": "scroll",
+      "source": "https://design.digital.go.jp/dads/components/table/usage/",
+      "check": "モバイルの広い表では表内を横スクロールし、隠れた列の存在を影でも伝える。",
+      "method": "mixed"
+    },
+    {
+      "id": "upload",
+      "source": "https://design.digital.go.jp/dads/components/file-upload/",
+      "check": "ドロップ以外に選択ボタンで完了可能にする。複数領域なら全面ドロップを避ける。",
+      "method": "mixed"
+    },
+    {
+      "id": "progress",
+      "source": "https://design.digital.go.jp/dads/components/progress-indicator/",
+      "check": "全画面の待機は円かバー、部分処理は静止した砂時計。スケルトンと手続きの段階表示を混同しない。",
+      "method": "review"
+    },
+    {
+      "id": "notice",
+      "source": "https://design.digital.go.jp/dads/components/notification-banner/",
+      "check": "継続表示する通知にバナーを使う。自動的に消える通知だけに重要な結果を託さない。",
+      "method": "review"
+    },
+    {
+      "id": "dialog",
+      "source": "https://design.digital.go.jp/dads/components/modal-dialog/",
+      "check": "利用者が開いた短い確認に限定。処理完了で自動表示しない。閉じた後のフォーカスを確認。",
+      "method": "mixed"
+    }
+  ]
+}

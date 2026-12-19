@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { computeWorktreeStateDigest, worktreeFingerprint } from './ledger/worktree-digest.ts';
 import { allowSingleVendorFallback, cleanHead, evaluatorIndependence, inVerificationCopy, inCheckCheckout, reviewInputs, reviewerRoles, saveQualityReceipt, validPerspectiveReview } from './ledger/quality-evidence.ts';
 import { modelFamily } from './pure/model-family.ts';
+import { activePlan, effectiveChecks, revisePlan } from './ledger/adaptive-plan.ts';
 import { verifiedCalibration } from './ledger/gate-calibration.ts';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +38,7 @@ const HELP = [
   '',
   'hook pre|post|stop                     Run a host hook',
   'plan, change, reconcile, impact, worktree, retro, hotfix, ship, drift',
+  'plan revise --change CHG-NNN --file FILE | plan show --change CHG-NNN',
   'gate-calibration                      Measure the mandatory gate mutants',
   'spec-baseline [--check]               Record or compare specification files',
   'overdrive <goal> --check CMD... [--change CHG-NNN] [--merged-sha SHA] [--max-review-wip N]',
@@ -79,7 +81,7 @@ const HELP = [
   'cloud apply --unit NAME --approval-ref REF --approved-by LOGIN  Authorize the previewed change in the <env>-apply job',
   'dashboard [--export FILE | --serve [--port N]]',
   'status                                Print the dashboard snapshot',
-  'verify-skill init APP                 Generate the verification skill and feature map',
+  'verify-skill init APP [--project]     Generate the verification skill and feature map',
   '--warmup                              Preload modules into the local compile cache',
   '--version, --help',
 ].join('\n');
@@ -231,6 +233,12 @@ async function verifyChange(root: string, id: string, projections: Map<string, W
       }
     }
     const run = verifyCommittedProjection(root, id);
+    if (run.plan_revision_sha256) {
+      activePlan(root,run);
+      const plans=join(dir,'evidence','plans');
+      watch?.(plans);
+      if(watch) for(const file of readdirSync(plans))watch(join(plans,file));
+    }
     projections.set(id, run);
     const request = object(readYamlFile(join(dir, 'change.yaml')));
     const validation = validateAgainstSchemaFile('change-request.schema.json', request, HARNESS);
@@ -267,7 +275,7 @@ function reusableTestProof(root: string, run: WorkflowRun | undefined, head: str
     const receipt = JSON.parse(readFileSync(file,'utf8'));
     const {evidence_sha256,...body} = receipt;
     if (body.status !== 'PASS' || body.exitCode !== 0 || body.source_command !== 'verify' ||
-        body.change_id !== run?.change_id || body.run_id !== run?.run_id || body.spec_baseline_sha256 !== run?.spec_baseline_sha256 ||
+        body.plan_revision_sha256 !== run?.plan_revision_sha256 || body.change_id !== run?.change_id || body.run_id !== run?.run_id || body.spec_baseline_sha256 !== run?.spec_baseline_sha256 ||
         body.exit_predicate_sha256 !== jcsSha256(run?.exit_predicate ?? null) || body.head_sha !== head || body.worktree_digest !== digest || body.dependency_digest !== dependencies || body.gate_calibration_verified !== true ||
         body.gate_calibration_sha256 !== calibration.hash || jcsSha256(body) !== evidence_sha256) return;
     const rows: TestRow[] = body.checks.filter((row: TestRow) => row.name === 'test');
@@ -352,7 +360,7 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
     let dependencies: string | null = null;
     try {
       const manifest = existsSync(join(root,'package.json')) ? object(documentAt(root,'package.json')) : {};
-      const commands = new Set(run?.exit_predicate?.check_commands ?? []);
+      const commands = new Set(effectiveChecks(root,run));
       const script = (manifest.scripts as Record<string,string> | undefined)?.test;
       if (typeof script === 'string') commands.add('npm test');
       try { initial = worktreeFingerprint(root,true); }
@@ -610,7 +618,20 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       return send(installPluginToHosts(HARNESS, hosts, a.flag('dry-run'), a.flag('stage-only')));
     }
     case 'hook': return (await import('./commands/lifecycle-hook.ts')).runHookCommand(root,args,HARNESS);
-    case 'plan': case 'change': case 'reconcile': case 'impact': case 'worktree': case 'retro':
+    case 'plan': {
+      if ((sub === 'revise' || sub === 'show') && rest.includes('--change')) {
+        const a = argumentsFor(rest,{strings:sub === 'show' ? ['change'] : ['change','file']});
+        const id = changeId(a.need('change'));
+        const request = sub === 'revise' ? documentAt(root,localFile(root,a.need('file'))) : null;
+        const current = sub === 'revise' ? writeStateAtomic(root,id,run=>revisePlan(root,run,request)) : readState(root,id);
+        const active = activePlan(root,current);
+        return send({status:'PASS',change:id,revision:active?.selection.revision ?? 0,
+          digest:current.plan_revision_sha256 ?? null,active,checks:effectiveChecks(root,current),
+          verification:'NOT_EVALUATED',postdeploy:active?.postdeploy?.length?'PENDING':'NOT_REQUESTED'});
+      }
+      return send(await (await import('./commands/lifecycle.ts')).runLifecycle(command,args,root,HARNESS,argumentsFor));
+    }
+    case 'change': case 'reconcile': case 'impact': case 'worktree': case 'retro':
     case 'hotfix': case 'ship': case 'drift':
       return send(await (await import('./commands/lifecycle.ts')).runLifecycle(command,args,root,HARNESS,argumentsFor));
     case 'spec-baseline':
@@ -875,8 +896,8 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
     }
     case 'verify-skill': {
       if (sub !== 'init') usage('Expected verify-skill init APP');
-      const a = argumentsFor(rest, { max: 1 });
-      return send(await (await import('./dashboard/server.ts')).initVerifyAppSkill(root, a.pos[0] ?? usage('Missing application name')));
+      const a = argumentsFor(rest, { max: 1, flags: ['project'] });
+      return send(await (await import('./dashboard/server.ts')).initVerifyAppSkill(root, a.pos[0] ?? usage('Missing application name'), a.flag('project')));
     }
     default:
       usage('Unknown command ' + command + '. Run forge --help');

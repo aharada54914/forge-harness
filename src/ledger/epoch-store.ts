@@ -1,3 +1,4 @@
+import { activePlan } from './adaptive-plan.ts';
 import { launchDirectory } from '../hostgen/windows-path.ts';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
@@ -237,8 +238,8 @@ function readJson(file: string): unknown {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-type RuntimeFields = Partial<Pick<WorkflowRun, 'open_questions_count' | 'last_failed_gate_id' | 'spec_baseline_sha256' | 'hotfix_justification' | 'last_gate_failure'>>;
-const runtimeKeys = ['open_questions_count', 'last_failed_gate_id', 'spec_baseline_sha256', 'hotfix_justification', 'last_gate_failure'] as const;
+type RuntimeFields = Partial<Pick<WorkflowRun, 'plan_revision_sha256' | 'open_questions_count' | 'last_failed_gate_id' | 'spec_baseline_sha256' | 'hotfix_justification' | 'last_gate_failure'>>;
+const runtimeKeys = ['plan_revision_sha256', 'open_questions_count', 'last_failed_gate_id', 'spec_baseline_sha256', 'hotfix_justification', 'last_gate_failure'] as const;
 
 function invalid(message: string): never {
   throw new ForgeError('EPOCH_CHAIN_BROKEN', EXIT_CODES.FAIL, message);
@@ -300,6 +301,7 @@ const RUNTIME_SCHEMA = {
   properties: {
     open_questions_count: { type: 'integer', minimum: 0 },
     last_failed_gate_id: { type: 'string', minLength: 1 },
+    plan_revision_sha256: {type:'string',pattern:'^[0-9a-f]{64}$'},
     spec_baseline_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
     hotfix_justification: { type: 'string', minLength: 1 },
     last_gate_failure: {
@@ -473,6 +475,13 @@ function verifyNewTransition(p: LedgerPaths, next: WorkflowRun, previous?: Commi
   const changedGrant = jcsSha256(prior?.autonomy_grant ?? null) !== jcsSha256(next.autonomy_grant ?? null);
   if (prior?.autonomy_grant && next.autonomy_grant && !changedGrant &&
       jcsSha256(prior.exit_predicate ?? null) !== jcsSha256(next.exit_predicate ?? null)) invalid('predicate changed under existing grant');
+  if (prior?.plan_revision_sha256 !== next.plan_revision_sha256) {
+    if (!prior || newEvents.length || !next.plan_revision_sha256 || prior.state !== next.state ||
+        !['SCOPING','SPEC_EVALUATING','SPEC_APPROVED','IMPLEMENTING','SELF_CHECKING'].includes(prior.state))
+      invalid('unexpected plan revision');
+    const active = activePlan(root,next);
+    if (!active || active.selection.parent !== (prior?.plan_revision_sha256 ?? null)) invalid('invalid plan parent');
+  }
   if (!newEvents.length) {
     if (changedGrant || jcsSha256(prior?.approval ?? null) !== jcsSha256(next.approval ?? null)) {
       invalid('authority changed without a transition');

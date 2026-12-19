@@ -1,0 +1,76 @@
+{
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "forge-pb/goal/v1"
+    },
+    "app": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+    },
+    "outcome": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 450
+    },
+    "obligations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "rule": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 450
+          },
+          "origin": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 450
+          }
+        },
+        "required": [
+          "id",
+          "rule",
+          "origin"
+        ],
+        "additionalProperties": false
+      },
+      "uniqueItems": true,
+      "minItems": 1
+    },
+    "authority": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+      },
+      "uniqueItems": true,
+      "minItems": 1
+    },
+    "limits": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 450
+      },
+      "uniqueItems": true,
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema",
+    "app",
+    "outcome",
+    "obligations",
+    "authority",
+    "limits"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

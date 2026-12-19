@@ -1,0 +1,71 @@
+{
+  "source": "https://github.com/digital-go-jp/design-system-example-components-html/blob/65cf9bb6dfd1e0df0a974f7b32e7f89b87bc0645/component-manifest.json",
+  "note": "公式のHTMLサンプルの部品IDと直接依存のみ抽出。個別の作例の追加依存は別途解決する。",
+  "dependencies": {
+    "accordion": [],
+    "blockquote": [],
+    "breadcrumb": [],
+    "button": [],
+    "calendar": [
+      "button",
+      "select"
+    ],
+    "card": [],
+    "carousel": [],
+    "checkbox": [],
+    "chip-label": [],
+    "date-picker": [],
+    "description-list": [],
+    "disclosure": [],
+    "divider": [],
+    "drawer": [
+      "hamburger-menu-button"
+    ],
+    "emergency-banner": [],
+    "file-upload": [
+      "button"
+    ],
+    "form-control-label": [],
+    "hamburger-menu-button": [],
+    "heading": [],
+    "horizontal-menu": [],
+    "image": [],
+    "input-text": [],
+    "language-selector": [
+      "menu-list-box"
+    ],
+    "link": [],
+    "list": [],
+    "mega-menu": [
+      "horizontal-menu",
+      "link",
+      "menu-list"
+    ],
+    "menu-list": [],
+    "menu-list-box": [
+      "menu-list"
+    ],
+    "modal-dialog": [],
+    "notice-block": [],
+    "notification-banner": [],
+    "page-navigation": [],
+    "progress-indicator": [],
+    "radio": [],
+    "resource-list": [],
+    "search-box": [
+      "button",
+      "disclosure"
+    ],
+    "select": [],
+    "step-navigation": [],
+    "switch": [],
+    "tab": [],
+    "table": [],
+    "textarea": [],
+    "toc": [
+      "link",
+      "list"
+    ],
+    "utility-link": []
+  }
+}

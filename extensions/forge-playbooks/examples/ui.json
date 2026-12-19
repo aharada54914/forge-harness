@@ -1,0 +1,34 @@
+{
+  "platform":"web", "build":"example-42",
+  "components":["input-text","button"],
+  "reading":true, "boundaries":true,
+  "states":["error","retry","saved"],
+  "flow":{
+    "task":"save-draft", "role":"operator", "trace":"sample-flow", "build":"example-42",
+    "path":["list","edit","confirmation"], "order":true, "completed":true, "changesData":true, "readBack":true,
+    "states":[{"id":"error","passed":true},{"id":"retry","passed":true},{"id":"saved","passed":true}]
+  },
+  "web":{
+    "build":"example-42","trace":"sample-web",
+    "samples":[
+      {"kind":"reading","fg":"#141414","bg":"#ffffff","px":16,"linePx":28},
+      {"kind":"text","fg":"#ffffff","bg":"#003eba","px":16},
+      {"kind":"boundary","fg":"#666666","bg":"#ffffff"},
+      {"kind":"target","width":130,"height":48}
+    ]
+  },
+  "reviews":[
+    {"id":"body","passed":true,"build":"example-42","trace":"sample-review-1"},
+    {"id":"focus","passed":true,"build":"example-42","trace":"sample-review-2"},
+    {"id":"color","passed":true,"build":"example-42","trace":"sample-review-3"},
+    {"id":"fluid","passed":true,"build":"example-42","trace":"sample-review-4"},
+    {"id":"zoom","passed":true,"build":"example-42","trace":"sample-review-5"},
+    {"id":"spacing","passed":true,"build":"example-42","trace":"sample-review-6"},
+    {"id":"label","passed":true,"build":"example-42","trace":"sample-review-7"},
+    {"id":"error","passed":true,"build":"example-42","trace":"sample-review-8"},
+    {"id":"announce","passed":true,"build":"example-42","trace":"sample-review-9"},
+    {"id":"target","passed":true,"build":"example-42","trace":"sample-review-10"},
+    {"id":"priority","passed":true,"build":"example-42","trace":"sample-review-11"}
+  ],
+  "requiredDevices":[], "devices":[]
+}

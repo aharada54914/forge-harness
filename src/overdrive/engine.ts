@@ -19,6 +19,7 @@ import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { gateEvidence, cleanHead, inCheckCheckout, saveQualityReceipt, readQualityReceipt, requireIndependentEvaluations, saveReconcilePrepare } from '../ledger/quality-evidence.ts';
 import { modelFamily } from '../pure/model-family.ts';
+import { effectiveChecks } from '../ledger/adaptive-plan.ts';
 import { classifyRestack, evaluateTransition, recordPremiseCheck, validateExitPredicate, validateWorkflowRunShape, type TransitionOptions } from '../pure/transitions.ts';
 import { runIsolationPreflight } from '../security/hook-guard.ts';
 import { adrBlockers } from './adr-brief.ts';
@@ -368,7 +369,80 @@ function observedMerge(root: string, checkedSha: string, target: string) {
   return history.out.split('\n').map(line => line.split(' ')).find(([, , second]) => second === checkedSha)?.[0];
 }
 
-// Use the entire project unit suite when it does not declare a separate unit-test script.
+// Portable smoke tests are closed argv templates. Never evaluate a project-provided command line.
+function portableSmoke(command: string) {
+  if (command.length > 256 || command.includes('..') || /[\r\n]/.test(command)) return;
+  if (/^node --test(?: (?:[\w][\w.-]*\/)*[\w][\w.-]*\.(?:mjs|cjs|js|ts))?$/.test(command)) return 'node';
+  if (/^python3? -m unittest(?: discover -s tests| [\w]+(?:\.[\w]+)*)?$/.test(command)) return 'unittest';
+  if (/^python3? -m pytest(?: -q)?$/.test(command)) return 'pytest';
+}
+
+function mergeChecks(root: string, merged: string, verified: string, run: WorkflowRun) {
+  const invalid = (message: string): never => { throw new ForgeError('MERGE_CHECKS_UNAVAILABLE',2,message); };
+  const file = (sha: string, path: string) => {
+    const entry = git(root,['ls-tree',sha,'--',path]);
+    if (!entry.ok || (entry.out && !/^100(?:644|755) blob [a-f0-9]{40}\t/.test(entry.out))) {
+      return invalid('Invalid merged check input: ' + path);
+    }
+    return entry.out;
+  };
+  const npm = file(merged,'package.json');
+  if (!!npm !== !!file(verified,'package.json')) return invalid('Project type changed since verification.');
+  const checks: {name:string; command:string}[] = [];
+  let scripts: Record<string,unknown> = {};
+  if (npm) {
+    const manifest = git(root,['show',merged+':package.json']);
+    if (!manifest.ok) return invalid('Cannot read merged package.json');
+    scripts = JSON.parse(manifest.out).scripts ?? {};
+    checks.push(
+      {name:'typecheck', command:'npm run typecheck'},
+      {name:'unit-smoke', command:scripts['test:unit'] ? 'npm run test:unit' : scripts.test ? 'npm test' : 'node --test'},
+    );
+    if (!run.plan_revision_sha256) return checks;
+    const original = git(root,['show',verified+':package.json']);
+    if (!original.ok || jcsSha256(JSON.parse(original.out).scripts ?? {}) !== jcsSha256(scripts))
+      return invalid('Validation scripts changed since verification.');
+  }
+  const pred = run.exit_predicate;
+  if (!pred || !validateExitPredicate(pred).valid || pred.metric_target !== undefined ||
+      pred.check_commands.length > 8 || new Set(pred.check_commands).size !== pred.check_commands.length) {
+    return invalid('Expected one to eight distinct pinned validation commands.');
+  }
+  const path = 'changes/' + checkedId(run.change_id) + '/exit-predicate.json';
+  const source = file(verified,path);
+  if (!source || source !== file(merged,path)) return invalid('Missing or changed exit predicate.');
+  const declaration = execFileSync('git',['-C',root,'cat-file','blob',verified+':'+path],{timeout:10000,stdio:'pipe'});
+  if (sha256Hex(declaration) !== run.spec_baseline_sha256 ||
+      jcsSha256(JSON.parse(declaration.toString('utf8')).exit_predicate ?? null) !== jcsSha256(pred)) {
+    return invalid('Exit predicate differs from the verified baseline.');
+  }
+  const commands = effectiveChecks(root,run);
+  if (commands.length > 8) return invalid('Too many merge checks.');
+  for (const command of commands) {
+    if (checks.some(c => c.command === command)) continue;
+    const script = command === 'npm test' ? 'test' : /^npm run ([a-zA-Z0-9_][a-zA-Z0-9:_-]{0,79})$/.exec(command)?.[1];
+    if (npm && script && Object.hasOwn(scripts,script) && typeof scripts[script] === 'string' && scripts[script].trim()) {
+      checks.push({name:'project-smoke',command});
+    } else if (portableSmoke(command)) {
+      checks.push({name:'portable-smoke',command});
+    } else return invalid('Unsupported merge validation command.');
+  }
+  return checks;
+}
+
+export function portablePassCount(command: string, result: Pick<CmdResult,'stdout'|'stderr'|'truncated'>) {
+  if (result.truncated) return 0;
+  switch (portableSmoke(command)) {
+    case 'node': return Number(/^(?:#|ℹ) pass (\d+)\s*$/m.exec(result.stdout)?.[1]);
+    case 'pytest': return Number(/\b(\d+) passed\b/.exec(result.stdout.trim().split('\n').at(-1)!)?.[1]);
+    case 'unittest': {
+      const summary = /Ran (\d+) tests? in [^\n]+\s+OK(?: \(([^\n]*)\))?\s*$/.exec(result.stderr);
+      return Number(summary?.[1]) - Number(/skipped=(\d+)/.exec(summary?.[2] ?? '')?.[1] ?? 0);
+    }
+    default: return 0;
+  }
+}
+
 export async function reverifyMergedTree(root: string, run: WorkflowRun, merged: string) {
   if (!/^[a-f0-9]{40}$/.test(merged)) throw new ForgeError('INVALID_MERGED_SHA',2,'Expected a full merge commit SHA.');
   const tree = git(root,['rev-parse','--verify',merged+'^{tree}']);
@@ -377,16 +451,19 @@ export async function reverifyMergedTree(root: string, run: WorkflowRun, merged:
     throw new ForgeError('UNVERIFIED_MERGE',2,'Expected a two-parent merge commit.');
   }
   saveQualityReceipt(root,run,'merge-reverify',{status:'BLOCKED',exitCode:2,merged_sha:merged,merged_tree_sha:tree.out});
+  const expected = mergeChecks(root,merged,parents.out.split(' ')[2],run);
   const checks = await inCheckCheckout(root,merged,new Set(),async cwd => {
-    const scripts = JSON.parse(fs.readFileSync(auditLocal(cwd,'package.json'),'utf8')).scripts ?? {};
-    const smoke = scripts['test:unit'] ? ['npm','run','test:unit'] : scripts.test ? ['npm','test'] : ['node','--test'];
     const results = [];
-    for (const [name, argv] of [['typecheck',['npm','run','typecheck']], ['unit-smoke',smoke]] as const) {
-      const result = await runSandboxedCommand(argv,{cwd,readOnlyWorktree:true,requireOsSandbox:true,isolatedInputs:true});
-      if (result.exitCode || result.timedOut || /^(?:#|ℹ) tests 0\s*$/m.test(result.stdout)) {
+    for (const {name,command} of expected) {
+      const portable = name === 'portable-smoke';
+      const result = await runSandboxedCommand(command.split(' '),{cwd,readOnlyWorktree:true,requireOsSandbox:true,isolatedInputs:true,
+        ...((portable || name === 'project-smoke') && {timeoutMs:120000,denyLoopback:true})});
+      const passed = portable ? portablePassCount(command,result) : 0;
+      if (result.exitCode !== 0 || result.timedOut || /^(?:#|ℹ) tests 0\s*$/m.test(result.stdout) ||
+          (portable && (!Number.isSafeInteger(passed) || passed <= 0))) {
         throw new ForgeError('MERGE_REVERIFY_FAILED',1,name + ' failed on ' + merged + ': ' + scrubSecrets(result.stderr || result.stdout).slice(-1024));
       }
-      results.push({name,command:argv.join(' '),exit_code:0,output_sha256:jcsSha256([result.stdout,result.stderr])});
+      results.push({name,command,exit_code:0,output_sha256:jcsSha256([result.stdout,result.stderr]),...(portable && {passed})});
     }
     return results;
   });
@@ -422,10 +499,14 @@ export function verifyDeliveryTree(root: string, merged: string, target: string,
     if (!run) throw new ForgeError('GATE_EVIDENCE_REQUIRED',2,'merge-reverify');
     const receipt = readQualityReceipt(root,run,'merge-reverify');
     const checks = receipt.checks;
+    const expectedChecks = mergeChecks(root,merged,verified,run);
     if (receipt.merged_sha !== merged || receipt.merged_tree_sha !== mergedTree.out || receipt.exitCode !== 0 ||
-        !Array.isArray(checks) || checks.length !== 2 || checks[0]?.name !== 'typecheck' || checks[0].command !== 'npm run typecheck' ||
-        checks[1]?.name !== 'unit-smoke' || !['npm run test:unit','npm test','node --test'].includes(checks[1].command) ||
-        checks.some(row => row.exit_code !== 0 || !/^[a-f0-9]{64}$/.test(row.output_sha256))) {
+        !Array.isArray(checks) || checks.length !== expectedChecks.length || expectedChecks.some(({name,command},i) => {
+          const row = checks[i];
+          return row?.name !== name || row.command !== command || row.exit_code !== 0 ||
+            typeof row.output_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.output_sha256) ||
+            (name === 'portable-smoke' && (!Number.isSafeInteger(row.passed) || row.passed <= 0));
+        })) {
       throw new ForgeError('GATE_EVIDENCE_INVALID',2,'Merge smoke evidence does not match the delivered commit and tree.');
     }
     return sha256Hex(JSON.stringify(receipt)+'\n');

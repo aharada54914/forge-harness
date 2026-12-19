@@ -1,0 +1,3 @@
+node_modules/
+*.tgz
+.forge-pb/skills/*/write.lock

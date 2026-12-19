@@ -40,8 +40,8 @@ Drive every change through the `forge` CLI. Never edit `changes/*/state.json`,
 - `forge fuzz [--target all|NAME|FILE] [--runs N] [--save-corpus] [--replay-only]` — mutation/adversarial fuzzing with regression corpus.
 - `forge oracle run|readme|gaps` — model-based behavioral laws, executable README specs, and mutation gap proofs.
 - `forge ui-pbt [--url URL | --dashboard] [--emit-playwright FILE]` — Accessibility-Tree property-based UI exploration and shrinking.
-- `forge hillclimb --metric "<cmd>" --target lower|higher --candidates <file.json> [--min-runs 5]`
-- `forge ablate --target <skill-or-doc> --tasks <file.json> --arm-command "<cmd {arm} {task}>"`
+- `forge hillclimb --metric "<cmd>" [--min-runs 5]`
+- `forge ablate --target <skill-or-doc> [--check "<cmd>"]`
 - A gate counts only after planted-mutation calibration (every valid mutant KILLED).
 
 ## 4. Day 2+ and recovery
@@ -52,9 +52,9 @@ Drive every change through the `forge` CLI. Never edit `changes/*/state.json`,
 - Prose (AGENTS.md, SKILL.md, pitfalls) is never written by agents: human PR only.
 
 ## 5. Visibility
-- `forge dashboard start` — authenticated 127.0.0.1 DADS 7-view dashboard (read-only).
-- `forge dashboard html --parent <claude|codex|antigravity|copilot|local>` — static snapshot.
-- `forge dashboard verify-app <app>` — scaffolds `verify-<app>` Feature Map + `.mutations`.
+- `forge dashboard --serve` — authenticated 127.0.0.1 DADS 7-view dashboard (read-only).
+- `forge dashboard --export <file>` — static snapshot.
+- `forge verify-skill init <app>` — scaffolds `verify-<app>` Feature Map + `.mutations`.
 
 ## 6. Environment
 - `forge doctor [--isolation-preflight] [--hygiene] [--cloud]` before any autonomous run (checks isolation, pointer hygiene, ADR rules, and `forge.config.json` stack packs).

@@ -1,0 +1,40 @@
+{
+  "provider": "azure",
+  "phase": "postdeploy",
+  "architecture": {
+    "choice": "Azure Container Apps",
+    "rationale": "A synthetic batch notification workload needs burst capacity and two isolated failure domains.",
+    "failureDomains": 2,
+    "requiredDomains": 2
+  },
+  "cost": {
+    "currency": "JPY",
+    "monthlyBudget": 5000,
+    "items": [
+      {"name":"Synthetic compute units","monthlyQuantity": 400,"unitPrice": 10},
+      {"name":"Synthetic storage units","monthlyQuantity": 100,"unitPrice": 5}
+    ]
+  },
+  "objectives": {"availabilityPct":99.9,"minWindowMinutes":1440,"rtoMinutes":30,"rpoMinutes":5},
+  "preview": {
+    "complete": true,
+    "status": "Succeeded",
+    "changes": [{"resourceId":"/subscriptions/example/resourceGroups/demo/providers/Microsoft.App/containerApps/worker","changeType":"Modify"}]
+  },
+  "target": {
+    "artifactSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "environment":"test",
+    "executionId":"synthetic-1"
+  },
+  "observation": {
+    "artifactSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "environment":"test",
+    "executionId":"synthetic-1",
+    "applyState":"succeeded",
+    "windowMinutes":1440,
+    "downtimeMinutes":1,
+    "rtoMinutes":25,
+    "rpoMinutes":2,
+    "probes":{"allowStatus":201,"denyStatus":403,"deniedWrites":0,"readBackMatches":true,"alertFired":true}
+  }
+}

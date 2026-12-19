@@ -1,0 +1,35 @@
+{
+  "baseline":{"method":"POST","path":"/jobs","responseFields":{"id":"string"}},
+  "operation":{
+    "method":"POST","path":"/jobs","responseFields":{"id":"string","queued":"boolean"},
+    "allowedRoles":["engineer"],"external":true,
+    "transitions":[["new","pending"],["pending","complete"]]
+  },
+  "cases":[
+    {"id":"lost-response","role":"engineer","status":202,"from":"new","to":"complete","effects":1},
+    {"id":"not-received","role":"engineer","status":202,"from":"new","to":"complete","effects":1},
+    {"id":"forbidden","role":"viewer","status":403,"from":"new","to":"new","effects":0}
+  ],
+  "observations":[
+    {
+      "id":"lost-response","role":"engineer","status":202,"body":{"id":"j1","queued":true},
+      "states":["new","pending","complete"],"writes":2,"effects":1,
+      "events":[
+        {"kind":"send","result":"unknown","key":"j1","payload":"digest-a"},
+        {"kind":"lookup","result":"committed","key":"j1","payload":"digest-a"}
+      ]
+    },
+    {
+      "id":"not-received","role":"engineer","status":202,"body":{"id":"j2","queued":true},
+      "states":["new","pending","complete"],"writes":2,"effects":1,
+      "events":[
+        {"kind":"send","result":"unknown","key":"j2","payload":"digest-b"},
+        {"kind":"lookup","result":"absent","key":"j2","payload":"digest-b"},
+        {"kind":"send","result":"committed","key":"j2","payload":"digest-b"}
+      ]
+    },
+    {
+      "id":"forbidden","role":"viewer","status":403,"states":["new"],"writes":0,"effects":0,"events":[]
+    }
+  ]
+}

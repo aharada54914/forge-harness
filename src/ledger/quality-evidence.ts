@@ -8,6 +8,7 @@ import { cmpCodeUnit, git, gitHead, readYamlFile, scrubSecrets, sha256File, writ
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { requiredGateReceipts } from '../pure/transitions.ts';
 import { withVerificationMetadata, computeDependencyDigest, excludedWorktreeInput, toPosix, inputSymlinkTarget, computeWorktreeStateDigest } from './worktree-digest.ts';
+import { activePlan, effectiveChecks } from './adaptive-plan.ts';
 import { verifiedCalibration } from './gate-calibration.ts';
 import { modelFamily } from '../pure/model-family.ts';
 
@@ -28,6 +29,10 @@ export function reviewInputs(root: string, run: WorkflowRun, phase: string) {
   const request = local(root, dir + '/change.yaml');
   const data = readYamlFile(request) as {living_spec_refs: {path: string; baseline_sha256: string}[]};
   const files = new Set([request, local(root, dir + '/exit-predicate.json')]);
+  if (run.plan_revision_sha256) {
+    activePlan(root,run);
+    files.add(local(root,dir+'/evidence/plans/'+run.plan_revision_sha256+'.json'));
+  }
   for (const ref of data.living_spec_refs) {
     const file = local(root, ref.path);
     if (sha256File(file) !== ref.baseline_sha256) blocked('SPEC_DRIFT', ref.path);
@@ -251,6 +256,7 @@ export function cleanHead(root: string) {
 export function saveQualityReceipt(root: string, run: WorkflowRun | undefined, name: string, fields: Fields) {
   const body = {...fields, source_command:name.startsWith('eval-') ? 'eval' : name,
     ...(run && {change_id:run.change_id,run_id:run.run_id}),
+    ...(run?.plan_revision_sha256 && {plan_revision_sha256:run.plan_revision_sha256}),
     ...(run?.spec_baseline_sha256 && {spec_baseline_sha256:run.spec_baseline_sha256})};
   const receipt = {...body, evidence_sha256:jcsSha256(body)};
   const dir = run ? join(root,'changes',run.change_id,'evidence') : join(root,'.forge/evidence');
@@ -266,7 +272,7 @@ export function readQualityReceipt(root: string, run: WorkflowRun, name: string)
   const value = JSON.parse(readFileSync(local(root,file),'utf8')) as Fields;
   const {evidence_sha256,...body} = value;
   if (evidence_sha256 !== jcsSha256(body) || body.change_id !== run.change_id || body.run_id !== run.run_id ||
-      body.status !== 'PASS' || body.spec_baseline_sha256 !== run.spec_baseline_sha256 ||
+      body.plan_revision_sha256 !== run.plan_revision_sha256 || body.status !== 'PASS' || body.spec_baseline_sha256 !== run.spec_baseline_sha256 ||
       body.source_command !== (name.startsWith('eval-') ? 'eval' : name)) blocked('GATE_EVIDENCE_INVALID',name);
   return value;
 }
@@ -305,7 +311,7 @@ export function gateEvidence(root: string, run: WorkflowRun, to: WorkflowState) 
     if (receipt.head_sha !== head || receipt.worktree_digest !== digest) blocked('STALE_GATE_EVIDENCE',name);
     if (name === 'verify') {
       cleanHead(root);
-      const commands = run.exit_predicate?.check_commands ?? [];
+      const commands = effectiveChecks(root,run);
       const calibration = verifiedCalibration(root,resolve(import.meta.dirname,'../..'),commands);
       const rows = receipt.checks;
       if (!calibration || receipt.gate_calibration_verified !== true || calibration.hash !== receipt.gate_calibration_sha256 ||
