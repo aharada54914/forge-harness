@@ -1,0 +1,30 @@
+{
+  "engine":"postgresql",
+  "version":"17.2",
+  "observedEngine":"postgresql",
+  "observedVersion":"17.2",
+  "selection":{
+    "requires":["foreign-keys","transactions"],
+    "candidates":[
+      {"engine":"postgresql","capabilities":["foreign-keys","transactions"]},
+      {"engine":"object-store-only","capabilities":["blob-storage"]}
+    ],
+    "rationale":"複合キーでテナント境界を維持し、親子を同時に更新する。"
+  },
+  "model":{
+    "entities":[
+      {"name":"meeting","owner":"operations","columns":{"org":"uuid","id":"uuid"},"primary":["org","id"],"unique":[]},
+      {"name":"note","owner":"operations","columns":{"org":"uuid","meeting_id":"uuid","seq":"int"},"primary":["org","meeting_id","seq"],"unique":[]}
+    ],
+    "relations":[{"child":"note","columns":["org","meeting_id"],"parent":"meeting","references":["org","id"],"childrenPerParent":"many"}]
+  },
+  "integrity":{"orphans":0,"duplicates":0,"concurrentAttempts":2,"accepted":1,"persisted":1,"forbiddenWrites":0},
+  "migration":{
+    "stage":"backfill","state":"complete","legacyClients":1,"destructive":false,"legacyRoundTrip":true,
+    "lockMs":18,"lockBudgetMs":50,"beforeRows":800,"afterRows":800,"resumeVerified":true,
+    "beforeDigest":"2439e83408255e73c0375c6470b375b4e3fb17c210ed80f5f955cf34ce30c19b",
+    "afterDigest":"2439e83408255e73c0375c6470b375b4e3fb17c210ed80f5f955cf34ce30c19b"
+  },
+  "performance":[{"id":"meeting-notes","plan":"Index Scan using note_pkey","rows":800,"minRows":800,"minSamples":20,
+    "p95BudgetMs":15,"samplesMs":[3,5,4,4,8,7,4,5,6,3,5,4,6,11,9,4,6,7,13,41]}]
+}

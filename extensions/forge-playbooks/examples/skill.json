@@ -1,0 +1,146 @@
+{
+  "schema": "forge-pb/skill/v1",
+  "app": "minutes",
+  "scenarios": [
+    {
+      "id": "partial",
+      "feature": "save-minutes",
+      "requirement": "minutes.partial",
+      "source": [
+        "src/export/**"
+      ],
+      "role": "recorder",
+      "preconditions": [
+        "合成会議データ、確認済み第1版、専用テスト保存領域"
+      ],
+      "steps": [
+        {
+          "action": "exercise.partial",
+          "fixture": "summary-timeout"
+        }
+      ],
+      "assertions": [
+        {
+          "probe": "audio-retained",
+          "op": "eq",
+          "value": true
+        }
+      ],
+      "forbidden": [
+        "delete-audio"
+      ],
+      "driver": "driver.partial",
+      "cleanup": "cleanup-owned-records",
+      "evidence": [
+        "redacted-events",
+        "state-digest"
+      ],
+      "negativeControl": "premature-delete"
+    },
+    {
+      "id": "revision",
+      "feature": "save-minutes",
+      "requirement": "minutes.revision",
+      "source": [
+        "src/export/**"
+      ],
+      "role": "recorder",
+      "preconditions": [
+        "合成会議データ、確認済み第1版、専用テスト保存領域"
+      ],
+      "steps": [
+        {
+          "action": "exercise.revision",
+          "fixture": "new-revision"
+        }
+      ],
+      "assertions": [
+        {
+          "probe": "stale-ack-accepted",
+          "op": "eq",
+          "value": false
+        }
+      ],
+      "forbidden": [
+        "delete-audio"
+      ],
+      "driver": "driver.revision",
+      "cleanup": "cleanup-owned-records",
+      "evidence": [
+        "redacted-events",
+        "state-digest"
+      ],
+      "negativeControl": "ignore-revision"
+    },
+    {
+      "id": "recover",
+      "feature": "save-minutes",
+      "requirement": "minutes.recover",
+      "source": [
+        "screens/**"
+      ],
+      "role": "recorder",
+      "preconditions": [
+        "合成会議データ、確認済み第1版、専用テスト保存領域"
+      ],
+      "steps": [
+        {
+          "action": "exercise.recover",
+          "fixture": "summary-timeout"
+        }
+      ],
+      "assertions": [
+        {
+          "probe": "retry-visible",
+          "op": "eq",
+          "value": true
+        }
+      ],
+      "forbidden": [
+        "delete-audio"
+      ],
+      "driver": "driver.recover",
+      "cleanup": "cleanup-owned-records",
+      "evidence": [
+        "redacted-events",
+        "state-digest"
+      ],
+      "negativeControl": "hide-retry"
+    },
+    {
+      "id": "replay",
+      "feature": "save-minutes",
+      "requirement": "minutes.replay",
+      "source": [
+        "src/export/**"
+      ],
+      "role": "recorder",
+      "preconditions": [
+        "合成会議データ、確認済み第1版、専用テスト保存領域"
+      ],
+      "steps": [
+        {
+          "action": "exercise.replay",
+          "fixture": "resume-after-save"
+        }
+      ],
+      "assertions": [
+        {
+          "probe": "exports",
+          "op": "eq",
+          "value": 1
+        }
+      ],
+      "forbidden": [
+        "duplicate-export"
+      ],
+      "driver": "driver.replay",
+      "cleanup": "cleanup-owned-records",
+      "evidence": [
+        "redacted-events",
+        "state-digest"
+      ],
+      "negativeControl": "duplicate-export"
+    }
+  ]
+}

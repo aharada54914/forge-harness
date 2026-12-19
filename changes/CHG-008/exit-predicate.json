@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Add adaptive playbook checks, CLI alignment, project verification and portable merge revalidation",
+    "check_commands": [
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}

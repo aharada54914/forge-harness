@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "forge-pb/skill/v1"
+    },
+    "app": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+    },
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "feature": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "requirement": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "source": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_./* -]{0,199}$",
+              "not": {
+                "pattern": "(^|/)\\.\\.(/|$)|//"
+              }
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "preconditions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 450
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+                },
+                "fixture": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+                }
+              },
+              "required": [
+                "action",
+                "fixture"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "probe": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+                },
+                "op": {
+                  "enum": [
+                    "eq",
+                    "gte",
+                    "lte"
+                  ]
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "integer",
+                    "boolean"
+                  ]
+                }
+              },
+              "required": [
+                "probe",
+                "op",
+                "value"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "forbidden": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "driver": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "cleanup": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "negativeControl": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9.-]{0,79}$"
+          }
+        },
+        "required": [
+          "id",
+          "feature",
+          "requirement",
+          "source",
+          "role",
+          "preconditions",
+          "steps",
+          "assertions",
+          "forbidden",
+          "driver",
+          "cleanup",
+          "evidence",
+          "negativeControl"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema",
+    "app",
+    "scenarios"
+  ]
+}

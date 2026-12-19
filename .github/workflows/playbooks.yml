@@ -1,0 +1,33 @@
+name: Forge Playbooks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Package, CLI and HTTP browser smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - working-directory: extensions/forge-playbooks
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          node qa/harness.mjs ../..
+          CHROME_BIN="$(command -v google-chrome)" node qa/live.mjs
+          pack=$(npm pack --silent)
+          scratch=$(mktemp -d)
+          npm install --prefix "$scratch" --ignore-scripts --no-audit --no-fund "$PWD/$pack"
+          cd "$scratch"
+          node_modules/.bin/forge-pb demo > demo.json
+          node -e "require('node:assert/strict').equal(require('./demo.json').status, 'PASS')"
