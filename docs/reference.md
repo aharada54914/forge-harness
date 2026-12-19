@@ -9,6 +9,8 @@
 
 [導入と使い方](../extensions/forge-playbooks/README.md) · [入力例と処理の順序](../extensions/forge-playbooks/qa/harness.mjs)
 
+次の各コマンドは対象プロジェクトのルートで実行します。`CHG-001`は`forge plan`が返した変更IDに、目標は登録した文面に置き換えてください。入力用のJSONはそれぞれの実行前に用意し、ローカルに導入した`forge-pb`は`npm exec -- forge-pb`と読み替えます。
+
 従来の`forge verify-skill init orders`はWebの起動確認用ひな形を作ります。プロジェクトに合わせて先に下書きを保存しておき、`--project`を付けると、Forgeがその最新版を参照する入口を`.agents`と`.claude`に作ります。既存の異なるファイルは上書きしません。
 
 ```sh

@@ -20,8 +20,17 @@ npm run demo
 
 ```sh
 node qa/harness.mjs ../..
+```
+
+### ブラウザとHTTP API、SQLiteの連携試験
+
+リポジトリの`extensions/forge-playbooks`で`npm ci --ignore-scripts`を済ませ、`CHROME_BIN`にChromeまたはChromiumの実行ファイルのパスを指定して`node qa/live.mjs`を実行します。ローカルのHTTPサーバーと一時的なSQLiteファイルを使い、権限別の保存、8件の同時再送、列追加と再起動後の読み戻し、応答消失時の結果照会を検証します。
+
+```sh
 CHROME_BIN="$(command -v google-chrome)" node qa/live.mjs
 ```
+
+`app`が`PASS`、`ui`が`BLOCKED`、`device`が`false`なら想定どおりです。画面幅390ピクセルのブラウザではスマートフォン実機と人によるレビューの証拠を用意できないため、判定保留が期待値になります。実際にAzureやAWSへ配備する試験は含みません。
 
 ## 別のプロジェクトへの導入
 
@@ -81,6 +90,8 @@ npm exec -- forge-pb skill refresh --app orders --path api/orders.ts --write
 ## Forge Harnessとの連携
 
 [入力例と処理の順序](qa/harness.mjs)
+
+次の各コマンドは対象プロジェクトのルートで実行します。`CHG-001`は`forge plan`が返した変更IDに、目標は登録した文面に置き換えてください。入力用のJSONはそれぞれの実行前に用意し、ローカルに導入した`forge-pb`は`npm exec -- forge-pb`と読み替えます。
 
 従来の`forge verify-skill init orders`はWebの起動確認用ひな形を作ります。プロジェクトに合わせて先に下書きを保存しておき、`--project`を付けると、Forgeがその最新版を参照する入口を`.agents`と`.claude`に作ります。既存の異なるファイルは上書きしません。
 

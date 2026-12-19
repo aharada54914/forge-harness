@@ -5,16 +5,19 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   verify:
     name: Package, CLI and HTTP browser smoke
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.3"
           package-manager-cache: false
@@ -27,7 +30,9 @@ jobs:
           CHROME_BIN="$(command -v google-chrome)" node qa/live.mjs
           pack=$(npm pack --silent)
           scratch=$(mktemp -d)
-          npm install --prefix "$scratch" --ignore-scripts --no-audit --no-fund "$PWD/$pack"
+          tar -xzf "$pack" -C "$scratch" --strip-components=1
+          cp package-lock.json "$scratch/"
           cd "$scratch"
-          node_modules/.bin/forge-pb demo > demo.json
+          npm ci --omit=dev --ignore-scripts --offline --no-audit --no-fund
+          ./bin/forge-pb.mjs demo > demo.json
           node -e "require('node:assert/strict').equal(require('./demo.json').status, 'PASS')"
