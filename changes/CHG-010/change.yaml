@@ -1,0 +1,23 @@
+title: Exclude saved evidence from project skill signals
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-010/exit-predicate.json
+    baseline_sha256: "97fe1daf9dc715550e5f038c4771f02f7da396ce1b091e3201443c939bc44128"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-010
+execution_mode: overdrive
+change_kind: feature
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-010/decisions.tsv
