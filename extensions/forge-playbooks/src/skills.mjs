@@ -67,6 +67,8 @@ export function inspect(root) {
           if(entries>entriesLimit) break
         } else if(item.isFile()){
           if(/^(?:\.github\/workflows\/.*\.ya?ml|\.gitlab-ci\.yml)$/i.test(path)){ci=true;continue}
+          // Saved observations such as evidence/route.json describe a run, not an API.
+          if(/(?:^|\/)evidence\/.*\.(?:jsonl?|txt|log)$/i.test(path)){ignored++;continue}
           if(!source.test(path)){ignored++;continue}
           paths.push(path)
           if(testFile.test(path))tests.add(path)

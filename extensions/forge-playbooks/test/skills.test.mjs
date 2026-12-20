@@ -111,3 +111,11 @@ test('a declared package CLI generates a command-line probe without invoking a s
   assert.equal(skill.scenarios[0].id,'job.usage')
   assert.doesNotMatch(JSON.stringify(skill),/not-a-command/)
 })
+
+test('saved probe reports cannot invent API coverage or become test sources',t=>{
+  const root=fixture(t,{'db/schema.sql':'','evidence/route.json':'{}','evidence/api-tests.txt':'ok','reports/evidence/api.json':'{}'})
+  assert.deepEqual(inspect(root).surfaces,['sql'])
+  assert.deepEqual(draft(root,'booking').skill.scenarios[0].source,['db/schema.sql'])
+  const real=fixture(t,{'evidence/api/report.ts':'','api/route.json':'{}','openapi.json':'{}'})
+  assert.deepEqual(inspect(real).signals.api,['api/route.json','evidence/api/report.ts','openapi.json'])
+})

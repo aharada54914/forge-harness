@@ -7,7 +7,7 @@
     {
       "name": "forge-playbooks",
       "source": "./extensions/forge-playbooks",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "Engineering playbooks and adaptive verification planning for Forge Harness"
     }
   ],

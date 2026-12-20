@@ -1,4 +1,4 @@
-# Forge Playbooks 0.1.0
+# Forge Playbooks 0.1.1
 
 Forge PlaybooksはForge Harnessと組み合わせて使える独立した開発支援プラグインです。クラウド、データ、アプリ、UI、リリースの5分野から今回確認する範囲を選び、プロジェクトごとの検証手順を作れます。pstack本体を改変する必要はありません。
 
@@ -42,7 +42,7 @@ npm pack
 
 ```sh
 cd /path/to/orders
-npm install --save-dev --ignore-scripts /path/to/forge-playbooks-0.1.0.tgz
+npm install --save-dev --ignore-scripts /path/to/forge-playbooks-0.1.1.tgz
 npm exec -- forge-pb inspect
 ```
 

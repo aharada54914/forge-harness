@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Exclude saved evidence from project skill signals",
+    "check_commands": [
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}
