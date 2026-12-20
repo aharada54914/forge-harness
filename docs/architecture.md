@@ -249,7 +249,7 @@ AWS CDK / Azure Bicep の変更は、CI の 4 段階（`synth` → `attest` → 
 自律エージェントが高速に動くほど、人間レビューアーの判断力がボトルネックになります。Forge Harness は「止めなくてよい確認」と「必ず人間が判断すべき決定」を切り分け、レビュー待ちの渋滞を防ぎます。
 
 ```mermaid
-flowchart LR
+flowchart TD
     amb["仕様の曖昧さを発見"]
     rev{"取り返しがつく判断か"}
     adr["forge adr record --provisional (assumptions.yaml に仮決定を記録し続行)"]
@@ -277,7 +277,7 @@ flowchart LR
 Claude Code・OpenAI Codex・GitHub Copilot・Google Antigravity の 4 つは、設定ファイルの場所もツール名もフックの拒否プロトコルも異なります。これを実行時に毎回変換すると遅くなり、変換バグも入り込みます。Forge Harness は `forge-manifest.json` を正本（基準となる定義ファイル）として、`forge manifest sync` の実行時に 4 ホスト分の設定ファイルへツール名や役割を直接書き出します。
 
 ```mermaid
-flowchart LR
+flowchart TD
     manifest["forge-manifest.json と役割・スキル定義 (正本)"]
     sync["forge manifest sync (設定ファイルの生成時にツール名を書き込み)"]
     claude[".claude/ (Claude Code)"]

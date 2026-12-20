@@ -1,0 +1,23 @@
+title: Restore GitHub Mermaid previews and validate all documented diagrams
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-009/exit-predicate.json
+    baseline_sha256: a019429537d0c921b1d14357a3a65c1712f52686f453d4cb92625ebfc1e95a8b
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-009
+execution_mode: overdrive
+change_kind: feature
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-009/decisions.tsv

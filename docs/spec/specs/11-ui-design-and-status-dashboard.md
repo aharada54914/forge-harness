@@ -13,7 +13,7 @@
 UI を持つ Web / デスクトップアプリ案件では、UI 設計を後付けや別ワークフローにせず、Day 1 構築・Day 2+ 仕様改訂の標準パイプラインへ以下のように直接組み込む（UI を持たない API / CLI / SQL-only / Infra-only 案件では自動スキップし、ノイズを出さない）。
 
 ```mermaid
-flowchart LR
+flowchart TD
     DDD["1. DDD: domain.yaml (ユーザーフロー・画面一覧・用語)"]
     DS["2. Design Token Contract (design-system/: W3C DTCG + 公式DADSプリセット可)"]
     MOCK["3. 使い捨てHTMLモックアップ (4状態 + レスポンシブ + Egress Consent)"]

@@ -104,7 +104,7 @@ Forge Harness v6.0 は、先行事例 `cursor/plugins/pstack`（Lauren Tan / `@p
 ## 5. Day 1 構築 → Day 2+ 継続進化の連続ライフサイクル
 
 ```mermaid
-flowchart LR
+flowchart TD
     D1["Day 1: 初期構築 (DDD -> UI -> SQL -> Cloud -> App)"]
     LIVE["OPERATING: Living System Spec (コア4層 + UI Design System)"]
     DRIFT["4層継続ドリフト監視 (Spec / Domain / SQL / Cloud)"]

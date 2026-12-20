@@ -92,7 +92,7 @@ AI エージェントが大量の PR を高速に生成できるようになる�
 Forge Harness v6.0 は、この 2 つの問題を次のループで解決します。
 
 ```mermaid
-flowchart LR
+flowchart TD
     yaml["domain/domain.yaml (業務状態の正本)"]
     sc["forge domain statechart (AG EF Terminal 到達性検証)"]
     cg["forge domain codegen (純粋 Reducer と判別共用体を生成)"]
@@ -105,9 +105,9 @@ flowchart LR
     ab --> adr --> wip --> brief
 ```
 
-左側から順に見てください。まず `domain/domain.yaml` に業務の状態と遷移を書き、`forge domain statechart` で `AG EF Terminal` を検査します。途中離脱を含むどの到達可能状態からでも、少なくとも 1 つの終了状態へ進む経路が残っているかを調べます。終了状態に進めない行き止まりを検出できますが、無限ループに入らないことまでは保証しません。次に `forge domain codegen` で副作用のない純粋関数（Reducer）を生成し、`forge domain audit-boundary` が TypeScript の構文木（AST）を走査して、純粋領域への DB・HTTP 呼び出しの混入や、定義ファイルにない勝手な状態変更を弾きます。
+まず `domain/domain.yaml` に業務の状態と遷移を書き、`forge domain statechart` で `AG EF Terminal` を検査します。途中離脱を含むどの到達可能状態からでも、少なくとも 1 つの終了状態へ進む経路が残っているかを調べます。終了状態に進めない行き止まりを検出できますが、無限ループに入らないことまでは保証しません。次に `forge domain codegen` で副作用のない純粋関数（Reducer）を生成し、`forge domain audit-boundary` が TypeScript の構文木（AST）を走査して、純粋領域への DB・HTTP 呼び出しの混入や、定義ファイルにない勝手な状態変更を弾きます。
 
-右側は人間の認知負荷を守る仕組みです。仕様に曖昧な点が見つかっても、取り返しがつく判断なら `assumptions.yaml`（Mini-ADR）に仮決定と代替案を記録して実装を止めずに進め、取り返しがつかない判断（データ削除や課金仕様など）だけを人間へ止めます。また、`forge-manifest.json` の `execution.maxReviewWip` で未レビューの PR 数を制限してレビュー待ちの渋滞を防ぎ、最後に `forge brief` が変更の意図・影響範囲・仮決定一覧を 1 ページにまとめた PR ガイドを出力します。
+仕様に曖昧な点が見つかっても、取り返しがつく判断なら `assumptions.yaml`（Mini-ADR）に仮決定と代替案を記録して実装を止めずに進め、取り返しがつかない判断（データ削除や課金仕様など）だけを人間へ止めます。また、`forge-manifest.json` の `execution.maxReviewWip` で未レビューの PR 数を制限してレビュー待ちの渋滞を防ぎ、最後に `forge brief` が変更の意図・影響範囲・仮決定一覧を 1 ページにまとめた PR ガイドを出力します。
 
 <a id="quickstart"></a>
 
@@ -194,34 +194,44 @@ forge dashboard --serve
 
 Overdrive は「取り返しがつく作業は自動で進め、取り返しがつかない境界や同じ失敗の繰り返しだけで止める」状態機械です。
 
+### 通常の変更と緊急修正
+
 ```mermaid
-stateDiagram-v2
-    [*] --> INIT
+flowchart TD
     INIT --> SCOPING
-    SCOPING --> SPEC_EVALUATING
-    SPEC_EVALUATING --> SPEC_APPROVED : "仕様レビュー合格"
-    SCOPING --> SPEC_APPROVED : "tier-0 (低リスクは省略)"
+    SCOPING -->|tier-1 / tier-2| SPEC_EVALUATING
+    SCOPING -->|tier-0| SPEC_APPROVED
+    SPEC_EVALUATING -->|仕様レビュー合格| SPEC_APPROVED
     SPEC_APPROVED --> IMPLEMENTING
     IMPLEMENTING --> SELF_CHECKING
-    SELF_CHECKING --> EVALUATING : "verify 合格"
-    SELF_CHECKING --> READY_TO_SHIP : "tier-0"
-    EVALUATING --> READY_TO_SHIP : "ゲート評価と再現検証が合格"
-    READY_TO_SHIP --> DELIVERED : "人の承認とマージ確認"
-    DELIVERED --> [*]
-
-    INIT --> HOTFIX_EXPEDITED : "緊急 hotfix (tier-2)"
+    SELF_CHECKING -->|検証合格| EVALUATING
+    SELF_CHECKING -->|tier-0 合格| READY_TO_SHIP
+    EVALUATING -->|独立評価合格| READY_TO_SHIP
+    READY_TO_SHIP -->|マージ確認| DELIVERED
+    INIT -->|緊急修正| HOTFIX_EXPEDITED
     HOTFIX_EXPEDITED --> RECONCILING
-    RECONCILING --> RECONCILED : "事後検証の完了"
-    RECONCILED --> [*]
-
-    SELF_CHECKING --> BLOCKED : "PREMISE_ATTACK_REQUIRED (同一ゲート2回失敗)"
-    IMPLEMENTING --> BLOCKED : "IRREVERSIBLE_BOUNDARY_PAUSE (不可逆な操作)"
-    BLOCKED --> SCOPING : "仕様承認前に解除"
-    BLOCKED --> SELF_CHECKING : "unblock と再検証"
-    BLOCKED --> RECONCILING : "hotfix の再検証"
+    RECONCILING -->|事後検証完了| RECONCILED
 ```
 
-図の上から下へ流れるのが通常の開発ルートです。`INIT` から `EVALUATING` までのうち、可逆なテスト実行やコード修正は自律的に進みます。一方、共有ブランチへのマージや本番クラウド適用などの不可逆な操作（`IRREVERSIBLE_BOUNDARY_PAUSE`）、または同じゲートで 2 回続けて失敗したとき（`PREMISE_ATTACK_REQUIRED`）は `BLOCKED` に入って停止します。図に載せていない状態として、外部への副作用が起きたか判定できない `UNKNOWN` と、修復不能な失敗の `FAILED` を含め、全 15 状態で管理します。[全 15 状態の遷移表](src/pure/transitions.ts)
+### 停止・結果不明・失敗からの復帰
+
+```mermaid
+flowchart TD
+    BLOCKED -->|仕様承認前| SCOPING
+    BLOCKED -->|通常の再検証| SELF_CHECKING
+    BLOCKED -->|緊急修正の再検証| RECONCILING
+    UNKNOWN -->|通常の結果確認| SELF_CHECKING
+    UNKNOWN -->|緊急修正の結果確認| RECONCILING
+    FAILED -->|再起票| SCOPING
+```
+
+| 状態 | 条件 | 再開方法 |
+| --- | --- | --- |
+| `BLOCKED` | 同一ゲートで 2 回失敗（`PREMISE_ATTACK_REQUIRED`）、不可逆な操作（`IRREVERSIBLE_BOUNDARY_PAUSE`）など | 前提を確認し、`forge unblock --reverify` |
+| `UNKNOWN` | 外部への副作用が未確定 | 対象環境で結果を照会 |
+| `FAILED` | 回復不能な失敗 | 原因を修正して再起票 |
+
+[全 15 状態の遷移表](src/pure/transitions.ts)
 
 ### 同じゲートで 2 回失敗したときの解除手順
 

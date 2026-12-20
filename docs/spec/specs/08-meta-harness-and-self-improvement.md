@@ -79,26 +79,52 @@ Self-Improvement (Meta-Harness) Context は、**「ハーネス自身と導入�
 
 `forge retro` 等で起案されたハーネス／ワークフロー改善案（`docs/workflow-improvements/WFI-NNN.yaml`、[improvement-proposal.schema.json](../schemas/improvement-proposal.schema.json) 準拠）は、人間の承認前に **独立 2 サイクルの監査** を通過しなければならない（`MUST`）。
 
+**監査**
+
 ```mermaid
-stateDiagram-v2
-    [*] --> Draft_NotStarted: 2回再発根拠で起案 (status=Draft, audit_status=Not-Started, audit_attempt=0)
-    Draft_NotStarted --> Draft_Cycle1: wfi-auditor-a 起動 (audit_attempt += 1 で 1..3, audit_status=Cycle-1-In-Progress, 本文Hash記録)
-    Draft_Cycle1 --> Draft_NotStarted: NEEDS_REVISION かつ audit_attempt in 1..2 (Draft 差し戻し)
-    Draft_Cycle1 --> Draft_HumanBlocked: NEEDS_REVISION かつ audit_attempt == 3、または任意試行の BLOCKED (終端 Human-Blocked)
-    Draft_Cycle1 --> Draft_Cycle2: PASS かつ fail_count == 0 (Cycle-2-In-Progress, 同一 audit_attempt)
-    Draft_Cycle2 --> Draft_NotStarted: NEEDS_REVISION かつ audit_attempt in 1..2 (Draft 差し戻し)
-    Draft_Cycle2 --> Draft_HumanBlocked: NEEDS_REVISION かつ audit_attempt == 3、または任意試行の BLOCKED (終端 Human-Blocked)
-    Draft_Cycle2 --> Draft_HumanPending: Cycle 2 PASS (audit_attempt in 1..3, cycle2_audit.verdict=PASS 記録, audit_status=Human-Pending)
-    Draft_HumanBlocked --> Draft_NotStarted: 人間介入 + 署名付き audit_attempt=0 リセット
-    Draft_HumanPending --> Approved: 人間承認 (approval.mechanism=human-pr, CODEOWNERS / 署名)
-    Draft_HumanPending --> Approved: overdrive 決定論ファストトラック (mechanism=overdrive-deterministic-gate, tier-1 + mutation_proof_sha256 再現成功)
-    Draft_HumanPending --> Rejected: 人間却下 (rejection_reason + rejected-decisions)
-    Approved --> Applied: 改修適用・マージ
-    Applied --> Verified: 次回 retro で実測目標達成 (followup記録)
-    Applied --> Rejected: 効果未達・悪化 (rollback_plan提示)
-    Verified --> [*]
-    Rejected --> [*]
+flowchart TD
+    startNode((起案)) --> Draft_NotStarted
+    Draft_NotStarted --> Draft_Cycle1
+    Draft_Cycle1 --> Draft_NotStarted
+    Draft_Cycle1 --> Draft_HumanBlocked
+    Draft_Cycle1 --> Draft_Cycle2
+    Draft_Cycle2 --> Draft_NotStarted
+    Draft_Cycle2 --> Draft_HumanBlocked
+    Draft_Cycle2 --> Draft_HumanPending
+    Draft_HumanBlocked --> Draft_NotStarted
 ```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| 起案 | `Draft_NotStarted` | 2回再発根拠で起案 (status=Draft, audit_status=Not-Started, audit_attempt=0) |
+| `Draft_NotStarted` | `Draft_Cycle1` | wfi-auditor-a 起動 (audit_attempt += 1 で 1..3, audit_status=Cycle-1-In-Progress, 本文Hash記録) |
+| `Draft_Cycle1` | `Draft_NotStarted` | NEEDS_REVISION かつ audit_attempt in 1..2 (Draft 差し戻し) |
+| `Draft_Cycle1` | `Draft_HumanBlocked` | NEEDS_REVISION かつ audit_attempt == 3、または任意試行の BLOCKED (終端 Human-Blocked) |
+| `Draft_Cycle1` | `Draft_Cycle2` | PASS かつ fail_count == 0 (Cycle-2-In-Progress, 同一 audit_attempt) |
+| `Draft_Cycle2` | `Draft_NotStarted` | NEEDS_REVISION かつ audit_attempt in 1..2 (Draft 差し戻し) |
+| `Draft_Cycle2` | `Draft_HumanBlocked` | NEEDS_REVISION かつ audit_attempt == 3、または任意試行の BLOCKED (終端 Human-Blocked) |
+| `Draft_Cycle2` | `Draft_HumanPending` | Cycle 2 PASS (audit_attempt in 1..3, cycle2_audit.verdict=PASS 記録, audit_status=Human-Pending) |
+| `Draft_HumanBlocked` | `Draft_NotStarted` | 人間介入 + 署名付き audit_attempt=0 リセット |
+
+**承認と効果の確認**
+
+```mermaid
+flowchart TD
+    Draft_HumanPending -->|承認| Approved
+    Draft_HumanPending --> Rejected
+    Approved --> Applied
+    Applied --> Verified
+    Applied --> Rejected
+```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `Draft_HumanPending` | `Approved` | 人間承認 (approval.mechanism=human-pr, CODEOWNERS / 署名) |
+| `Draft_HumanPending` | `Approved` | overdrive 決定論ファストトラック (mechanism=overdrive-deterministic-gate, tier-1 + mutation_proof_sha256 再現成功) |
+| `Draft_HumanPending` | `Rejected` | 人間却下 (rejection_reason + rejected-decisions) |
+| `Approved` | `Applied` | 改修適用・マージ |
+| `Applied` | `Verified` | 次回 retro で実測目標達成 (followup記録) |
+| `Applied` | `Rejected` | 効果未達・悪化 (rollback_plan提示) |
 
 ### 4.0 明示的 2 軸遷移契約（`ALLOWED_WFI_TRANSITIONS` — スキーマ完全一致）
 - `status`: `Draft → Approved → Applied → Verified | Rejected`（および `Draft → Rejected`）。

@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Restore GitHub Mermaid previews and validate all documented diagrams",
+    "check_commands": [
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}

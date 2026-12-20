@@ -72,55 +72,138 @@ export const EXIT_CODES = {
 
 状態集合と `ALLOWED_WORKFLOW_TRANSITIONS` は両実行モードで **同一** であり、モードが変えるのは遷移ガード（誰が・何を根拠に次へ進めるか）だけである（§3.2）。リポジトリ全体の運用状態（`OPERATING` / `DEGRADED_HOTFIX_DEBT`：アクティブな `changes/CHG-*/change.yaml` から動的算出）と、各変更ごとの **`WorkflowRun`（`changes/CHG-NNN/state.json`）** を分離する。これにより、複数 PR の同時進行・進行中機能がある最中の緊急 Hotfix 起動・複数 Hotfix 並走がデッドロックおよびマージ競合ゼロで成立する。
 
+**通常の遷移**
+
 ```mermaid
-stateDiagram-v2
-    [*] --> SCOPING: forge plan / forge change
-    [*] --> HOTFIX_EXPEDITED: forge hotfix start (任意タイミングで起動可)
-    SCOPING --> SPEC_EVALUATING: Tier 1-2 着工前仕様評価 (P1-P6)
-    SCOPING --> SPEC_APPROVED: Tier 0 自動通過 (overdrive: autonomy_grant発行)
-    SCOPING --> BLOCKED: 実験で決着不能なOQ(製品方向性)・不可逆外部操作・前提不足
-    SCOPING --> FAILED: 計画失敗
-    SPEC_EVALUATING --> SCOPING: NEEDS_FIX
-    SPEC_EVALUATING --> SPEC_APPROVED: PASS + (overdrive: autonomy_grant発行 / governed: 人間承認検証)
-    SPEC_EVALUATING --> BLOCKED: ブロッカー検出
-    SPEC_EVALUATING --> FAILED: 評価異常終了
-    SPEC_APPROVED --> IMPLEMENTING: 隔離Worktree確保
-    SPEC_APPROVED --> BLOCKED: 承認失効(governed)・ベースライン乖離
-    IMPLEMENTING --> SELF_CHECKING: forge verify
-    IMPLEMENTING --> BLOCKED: 環境・権限不足
-    IMPLEMENTING --> FAILED: 実装中断
-    SELF_CHECKING --> IMPLEMENTING: FAIL (自己修復診断あり・同一gate_id 2連敗時はpremise_checks必須)
-    SELF_CHECKING --> BLOCKED: BLOCKED (Anti-Tampering・PREMISE_ATTACK_REQUIRED[governed]等)
-    SELF_CHECKING --> UNKNOWN: UNKNOWN (副作用未確定・STUCK_NO_SIDE_EFFECT)
-    SELF_CHECKING --> FAILED: 回復不能失敗
-    SELF_CHECKING --> EVALUATING: Tier 1-2 全決定論ゲートPASS
-    SELF_CHECKING --> READY_TO_SHIP: Tier 0 全決定論ゲートPASS + reconcile --prepare完了
-    EVALUATING --> IMPLEMENTING: Evaluator FAIL (上限回数内・同一gate_id 2連敗時はpremise_checks必須)
-    EVALUATING --> BLOCKED: 上限超過・人間介入
-    EVALUATING --> FAILED: 評価異常
-    EVALUATING --> READY_TO_SHIP: Evaluator G1-G5 PASS + interrogate PASS + reconcile --prepare完了
-    READY_TO_SHIP --> DELIVERED: ターゲットブランチ上のマージコミットSHA観測時のみ (autopilot-full自動マージ or 人間マージ) + Living Spec原子統合
-    READY_TO_SHIP --> IMPLEMENTING: 追加修正要求
-    READY_TO_SHIP --> BLOCKED: baseline_sha256乖離・精算超過ブロック・IRREVERSIBLE_BOUNDARY_PAUSE
-    HOTFIX_EXPEDITED --> RECONCILING: 緊急適用完了 (change.yamlに72h精算負債発行・overdrive: autonomy_grant発行)
-    HOTFIX_EXPEDITED --> BLOCKED: ハードガード違反
-    HOTFIX_EXPEDITED --> UNKNOWN: 適用結果未確定
-    HOTFIX_EXPEDITED --> FAILED: 適用失敗
-    RECONCILING --> RECONCILED: Living Spec同期 + 事後フル評価PASS
-    RECONCILING --> BLOCKED: 精算未達・期限超過
-    RECONCILING --> FAILED: 精算失敗
-    UNKNOWN --> SELF_CHECKING: 観測完了後 (通常変更)
-    UNKNOWN --> RECONCILING: 観測完了後 (Hotfix)
-    UNKNOWN --> BLOCKED: 観測で不整合検出
-    UNKNOWN --> FAILED: 回復不能
-    BLOCKED --> SCOPING: 前提解消・再計画 (ショートカット禁止)
-    BLOCKED --> SELF_CHECKING: forge unblock --reverify (overdrive: 新autonomy_grant発行)
-    BLOCKED --> RECONCILING: forge unblock --reverify でHotfix精算再開 (overdrive: 新autonomy_grant発行)
-    BLOCKED --> FAILED: 中止
-    FAILED --> SCOPING: 再起票
-    DELIVERED --> [*]
-    RECONCILED --> [*]
+flowchart TD
+    INIT --> SCOPING
+    INIT --> HOTFIX_EXPEDITED
+    SCOPING --> SPEC_EVALUATING
+    SCOPING --> SPEC_APPROVED
+    SPEC_EVALUATING --> SCOPING
+    SPEC_EVALUATING --> SPEC_APPROVED
+    SPEC_APPROVED --> IMPLEMENTING
+    IMPLEMENTING --> SELF_CHECKING
+    SELF_CHECKING --> IMPLEMENTING
+    SELF_CHECKING --> EVALUATING
+    SELF_CHECKING --> READY_TO_SHIP
+    EVALUATING --> IMPLEMENTING
+    EVALUATING --> READY_TO_SHIP
+    READY_TO_SHIP --> DELIVERED
+    READY_TO_SHIP --> IMPLEMENTING
+    HOTFIX_EXPEDITED --> RECONCILING
+    RECONCILING --> RECONCILED
 ```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `INIT` | `SCOPING` | forge plan / forge change |
+| `INIT` | `HOTFIX_EXPEDITED` | forge hotfix start (任意タイミングで起動可) |
+| `SCOPING` | `SPEC_EVALUATING` | Tier 1-2 着工前仕様評価 (P1-P6) |
+| `SCOPING` | `SPEC_APPROVED` | Tier 0 自動通過 (overdrive: autonomy_grant発行) |
+| `SPEC_EVALUATING` | `SCOPING` | NEEDS_FIX |
+| `SPEC_EVALUATING` | `SPEC_APPROVED` | PASS + (overdrive: autonomy_grant発行 / governed: 人間承認検証) |
+| `SPEC_APPROVED` | `IMPLEMENTING` | 隔離Worktree確保 |
+| `IMPLEMENTING` | `SELF_CHECKING` | forge verify |
+| `SELF_CHECKING` | `IMPLEMENTING` | FAIL (自己修復診断あり・同一gate_id 2連敗時はpremise_checks必須) |
+| `SELF_CHECKING` | `EVALUATING` | Tier 1-2 全決定論ゲートPASS |
+| `SELF_CHECKING` | `READY_TO_SHIP` | Tier 0 全決定論ゲートPASS + reconcile --prepare完了 |
+| `EVALUATING` | `IMPLEMENTING` | Evaluator FAIL (上限回数内・同一gate_id 2連敗時はpremise_checks必須) |
+| `EVALUATING` | `READY_TO_SHIP` | Evaluator G1-G5 PASS + interrogate PASS + reconcile --prepare完了 |
+| `READY_TO_SHIP` | `DELIVERED` | ターゲットブランチ上のマージコミットSHA観測時のみ (autopilot-full自動マージ or 人間マージ) + Living Spec原子統合 |
+| `READY_TO_SHIP` | `IMPLEMENTING` | 追加修正要求 |
+| `HOTFIX_EXPEDITED` | `RECONCILING` | 緊急適用完了 (change.yamlに72h精算負債発行・overdrive: autonomy_grant発行) |
+| `RECONCILING` | `RECONCILED` | Living Spec同期 + 事後フル評価PASS |
+
+**BLOCKED**
+
+```mermaid
+flowchart LR
+    SCOPING --> BLOCKED
+    SPEC_EVALUATING --> BLOCKED
+    SPEC_APPROVED --> BLOCKED
+    IMPLEMENTING --> BLOCKED
+    SELF_CHECKING --> BLOCKED
+    EVALUATING --> BLOCKED
+    READY_TO_SHIP --> BLOCKED
+    HOTFIX_EXPEDITED --> BLOCKED
+    RECONCILING --> BLOCKED
+```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `SCOPING` | `BLOCKED` | 実験で決着不能なOQ(製品方向性)・不可逆外部操作・前提不足 |
+| `SPEC_EVALUATING` | `BLOCKED` | ブロッカー検出 |
+| `SPEC_APPROVED` | `BLOCKED` | 承認失効(governed)・ベースライン乖離 |
+| `IMPLEMENTING` | `BLOCKED` | 環境・権限不足 |
+| `SELF_CHECKING` | `BLOCKED` | BLOCKED (Anti-Tampering・PREMISE_ATTACK_REQUIRED[governed]等) |
+| `EVALUATING` | `BLOCKED` | 上限超過・人間介入 |
+| `READY_TO_SHIP` | `BLOCKED` | baseline_sha256乖離・精算超過ブロック・IRREVERSIBLE_BOUNDARY_PAUSE |
+| `HOTFIX_EXPEDITED` | `BLOCKED` | ハードガード違反 |
+| `RECONCILING` | `BLOCKED` | 精算未達・期限超過 |
+
+**FAILED**
+
+```mermaid
+flowchart LR
+    SCOPING --> FAILED
+    SPEC_EVALUATING --> FAILED
+    IMPLEMENTING --> FAILED
+    SELF_CHECKING --> FAILED
+    EVALUATING --> FAILED
+    HOTFIX_EXPEDITED --> FAILED
+    RECONCILING --> FAILED
+```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `SCOPING` | `FAILED` | 計画失敗 |
+| `SPEC_EVALUATING` | `FAILED` | 評価異常終了 |
+| `IMPLEMENTING` | `FAILED` | 実装中断 |
+| `SELF_CHECKING` | `FAILED` | 回復不能失敗 |
+| `EVALUATING` | `FAILED` | 評価異常 |
+| `HOTFIX_EXPEDITED` | `FAILED` | 適用失敗 |
+| `RECONCILING` | `FAILED` | 精算失敗 |
+
+**UNKNOWN**
+
+```mermaid
+flowchart TD
+    SELF_CHECKING --> UNKNOWN
+    HOTFIX_EXPEDITED --> UNKNOWN
+```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `SELF_CHECKING` | `UNKNOWN` | UNKNOWN (副作用未確定・STUCK_NO_SIDE_EFFECT) |
+| `HOTFIX_EXPEDITED` | `UNKNOWN` | 適用結果未確定 |
+
+**再開と再計画**
+
+```mermaid
+flowchart TD
+    UNKNOWN --> SELF_CHECKING
+    UNKNOWN --> RECONCILING
+    UNKNOWN --> BLOCKED
+    UNKNOWN --> FAILED
+    BLOCKED --> SCOPING
+    BLOCKED --> SELF_CHECKING
+    BLOCKED --> RECONCILING
+    BLOCKED --> FAILED
+    FAILED --> SCOPING
+```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `UNKNOWN` | `SELF_CHECKING` | 観測完了後 (通常変更) |
+| `UNKNOWN` | `RECONCILING` | 観測完了後 (Hotfix) |
+| `UNKNOWN` | `BLOCKED` | 観測で不整合検出 |
+| `UNKNOWN` | `FAILED` | 回復不能 |
+| `BLOCKED` | `SCOPING` | 前提解消・再計画 (ショートカット禁止) |
+| `BLOCKED` | `SELF_CHECKING` | forge unblock --reverify (overdrive: 新autonomy_grant発行) |
+| `BLOCKED` | `RECONCILING` | forge unblock --reverify でHotfix精算再開 (overdrive: 新autonomy_grant発行) |
+| `BLOCKED` | `FAILED` | 中止 |
+| `FAILED` | `SCOPING` | 再起票 |
 
 ### 3.1 明示的遷移表（`ALLOWED_WORKFLOW_TRANSITIONS` — 違法ショートカット全廃）
 

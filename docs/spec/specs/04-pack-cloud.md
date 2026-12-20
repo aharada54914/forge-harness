@@ -29,7 +29,7 @@ Forge Harness がクラウドサービス知識を自前再実装すると必ず
 ### 1.1 `Overdrive Mode` Cloud 自走範囲と一方通行ドア（`MUST`）
 
 ```mermaid
-flowchart LR
+flowchart TD
     D["1. Discovery (Azure Skills / @azure/mcp --read-only, Agent Toolkit for AWS Read-Only MCP)"]
     A["2. Bicep / CDK Authoring"]
     P["3. forge cloud plan (cloud-receipt 自動導出)"]
@@ -37,8 +37,8 @@ flowchart LR
     PR["5. PR 作成・更新"]
     J1A["6a. CI Job 1a: synth (PR コード実行・contents: read のみ・id-token なし)"]
     J1B["6b. CI Job 1b: attest (信頼済み再利用ワークフロー・PR コード非実行・Attestation 署名)"]
-    J2["7. CI Job 2: preview (OIDC <env>-preview Prepare-Only)"]
-    GATE{{"一方通行ドア: CI Job 3 apply (OIDC <env>-apply)"}}
+    J2["7. CI Job 2: preview (OIDC &lt;env&gt;-preview Prepare-Only)"]
+    GATE{{"一方通行ドア: CI Job 3 apply (OIDC &lt;env&gt;-apply)"}}
 
     D --> A --> P --> V --> PR --> J1A --> J1B --> J2 --> GATE
 ```
@@ -59,51 +59,130 @@ flowchart LR
 
 クラウド操作は外部副作用を伴うため、`forge-core` レジャー（`cloud_units[unit_id]`）配下に独立した明示的状態マシンを保持し、すべての遷移を `validateCloudTransition()` で検証する（不正ジャンプは即 `BLOCKED`；ローカル Lint 失敗等の `FAILED`/`BLOCKED` からは修正後に `ROUTED` へ再計画復帰できる）。
 
+**通常の遷移**
+
 ```mermaid
-stateDiagram-v2
-    [*] --> ROUTED: forge cloud plan (owner discovery)
-    [*] --> BLOCKED: 初期前提・混在オーナー違反
-    [*] --> FAILED: 初期化異常
-    ROUTED --> PLANNED: 意図・依存ロック・入力ハッシュ確定
-    ROUTED --> BLOCKED: 混在オーナー・権限不足
-    ROUTED --> FAILED: 探索異常
-    PLANNED --> LOCAL_VALIDATED: synth + lint + OPA/Policy 通過
-    PLANNED --> BLOCKED: ポリシー違反
-    PLANNED --> FAILED: ビルド失敗
-    LOCAL_VALIDATED --> PREPARE_AUTHORIZED: CI OIDC 認証・Attestation検証
-    LOCAL_VALIDATED --> BLOCKED: OIDC条件不一致
-    LOCAL_VALIDATED --> FAILED: 証跡検証異常
-    PREPARE_AUTHORIZED --> PREVIEW_READY: what-if / create-change-set 完了
-    PREPARE_AUTHORIZED --> NO_CHANGE: 差分ゼロ
-    PREPARE_AUTHORIZED --> BLOCKED: 権限・前提不足
-    PREPARE_AUTHORIZED --> FAILED: プレビュー失敗
-    PREVIEW_READY --> APPLY_AUTHORIZED: Fresh Preview + Human Approval + Lock Valid
-    PREVIEW_READY --> NO_CHANGE: 差分ゼロ
-    PREVIEW_READY --> BLOCKED: 承認未取得・期限切れ
-    PREVIEW_READY --> FAILED: プレビュー証跡破損
-    APPLY_AUTHORIZED --> EXECUTING: 同一ChangeSet/Templateで CI Apply 開始
-    APPLY_AUTHORIZED --> NO_CHANGE: 適用直前差分ゼロ確定
-    APPLY_AUTHORIZED --> BLOCKED: 3条件再検証失敗
-    APPLY_AUTHORIZED --> FAILED: 起動失敗
-    EXECUTING --> OBSERVED: プロバイダ状態取得完了
-    EXECUTING --> BLOCKED: ガード中断
-    EXECUTING --> UNKNOWN: タイムアウト・通信断・結果未確定
-    EXECUTING --> FAILED: プロバイダエラー確定
-    UNKNOWN --> OBSERVED: forge cloud observe で実状態確定
-    UNKNOWN --> BLOCKED: 手動介入必須
-    UNKNOWN --> FAILED: 回復不能
-    OBSERVED --> VERIFIED: ヘルスチェック・ドリフト・契約検証通過
-    OBSERVED --> BLOCKED: ドリフト・保護違反検出
-    OBSERVED --> UNKNOWN: 観測中通信断
-    OBSERVED --> FAILED: ポストデプロイ検証失敗
-    VERIFIED --> EVIDENCE_COMPLETE: 署名付き cloud-receipt 確定
-    VERIFIED --> BLOCKED: シークレット検知・証跡排他衝突
-    VERIFIED --> FAILED: 証跡書込失敗
-    BLOCKED --> ROUTED: 前提解消・修正後の再計画 (forge cloud plan)
-    FAILED --> ROUTED: 修正後の再計画 (forge cloud plan)
-    EVIDENCE_COMPLETE --> [*]
-    NO_CHANGE --> [*]
+flowchart TD
+    INIT --> ROUTED
+    ROUTED --> PLANNED
+    PLANNED --> LOCAL_VALIDATED
+    LOCAL_VALIDATED --> PREPARE_AUTHORIZED
+    PREPARE_AUTHORIZED --> PREVIEW_READY
+    PREPARE_AUTHORIZED --> NO_CHANGE
+    PREVIEW_READY --> APPLY_AUTHORIZED
+    PREVIEW_READY --> NO_CHANGE
+    APPLY_AUTHORIZED --> EXECUTING
+    APPLY_AUTHORIZED --> NO_CHANGE
+    EXECUTING --> OBSERVED
+    OBSERVED --> VERIFIED
+    VERIFIED --> EVIDENCE_COMPLETE
 ```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `INIT` | `ROUTED` | forge cloud plan (owner discovery) |
+| `ROUTED` | `PLANNED` | 意図・依存ロック・入力ハッシュ確定 |
+| `PLANNED` | `LOCAL_VALIDATED` | synth + lint + OPA/Policy 通過 |
+| `LOCAL_VALIDATED` | `PREPARE_AUTHORIZED` | CI OIDC 認証・Attestation検証 |
+| `PREPARE_AUTHORIZED` | `PREVIEW_READY` | what-if / create-change-set 完了 |
+| `PREPARE_AUTHORIZED` | `NO_CHANGE` | 差分ゼロ |
+| `PREVIEW_READY` | `APPLY_AUTHORIZED` | Fresh Preview + Human Approval + Lock Valid |
+| `PREVIEW_READY` | `NO_CHANGE` | 差分ゼロ |
+| `APPLY_AUTHORIZED` | `EXECUTING` | 同一ChangeSet/Templateで CI Apply 開始 |
+| `APPLY_AUTHORIZED` | `NO_CHANGE` | 適用直前差分ゼロ確定 |
+| `EXECUTING` | `OBSERVED` | プロバイダ状態取得完了 |
+| `OBSERVED` | `VERIFIED` | ヘルスチェック・ドリフト・契約検証通過 |
+| `VERIFIED` | `EVIDENCE_COMPLETE` | 署名付き cloud-receipt 確定 |
+
+**BLOCKED**
+
+```mermaid
+flowchart LR
+    INIT --> BLOCKED
+    ROUTED --> BLOCKED
+    PLANNED --> BLOCKED
+    LOCAL_VALIDATED --> BLOCKED
+    PREPARE_AUTHORIZED --> BLOCKED
+    PREVIEW_READY --> BLOCKED
+    APPLY_AUTHORIZED --> BLOCKED
+    EXECUTING --> BLOCKED
+    OBSERVED --> BLOCKED
+    VERIFIED --> BLOCKED
+```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `INIT` | `BLOCKED` | 初期前提・混在オーナー違反 |
+| `ROUTED` | `BLOCKED` | 混在オーナー・権限不足 |
+| `PLANNED` | `BLOCKED` | ポリシー違反 |
+| `LOCAL_VALIDATED` | `BLOCKED` | OIDC条件不一致 |
+| `PREPARE_AUTHORIZED` | `BLOCKED` | 権限・前提不足 |
+| `PREVIEW_READY` | `BLOCKED` | 承認未取得・期限切れ |
+| `APPLY_AUTHORIZED` | `BLOCKED` | 3条件再検証失敗 |
+| `EXECUTING` | `BLOCKED` | ガード中断 |
+| `OBSERVED` | `BLOCKED` | ドリフト・保護違反検出 |
+| `VERIFIED` | `BLOCKED` | シークレット検知・証跡排他衝突 |
+
+**FAILED**
+
+```mermaid
+flowchart LR
+    INIT --> FAILED
+    ROUTED --> FAILED
+    PLANNED --> FAILED
+    LOCAL_VALIDATED --> FAILED
+    PREPARE_AUTHORIZED --> FAILED
+    PREVIEW_READY --> FAILED
+    APPLY_AUTHORIZED --> FAILED
+    EXECUTING --> FAILED
+    OBSERVED --> FAILED
+    VERIFIED --> FAILED
+```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `INIT` | `FAILED` | 初期化異常 |
+| `ROUTED` | `FAILED` | 探索異常 |
+| `PLANNED` | `FAILED` | ビルド失敗 |
+| `LOCAL_VALIDATED` | `FAILED` | 証跡検証異常 |
+| `PREPARE_AUTHORIZED` | `FAILED` | プレビュー失敗 |
+| `PREVIEW_READY` | `FAILED` | プレビュー証跡破損 |
+| `APPLY_AUTHORIZED` | `FAILED` | 起動失敗 |
+| `EXECUTING` | `FAILED` | プロバイダエラー確定 |
+| `OBSERVED` | `FAILED` | ポストデプロイ検証失敗 |
+| `VERIFIED` | `FAILED` | 証跡書込失敗 |
+
+**UNKNOWN**
+
+```mermaid
+flowchart TD
+    EXECUTING --> UNKNOWN
+    OBSERVED --> UNKNOWN
+```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `EXECUTING` | `UNKNOWN` | タイムアウト・通信断・結果未確定 |
+| `OBSERVED` | `UNKNOWN` | 観測中通信断 |
+
+**再開と再計画**
+
+```mermaid
+flowchart TD
+    UNKNOWN --> OBSERVED
+    UNKNOWN --> BLOCKED
+    UNKNOWN --> FAILED
+    BLOCKED --> ROUTED
+    FAILED --> ROUTED
+```
+
+| 遷移元 | 遷移先 | 条件 |
+| --- | --- | --- |
+| `UNKNOWN` | `OBSERVED` | forge cloud observe で実状態確定 |
+| `UNKNOWN` | `BLOCKED` | 手動介入必須 |
+| `UNKNOWN` | `FAILED` | 回復不能 |
+| `BLOCKED` | `ROUTED` | 前提解消・修正後の再計画 (forge cloud plan) |
+| `FAILED` | `ROUTED` | 修正後の再計画 (forge cloud plan) |
 
 ### 2.0 明示的遷移表（`ALLOWED_CLOUD_TRANSITIONS` — Mermaid 図と 1:1 完全一致 — `MUST`）
 
