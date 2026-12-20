@@ -24,7 +24,7 @@ Forge Harness v6.0 は、**「Living System Spec（現行正本）」と「Chang
 ## 2. 二層仕様モデル：Living System Spec vs Change Delta
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph LIVE["Living System Spec (稼働システムの唯一の現在正本: コア4層 + UI Design System)"]
         LD["domain/domain.yaml"]
         LS["system/specs/{context}/*.md (現行AC・API・UI契約)"]
