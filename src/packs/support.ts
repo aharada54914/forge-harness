@@ -10,7 +10,7 @@ import { excludedWorktreeInput, seatbeltInputMask, toPosix } from '../ledger/wor
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, createPublicKey, verify } from 'node:crypto';
 import { type Dirent, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { canonicalizeJcs, jcsSha256 } from '../pure/jcs.ts';
@@ -472,6 +472,16 @@ function evaluatorHome(opts: SandboxOptions) {
 const modelCliState = (home: string) => [...MODEL_CLI_STATE.map(p => join(home, p)), '/private/tmp/claude-' + userInfo().uid];
 const macTempRoot = '/private/var/folders';
 export const reviewExcludedRoots = (home: string) => [...modelCliState(home), macTempRoot, '/private/tmp'];
+/** A script's shebang searches PATH, so offer Forge's own Node first and no directory the project can write. */
+function modelCliPath(opts: SandboxOptions, home: string) {
+  const untrusted = [opts.cwd, ...(opts.denyWriteDirs ?? []), ...reviewExcludedRoots(home)].filter(existsSync).map(p => realpathSync.native(p));
+  const trusted = pathCandidates(null, {absoluteOnly:true}).filter(dir => {
+    if (!existsSync(dir)) return false;
+    const real = realpathSync.native(dir);
+    return !untrusted.some(root => within(root, real));
+  });
+  return [dirname(process.execPath), ...trusted].join(delimiter);
+}
 /** The Seatbelt read grants that do not depend on the project. A home directory adds the model CLI grants. */
 export const seatbeltReadRoots = (home?: string) => [
   '/System', '/Library/Apple', '/Library/Developer/CommandLineTools', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
@@ -812,6 +822,7 @@ async function launchWithMounts(argv: readonly string[], opts: SandboxOptions, t
   for (const key of commandEnv) if (opts.env?.[key]) env[key] = opts.env[key];
   if (opts.allowModelCliAccess) {
     env.HOME = evaluatorHome(opts);
+    env.PATH = modelCliPath(opts, env.HOME);
     for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
   }
   if (linux && !peer) throw unavailable('Missing the native mount checker.');
