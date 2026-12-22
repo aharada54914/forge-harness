@@ -114,7 +114,6 @@ try {
   cpSync(join(fixture, '.gitignore'), join(root, '.gitignore'));
   const init = forge(['init']);
   assert.equal(init.status, 'PASS');
-  assert.equal(init.native.built, true);
   const synced = forge(['manifest', 'sync', '--check']);
   assert.equal(synced.ok, true);
   const files = ['.claude/settings.json', '.codex/hooks.json', '.github/hooks/forge-hooks.json', '.agents/hooks.json'];
@@ -124,7 +123,7 @@ try {
   report.codex_trusted_hook = await registerPilotHook(root, profile, env);
   const doctor = forge(['doctor', '--isolation-preflight']);
   assert.equal(doctor.ok,true);
-  assert.equal(doctor.activeHookLauncher,'native-c');
+  assert.equal(doctor.activeHookLauncher,'node-esm');
   report.activeHookLauncher = doctor.activeHookLauncher;
   git('add', '-A');
   git('commit', '-qm', 'Initialize order workspace with four Forge adapters');
@@ -311,7 +310,7 @@ try {
   }));
   forge(['daemon', 'start']);
   try {
-    const outputs = JSON.parse(command(join(root, '.forge/bin/forge-fast'), ['batch', root], 2, JSON.stringify(requests)));
+    const outputs = JSON.parse(command(process.execPath, [join(harness, 'bin', 'forge.mjs'), 'batch', root], 2, JSON.stringify(requests)));
     assert.equal(outputs.length, boundaryCommands.length);
     report.boundary_decisions = boundaryCommands.map((cmd, i) => {
       assert.equal(outputs[i].exitCode, 2);

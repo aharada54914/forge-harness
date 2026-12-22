@@ -706,7 +706,8 @@ export const syncHostAdapters = (targetRepoRoot: string, harnessRoot: string, op
     const prior = loadState(target);
     if (!opts.checkOnly && process.platform !== 'win32' && !opts.useFastHookBin) {
       const binary = targetFile(target, '.forge/bin/forge-fast');
-      if (target === harness || executableNative(binary)) {
+      // forge build-fast is the opt-in: only a client that already exists is rebuilt.
+      if (executableNative(binary)) {
         const build = buildNativeFastClient(harness, binary);
         if (!build.built) throw new Error('Cannot build native hook: ' + build.reason);
       }

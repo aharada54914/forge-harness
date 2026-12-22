@@ -18,7 +18,7 @@ const catalog = [
   {id:'pricing-syntax-control',path:'src/pricing.mjs',find:"throw new RangeError('Invalid quantity');",replace:"throw new RangeError('Invalid quantity';",test:'tests/pricing.test.mjs',title:'rejects empty lines',expected:'INVALID_MUTANT',gate_id:'pricing'},
 ];
 
-test('verify needs the project catalog calibration and invalidates calibration when execution inputs change', {skip: process.platform !== 'darwin'}, t => {
+test('verify needs the project catalog calibration and invalidates calibration when execution inputs change', {skip: process.platform !== 'darwin' && process.platform !== 'win32' && !existsSync('/usr/bin/bwrap')}, t => {
   const harness = calibrationHarness(t);
   const root = tempRepo(t);
   const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', ...args]);

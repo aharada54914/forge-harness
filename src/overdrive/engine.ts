@@ -5,7 +5,6 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as nodePath from 'node:path';
 import { ForgeError, type WorkflowRun, type WorkflowState, type RiskTier, type ExitPredicate } from '../contracts.ts';
-import { buildNativeFastClient } from '../daemon/kernel-daemon.ts';
 import { syncHostAdapters } from '../hostgen/sync.ts';
 import { initChangeLedger, readState, repairProjectionUnderLock, withChangeLock, writeStateAtomic } from '../ledger/epoch-store.ts';
 import { appendDecisionRow, DECISION_COLUMNS, readDecisionRows } from '../ledger/worktree-digest.ts';
@@ -116,9 +115,8 @@ export function initForgeRepo(repoRoot: string, harnessRoot: string) {
     fs.mkdirSync(auditLocal(repoRoot, dir), { recursive: true });
   }
   installLocalWorkflowExcludes(repoRoot);
-  const native = buildNativeFastClient(harnessRoot, auditLocal(repoRoot, '.forge/bin/forge-fast'));
   const sync = syncHostAdapters(repoRoot, harnessRoot);
-  return { exitCode: sync.ok ? 0 : 2, status: sync.ok ? 'PASS' : 'BLOCKED', sync, native };
+  return { exitCode: sync.ok ? 0 : 2, status: sync.ok ? 'PASS' : 'BLOCKED', sync };
 }
 
 function checkedId(id: string) {

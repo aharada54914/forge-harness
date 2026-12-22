@@ -11,7 +11,8 @@
 ```mermaid
 flowchart LR
     cli["cli.ts (引数パースと終了コード)"]
-    native["native/forge-fast.c (フックイベント中継)"]
+    hook["bin/forge-hook.mjs (全 OS 既定のフック)"]
+    native["native/forge-fast.c (任意の高速中継 / POSIX)"]
     peer["native/forge-peercred.c (OS 接続元の検証)"]
     daemon["daemon/ (ソケット接続とキャッシュ)"]
     workflow["overdrive/ (ワークフロー実行)"]
@@ -26,12 +27,15 @@ flowchart LR
     cli --> packs --> pure
     cli --> gen
     cli --> views --> ledger
-    native --> daemon --> guard --> pure
+    hook --> guard
+    native -.-> daemon --> guard --> pure
     daemon --> peer
     workflow --> guard
 ```
 
 この図は左から右へ、外部からの入力が薄い境界層を通り抜けて純粋コア（`pure/`）へ届く流れを示しています。たとえば `pure/transitions.ts` の `evaluateTransition` は、承認状態・ミュータント校正の結果・不可逆フラグをすべて値として受け取るため、ファイルシステムや外部モデルを用意せずに全パターンの遷移を網羅検証できます。仕様書（PRD）とコードの 1 対 1 の対応を保ちやすいのも、この分離があるためです。[モジュール設計](spec/design/01-system-architecture-and-modules.md)・[遷移関数](../src/pure/transitions.ts)
+
+フックは既定で全 OS が同じ Node ランチャーを使います。`forge-fast` は macOS / Linux で任意に導入する高速化手段です（点線の経路）。
 
 | 境界 | 外から受け取るもの | 内側へ渡す前に確認すること |
 | --- | --- | --- |
@@ -177,21 +181,21 @@ flowchart TD
     broker["親 Seatbelt broker (入れ子権限の監視)"]
     nested["子プロセスへ親以下の権限だけを付与"]
     linux["Linux: bwrap (--bind-fd / --ro-bind-fd + --verify-mask)"]
-    win["Windows: Node フック + DACL 保護名前付きパイプ"]
+    win["Windows 11: MXC ProcessContainer"]
     result["終了コードと検証結果"]
 
     project --> scope --> digest
     scope --> copy --> runner
     runner --> mac --> broker --> nested --> result
     runner --> linux --> result
-    runner -.->|"OS プロセス隔離は Linux / WSL2 を使用"| win
+    runner --> win --> result
 ```
 
 この図は、テスト実行が OS ごとの隔離レイヤーを通る流れを示しています。まず `inVerificationCopy` が対象ファイルを一時ディレクトリに複製し、元の `.git`・`.env*`・Forge 自身のキャッシュを除外し、作業ツリーの外を指すシンボリックリンクを拒否します。そのうえで各 OS の隔離機構でコマンドを起動します。
 
 - **macOS（Seatbelt と親 broker）**: `sandbox-exec` と `libsandbox` の `sandbox_check` を使って書き込みや通信を制限します。さらにサンドボックスの中から子プロセスが `runSandboxedCommand` を呼ぶ入れ子実行では、親の Seatbelt broker が仲介し、子の権限が必ず親の権限の部分集合（`Perms(child) ⊆ Perms(parent)`）に収まることを検査します。タイムアウトは親子の短い方を採用し、子からのモデル CLI 権限要求は拒否し、ネストの深さにも上限を設けます。
 - **Linux（`bubblewrap` とマスク inode 検証）**: `bubblewrap` 0.10.0 以降（Ubuntu 24.04 のバックポート版 `0.9.0-1ubuntu0.1` 以降を含む）の `--bind-fd` / `--ro-bind-fd` を使い、非特権ユーザー名前空間と seccomp の中で実行します。除外ファイルはモード `000` の同種マスク、`.env` 系ファイルは空デバイスで覆います。さらに名前空間の内部から `O_PATH | O_NOFOLLOW` でマスク先の inode 同一性を照合する `--verify-mask` と、事前の live broker preflight により、マウント差し替えやマスク抜けを防ぎます。
-- **Windows（フックと DACL 名前付きパイプ）**: ネイティブ環境では Node ランチャーと DACL で保護された名前付きパイプでデーモン通信を守ります。ただし Windows ネイティブのプロセス隔離プローブは未実装のため、OS 隔離を必須とする自律実行は上記 `bubblewrap` 要件を満たす Linux または WSL2 環境で行います。
+- **Windows（MXC ProcessContainer）**: Windows 11 では、隔離が必要なコマンドを Microsoft MXC の ProcessContainer で実行します。WSL は不要です。OS が隔離を提供できない場合、自律実行は停止します。フックは他の OS と同じ Node ランチャーで、デーモン通信は DACL で保護された名前付きパイプで守ります。[Windows の隔離](../src/packs/windows-sandbox.ts)
 - **デーモン接続元の認証**: Unix ソケットは `FORGE_SOCKET_DIR` の所有者・パーミッション・実パスを検査したうえで、接続元の OS UID を照合します（macOS / BSD は `getpeereid`、Linux は `SO_PEERCRED`）。通常は N-API アドオン、Node の `--permission` 下では C11 ヘルパーが検証します。[検証コピー](../src/ledger/quality-evidence.ts)・[OS プロファイル](../src/packs/support.ts)・[Seatbelt broker](../src/packs/seatbelt-broker.ts)・[接続元検証](../src/daemon/peer-credentials.ts)
 
 ## 5. 3 つのドメインパックと Functional Domain Factory
@@ -301,10 +305,12 @@ flowchart TD
 
 | ホスト | macOS / Linux | Windows ネイティブ | 拒否の伝え方 |
 | --- | --- | --- | --- |
-| Claude Code | POSIX ランチャー（`forge-fast`） | Node / PowerShell | 終了コード `2` |
-| OpenAI Codex | POSIX ランチャー（`/hooks` で信頼承認） | Node / PowerShell（信頼承認） | 終了コード `2` |
+| Claude Code | Node ランチャー（任意で `forge-fast`） | Node / PowerShell | 終了コード `2` |
+| OpenAI Codex | Node ランチャー（`/hooks` で信頼承認） | Node / PowerShell（信頼承認） | 終了コード `2` |
 | GitHub Copilot | CLI のフック登録 | Node / PowerShell | 終了コード `2` |
 | Google Antigravity | `agy` のフック登録 | Node / PowerShell | 終了コード `0` ＋改行込み 512 B 以下の ASCII JSON |
+
+`forge init` と `forge manifest sync` は、全 OS で既定の Node ランチャーを登録し、`forge-fast` はコンパイルしません。macOS / Linux では `forge build-fast` の後に `forge manifest sync` を実行すると `forge-fast` が登録され、以後の sync はソースが新しければ再ビルドします。Mac での実測は、デーモンなしで `forge-fast` 50 ms・Node 53 ms、デーモンありで `forge-fast` 2.3 ms・Node 53 ms です。
 
 `forge doctor --isolation-preflight` はフックの有効性、OS の書き込み拒否プローブ、環境変数内の実資格情報の有無をまとめて診断します。フックが無効化されていれば `HOOK_BYPASS_DETECTED`、OS の隔離プローブに失敗すれば `ISOLATION_BOUNDARY_UNAVAILABLE`、隔離外の環境に実資格情報が残っていれば `UNISOLATED_LIVE_CREDENTIALS` を返します。[ホスト・OS 互換性仕様](spec/design/02-host-and-os-compatibility-matrix.md)・[同期の実装](../src/hostgen/sync.ts)・[フック判定の実装](../src/security/hook-guard.ts)
 

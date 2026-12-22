@@ -40,6 +40,8 @@ jobs:
         run: |
           node bin/forge.mjs manifest sync --check --json | jq -e '.ok and (.driftedFiles == [])'
           node bin/forge.mjs manifest sync --json | jq -e '.ok and (.writtenFiles == [])'
+          test ! -e .forge/bin/forge-fast
+          node bin/forge.mjs build-fast --json | jq -e '.built'
           test -x .forge/bin/forge-fast
           test -s .forge/bin/forge-peercred.node
           test -x .forge/bin/forge-peercred-check
@@ -92,6 +94,8 @@ jobs:
         run: |
           node bin/forge.mjs manifest sync --check --json | jq -e '.ok and (.driftedFiles == [])'
           node bin/forge.mjs manifest sync --json | jq -e '.ok and (.writtenFiles == [])'
+          test ! -e .forge/bin/forge-fast
+          node bin/forge.mjs build-fast --json | jq -e '.built'
           test -x .forge/bin/forge-fast
           test -s .forge/bin/forge-peercred.node
           test -x .forge/bin/forge-peercred-check

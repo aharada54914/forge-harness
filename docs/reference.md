@@ -131,7 +131,7 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 
 | コマンドと主なフラグ | 用途・前提条件 | 出力と証跡 |
 | --- | --- | --- |
-| `forge init [DIR]` | 対象リポジトリを初期化し 4 ホスト設定を生成 | `sync`、`native`、`status` |
+| `forge init [DIR]` | 対象リポジトリを初期化し 4 ホスト設定を生成。フックは全 OS で Node ランチャー | `sync`、`status` |
 | `forge doctor [--isolation-preflight] [--hygiene]` | Node・manifest、OS 隔離環境、またはポインタ・ADR・スタック設定の衛生を診断 | 環境情報、隔離時は `ok`・`issues`、`--hygiene` 時は `stacks`・`findings` |
 | `forge plan show --change ID --json` | 最新の版を読み取る | 検証計画と改訂番号 |
 | `forge plan revise --change ID --file FILE --json` | 改訂案を登録する | 改訂番号とダイジェスト |
@@ -245,7 +245,7 @@ SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-cont
 | `forge manifest sync [--check] [--force]` | 4 ホスト設定を正本から再生成。`--check` で手動改変を検知 | 同期結果と対象ファイル一覧 |
 | `forge plugin install [--only HOST,...] [--dry-run] [--stage-only]` | `claude` / `codex` / `copilot` / `agy` へプラグイン登録 | ステージ結果または登録結果 |
 | `forge hook pre\|post\|stop --host HOST` | ホストの `PreToolUse`（境界・設定保護・`--no-verify` 遮断）・`PostToolUse`（Plankton 自動整形/リント/AI アンチパターン）・`Stop`（完了ゲート）を判定 | ホスト固有の stdout / stderr、`additionalContext`、終了コード |
-| `forge build-fast` | POSIX 向け C11 クライアントをビルド | `.forge/bin/forge-fast` |
+| `forge build-fast` | 任意の高速化。POSIX 向け C11 クライアントをビルドし、続く `forge manifest sync` で登録（既定は全 OS で Node。Mac 実測: デーモンなし 50 ms / Node 53 ms、あり 2.3 ms / Node 53 ms） | `.forge/bin/forge-fast` |
 | `forge daemon start` / `status` / `stop` | 常駐カーネルデーモンの起動・状態確認・停止 | `socketPath`、稼働状態 |
 | `forge batch [DIR]` | 標準入力の JSON 配列（1〜256 件）をまとめて実行 | 各操作の `exitCode`・`stdout`・`stderr` 配列 |
 | `forge ping` / `forge --warmup` | 疎通確認または主要モジュールの事前ロード | `pong` または Node バージョン |
