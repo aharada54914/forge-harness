@@ -63,7 +63,7 @@ function supervise() {
   const fail = () => finish(deny('hook_fallback_error'));
   process.on('uncaughtException', fail);
   try {
-    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, fail);
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) process.on(signal, fail);
 
     const raw = process.env.FORGE_HOOK_TIMEOUT_MS ?? '';
     const ms = /^[\t-\r ]*\+?[0-9]+$/.test(raw) ? Number(raw) : 0;
@@ -91,6 +91,8 @@ function supervise() {
 }
 
 if (evaluator) {
+  // A killed supervisor cannot end this process, so end with it.
+  process.once('disconnect', () => process.exit(2));
   try {
     const verdict = await evaluate();
     // The supervisor kills this process once it has the answer, so the exit-time cache write never runs.

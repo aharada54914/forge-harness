@@ -170,7 +170,7 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     for (let i = 0; i < 30; i++) {
       try { process.kill(pid, 0); } catch (error) {
         assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH');
-        if (result.signal !== signal) assert.deepEqual([result.status, result.stdout], [2, '{"permissionDecision":"deny","reason":"hook_fallback_error"}\n']);
+        assert.deepEqual([result.signal, result.status, result.stdout], [null, 2, '{"permissionDecision":"deny","reason":"hook_fallback_error"}\n']);
         return;
       }
       await new Promise(resolve => setTimeout(resolve, 20));
@@ -179,6 +179,24 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     assert.fail('evaluator survived ' + signal);
   });
 }
+
+test('an evaluator ends when its supervisor is killed', async t => {
+  const { cwd, script } = fixture(t, `
+    writeFileSync('pid', String(process.pid));
+    process.kill(process.ppid, 'SIGKILL');
+    return new Promise(resolve => setTimeout(resolve, 5000));`);
+  spawnSync(process.execPath, [script, '--host', 'codex'], { cwd, input: '{}', encoding: 'utf8', timeout: 3000 });
+  const pid = Number(readFileSync(join(cwd, 'pid')));
+  for (let i = 0; i < 50; i++) {
+    try { process.kill(pid, 0); } catch (error) {
+      assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH');
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  process.kill(pid, 'SIGKILL');
+  assert.fail('evaluator survived its supervisor');
+});
 
 test('invalid IPC cannot suppress the deadline', async t => {
   const {cwd, script} = fixture(t, "process.send({unrelated:true}); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);");
