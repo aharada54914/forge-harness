@@ -10,7 +10,7 @@ import { excludedWorktreeInput, seatbeltInputMask, toPosix } from '../ledger/wor
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, createPublicKey, verify } from 'node:crypto';
 import { type Dirent, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmdirSync, statSync, writeFileSync, renameSync, rmSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { canonicalizeJcs, jcsSha256 } from '../pure/jcs.ts';
@@ -472,6 +472,20 @@ function evaluatorHome(opts: SandboxOptions) {
 const modelCliState = (home: string) => [...MODEL_CLI_STATE.map(p => join(home, p)), '/private/tmp/claude-' + userInfo().uid];
 const macTempRoot = '/private/var/folders';
 export const reviewExcludedRoots = (home: string) => [...modelCliState(home), macTempRoot, '/private/tmp'];
+/** A script's shebang searches PATH, so offer Forge's own Node first and no directory the project can write. */
+export function modelCliPath(opts: SandboxOptions, home: string) {
+  const real = (path: string) => { try { return [realpathSync.native(path)]; } catch { return []; } };
+  const untrusted = [opts.cwd, ...(opts.denyWriteDirs ?? []), tmpdir(), ...reviewExcludedRoots(home)].flatMap(real);
+  const trusted = pathCandidates(null, {absoluteOnly:true}).flatMap(real)
+    .filter(dir => !dir.includes(delimiter) && !untrusted.some(root => within(root, dir)));
+  return [dirname(realpathSync.native(process.execPath)), ...trusted].join(delimiter);
+}
+function modelCliEnv(opts: SandboxOptions) {
+  const home = evaluatorHome(opts);
+  const env: NodeJS.ProcessEnv = {HOME:home, PATH:modelCliPath(opts, home)};
+  for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
+  return env;
+}
 /** The Seatbelt read grants that do not depend on the project. A home directory adds the model CLI grants. */
 export const seatbeltReadRoots = (home?: string) => [
   '/System', '/Library/Apple', '/Library/Developer/CommandLineTools', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
@@ -741,10 +755,7 @@ export async function runSandboxedCommand(argv: readonly string[], opts: Sandbox
       const {runWindowsSandbox} = await import('./windows-sandbox.ts');
       const env = safeEnv(temp, {TMP:temp, TEMP:temp, TMPDIR:temp});
       for (const key of commandEnv) if (opts.env?.[key]) env[key] = opts.env[key];
-      if (opts.allowModelCliAccess) {
-        env.HOME = evaluatorHome(opts);
-        for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
-      }
+      if (opts.allowModelCliAccess) Object.assign(env, modelCliEnv(opts));
       return await runWindowsSandbox(argv, opts, temp, env);
     }
     if (darwin) mkdirSync(join(temp, 's'), {mode:0o700});
@@ -810,10 +821,7 @@ async function launchWithMounts(argv: readonly string[], opts: SandboxOptions, t
   if (callerPath !== undefined) env.PATH = callerPath;
   if (context) env.FORGE_SANDBOX_BROKER_SOCK = linux ? context.firstSocket : context.socket;
   for (const key of commandEnv) if (opts.env?.[key]) env[key] = opts.env[key];
-  if (opts.allowModelCliAccess) {
-    env.HOME = evaluatorHome(opts);
-    for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
-  }
+  if (opts.allowModelCliAccess) Object.assign(env, modelCliEnv(opts));
   if (linux && !peer) throw unavailable('Missing the native mount checker.');
   const scopes: SandboxScope[] = [], maskChecks: string[] = [];
   const prefix = sandboxPrefix(writeDir, temp, opts, context, scopes, peer, maskRoot, mountFds, maskChecks);

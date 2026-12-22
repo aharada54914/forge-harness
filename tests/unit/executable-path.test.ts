@@ -6,7 +6,7 @@ import { delimiter, dirname, join, relative } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
 import test, { type TestContext } from 'node:test';
 import { resolveHostCli } from '../../src/hostgen/host-cli.ts';
-import { which } from '../../src/packs/support.ts';
+import { modelCliPath, runSandboxedCommand, which } from '../../src/packs/support.ts';
 import { findBrowserBinary } from '../../src/packs/ui-pbt.ts';
 import { verifySqlMigrations } from '../../src/packs/sql.ts';
 import { runWindowsSandbox } from '../../src/packs/windows-sandbox.ts';
@@ -42,6 +42,33 @@ test('support which skips empty entries but accepts relative entries and existen
   assert.equal(which('forge-absent'), false);
   process.env.PATH = '';
   assert.equal(which('forge-probe'), false);
+});
+
+test('the model CLI PATH holds real directories outside the project and scratch space', t => {
+  const root = fixture(t);
+  const project = join(root,'project'), scratch = join(root,'scratch'), link = join(project,'link'), out = join(root,'out');
+  for (const dir of [project, scratch, join(project,'bin')]) fs.mkdirSync(dir,{recursive:true});
+  const node = dirname(fs.realpathSync.native(process.execPath)), trusted = dirname(node);
+  fs.symlinkSync(trusted,link,'junction');
+  fs.symlinkSync(join(project,'bin'),out,'junction');
+  pathEnv(t, 'node_modules/.bin', join(project,'bin'), out, scratch, join(root,'missing'), link);
+  assert.deepEqual(modelCliPath({cwd:project},root).split(delimiter),[node,trusted]);
+});
+
+test('a model CLI script never runs a project-owned node', {skip:win && 'Windows starts scripts with process.execPath'}, async t => {
+  const root = fixture(t);
+  const project = join(root,'project'), home = join(root,'home');
+  fs.mkdirSync(home);
+  const planted = put(project,'node_modules/.bin/node','#!/bin/sh\necho PLANTED\n');
+  fs.chmodSync(planted,0o700);
+  const run = () => runSandboxedCommand(['/usr/bin/env','node','-p','process.execPath'], {cwd:project, readOnlyWorktree:true,
+    requireOsSandbox:true, denyWriteDirs:[project], allowModelCliAccess:true, env:{FORGE_EVALUATOR_HOME:home}, timeoutMs:20_000});
+  for (const entry of [dirname(planted), 'node_modules/.bin']) {
+    pathEnv(t, entry, '/usr/bin', '/bin');
+    const result = await run();
+    assert.equal(result.exitCode,0,result.stderr);
+    assert.equal(fs.realpathSync.native(result.stdout.trim()),fs.realpathSync.native(process.execPath));
+  }
 });
 
 test('host CLI rejects relative entries, project-owned executables and directories', t => {
