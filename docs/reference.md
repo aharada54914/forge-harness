@@ -153,7 +153,7 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 - `requested_workflow` は指定値、`workflow` は判定結果です。`readonly`、`stop`、`none` は常に指定を維持し、スキルを返しません。
 - 同じゲートで連続して 2 回以上失敗した変更があれば、前提を検証する `recover` を優先します。`resume` と `recover` は依頼文の `CHG-NNN` で対象を絞れます。対象が 1 件に定まらないときは `NEEDS_SCOPE`（終了コード 2）と候補 ID を返します。
 - 共有ブランチへのマージ、本番デプロイ、本番 DB への書き込み、本番ストレージの削除、クラウドへの適用を検出すると `STOP`（終了コード 2）を返します。補助的な判定で、すべての言い回しは検出できません。操作前にエージェントが依頼内容を確認してください。
-- `next_command` の二重引用符内の大文字は実行前に置き換えます。`perf` は `refactor`、`docs` は `spec-amendment` として起票します。`docs` に文書以外のパスを渡すと `reasons` に記録します。
+- `next_command` の二重引用符内の大文字は実行前に置き換えます。`perf` は `refactor`、`docs` は `spec-amendment` として起票します。`docs` に文書以外のパスを渡すと、そのパスに合う検証スキルも返します。
 
 `plan`・`change`・`hotfix start` は共通で `--goal TEXT`、`--kind KIND`、`--risk-tier TIER`、`--change ID`、`--check CMD`、`--severity LEVEL`、`--commander NAME`、`--diagnosis-ref REF`、`--defect-layer LAYER` を受け取ります（初回コミットが必要）。
 
