@@ -51,9 +51,11 @@ test('every file kind a skill names reaches that skill', t => {
   const names = (path: string, workflow = 'bugfix') => route(root, 'fix', [path], workflow).skills.map(s => s.name);
   for (const path of ['bicepconfig.json','infra/azure/api/cloud-intent.yaml']) assert.ok(names(path).includes('forge-cloud-azure'), path);
   for (const path of ['a.bats','a.psd1','action.yml','.github/actions/x/action.yaml']) assert.ok(names(path).includes('forge-verify-scripts'), path);
-  for (const path of ['docs/a.md','docs/db/a.md','docs/a.png','.github/ISSUE_TEMPLATE/bug.yml','.github/PULL_REQUEST_TEMPLATE']) {
+  for (const path of ['docs/a.md','docs/db/a.md','docs/db/erd.png','.github/ISSUE_TEMPLATE/bug.yml','.github/PULL_REQUEST_TEMPLATE']) {
     assert.deepEqual(names(path,'docs'), ['forge-workflow'], path);
   }
+  assert.deepEqual(names('.github/ISSUE_TEMPLATE/validate.sh','docs'), ['forge-workflow','forge-gate','forge-verify-scripts']);
+  assert.deepEqual(names('.github/pull_request_template_gen.ts','docs'), ['forge-workflow','forge-gate','forge-verify-typescript']);
   assert.deepEqual(names('docs/build.sh','docs'), ['forge-workflow','forge-gate','forge-verify-scripts']);
   assert.deepEqual(names('docs/schema.sql','docs'), ['forge-workflow','forge-gate','forge-sql']);
   assert.deepEqual(names('docs/a.ts','docs'), ['forge-workflow','forge-gate','forge-verify-typescript']);

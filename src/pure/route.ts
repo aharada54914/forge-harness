@@ -55,7 +55,7 @@ const signals = {
     /(?:\b(?:DB|SQL)\b|データベース|テーブル|データ|マイグレーション).{0,35}(?:書き込|書込|書き換|書換|挿入|削除|更新|投入|変更|追加|適用)|(?:SQL|マイグレーション)を実行/i,
   ],
   docs: /(?:^|\/)(?:docs?|documentation)\//i,
-  prose: /\.(?:mdx?|rst|adoc)$|(?:^|\/)(?:readme|changelog|license)$|(?:^|\/)\.github\/(?:issue_template\/|pull_request_template)/i,
+  prose: /\.(?:mdx?|rst|adoc)$|(?:^|\/)(?:readme|changelog|license)$|(?:^|\/)\.github\/(?:issue_template\/[^/]+\.ya?ml|pull_request_template)$|(?:^|\/)(?:docs?|documentation)\/.*\.(?:png|jpe?g|gif|webp|svg|pdf)$/i,
   domain: {
     'forge-sql': /\.sql$|(?:^|\/)(?:db|migrations)\//i,
     'forge-cloud-azure': /\.bicep(?:param)?$|(?:^|\/)bicepconfig\.json$|(?:^|\/)infra\/azure\//i,
