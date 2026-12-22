@@ -40,7 +40,7 @@ node qa/harness.mjs ../..
 
 ## 全体の仕組み
 
-Forge Harness は、Node.js で TypeScript を直接実行します。導入時のビルドやトランスパイルは不要です。フックは既定で macOS・Linux・Windows のすべてが同じ Node ランチャーを使います。macOS / Linux では、C11 で書かれた軽量クライアント `forge-fast` を `forge build-fast` に続けて `forge manifest sync` で任意に導入できます。`forge-fast` はフックイベントを常駐デーモン（Warm Kernel Daemon）へ中継する高速化手段です。Mac での実測では、デーモンなしで `forge-fast` 50 ms・Node 53 ms、デーモンありで `forge-fast` 2.3 ms・Node 53 ms でした。JS/TS のコメント検査は npm パッケージ `typescript` を実行時に読み込むため、初回のみチェックアウト先で `npm ci` を実行します。[依存宣言](package.json)・[コメント検査の実装](src/security/anti-alibi.ts)
+Forge Harness は、Node.js で TypeScript を直接実行します。導入時のビルドやトランスパイルは不要です。フックは既定で macOS・Linux・Windows のすべてが同じ Node ランチャーを使います。macOS / Linux では、C11 で書かれた軽量クライアント `forge-fast` を `forge build-fast` に続けて `forge manifest sync` で任意に導入できます。`forge-fast` はフックイベントを常駐デーモン（Warm Kernel Daemon）へ中継する高速化手段です。Mac での実測では、デーモンなしで `forge-fast` 48 ms・Node 82 ms、デーモンありで `forge-fast` 2.2 ms・Node 82 ms でした。JS/TS のコメント検査は npm パッケージ `typescript` を実行時に読み込むため、初回のみチェックアウト先で `npm ci` を実行します。[依存宣言](package.json)・[コメント検査の実装](src/security/anti-alibi.ts)
 
 ```mermaid
 flowchart TD

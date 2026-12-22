@@ -151,6 +151,8 @@ test('macOS review prefers the app and refuses writable PATH copies without it',
   const first = file(root,'.local/bin/' + nativeName('codex'));
   const second = file(root,'.nvm/bin/' + nativeName('codex'));
   pathEnv(t,dirname(denied),dirname(planted),dirname(first),dirname(second));
+  const {reviewExcludedRoots} = await import('../../src/packs/support.ts');
+  assert.ok(reviewExcludedRoots(root).includes(dirname(dirname(planted))));
   let installed = true;
   const exists = fs.existsSync;
   const mock = t.mock.method(fs,'existsSync', (path: fs.PathLike) => path === bundle ? installed : exists(path));

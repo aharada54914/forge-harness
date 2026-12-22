@@ -88,20 +88,20 @@ test('Windows hook commands guard missing node before every phase', () => {
 });
 
 test('plain PowerShell preserves native exit codes and denies missing node', t => {
-  const shell = ['pwsh', 'powershell.exe'].find(name =>
+  const shells = ['pwsh', 'powershell.exe'].filter(name =>
     !spawnSync(name, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0']).error);
-  if (!shell) return t.skip('Neither pwsh nor powershell.exe is installed');
+  if (!shells.length) return t.skip('Neither pwsh nor powershell.exe is installed');
   const cwd = mkdtempSync(join(tmpdir(), 'forge-powershell-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, '.forge/hooks'), {recursive:true});
   writeFileSync(join(cwd, '.forge/hooks/entry.mjs'), 'process.exit(Number(process.env.TEST_EXIT))');
   const command = JSON.parse(renderHookFile('copilot', cwd, undefined, true, null)).hooks.preToolUse[0].powershell;
-  for (const code of [0, 1, 2, undefined]) {
+  for (const shell of shells) for (const code of [0, 1, 2, undefined]) {
     const result: SpawnSyncReturns<string> = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', '$env:PATH = $env:TEST_PATH; ' + command], {
       cwd, encoding:'utf8', timeout:10000,
       env: {...process.env, TEST_PATH: code === undefined ? cwd : dirname(process.execPath), TEST_EXIT: String(code ?? 0)},
     });
     assert.ifError(result.error);
-    assert.equal(result.status, code ?? 2, result.stderr);
+    assert.equal(result.status, code ?? 2, shell + result.stderr);
   }
 });
