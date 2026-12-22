@@ -133,7 +133,7 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 | --- | --- | --- |
 | `forge init [DIR]` | 対象リポジトリを初期化し 4 ホスト設定を生成。フックは全 OS で Node ランチャー | `sync`、`status` |
 | `forge doctor [--isolation-preflight] [--hygiene]` | Node・manifest、OS 隔離環境、またはポインタ・ADR・スタック設定の衛生を診断 | 環境情報、隔離時は `ok`・`issues`、`--hygiene` 時は `stacks`・`findings` |
-| `forge route "<request>" [--path FILE]... [--json]` | 依頼文（16 KiB まで）、変更パス（256 件まで）、台帳から作業手順を選ぶ。書き込みやコマンド実行は行わない | `workflow`、`change_kind`、`skills`、`stacks`、`reasons`、`alternatives`、`question`、`next_command`。範囲が曖昧なら `NEEDS_SCOPE`、不可逆な操作なら `STOP`（いずれも終了コード 2） |
+| `forge route "<request>" --workflow NAME [--path FILE]... [--json]` | エージェントが選んだ手順を依頼文（16 KiB まで）、変更パス（256 件まで）、台帳と照合する。書き込みやコマンド実行は行わない | `requested_workflow`、`workflow`、`change_kind`、`skills`、`stacks`、`reasons`、`alternatives`、`question`、`next_command` |
 | `forge plan show --change ID --json` | 最新の版を読み取る | 検証計画と改訂番号 |
 | `forge plan revise --change ID --file FILE --json` | 改訂案を登録する | 改訂番号とダイジェスト |
 | `forge plan FEATURE` | 初回機能を登録（`--goal TEXT` でも指定可） | 機能変更宣言と初期台帳 |
@@ -147,6 +147,13 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 | `forge reconcile [ID] [--prepare]` | 仕様照合、統合準備証跡、hotfix の事後処理 | `--prepare` で `reconcile-prepare.json` |
 | `forge retro [--feature NAME] [--change ID]` | 2 回以上繰り返された失敗パターンを抽出 | `candidates` 一覧 |
 | `forge ship [--change ID] [--mode rebuild] [--dry-run]` | 清浄なブランチと現行コミットの承認を確認して PR を作成 | dry-run は対象ブランチ、本実行は PR URL |
+
+`forge route` は依頼文から手順を推測しません。`--workflow` に `bugfix`、`feature`、`refactor`、`deprecation`、`hotfix`、`perf`、`docs`、`land`、`resume`、`recover`、`readonly`、`stop`、`none` のいずれかを指定します。省略または不明な名前は `INVALID_INPUT` です。
+
+- `requested_workflow` は指定値、`workflow` は判定結果です。`readonly`、`stop`、`none` は常に指定を維持し、スキルを返しません。
+- 同じゲートで連続して 2 回以上失敗した変更があれば、前提を検証する `recover` を優先します。`resume` と `recover` は依頼文の `CHG-NNN` で対象を絞れます。対象が 1 件に定まらないときは `NEEDS_SCOPE`（終了コード 2）と候補 ID を返します。
+- 共有ブランチへのマージ、本番デプロイ、本番 DB への書き込み、本番ストレージの削除、クラウドへの適用を検出すると `STOP`（終了コード 2）を返します。補助的な判定で、すべての言い回しは検出できません。操作前にエージェントが依頼内容を確認してください。
+- `next_command` の二重引用符内の大文字は実行前に置き換えます。`perf` は `refactor`、`docs` は `spec-amendment` として起票します。`docs` に文書以外のパスを渡すと `reasons` に記録します。
 
 `plan`・`change`・`hotfix start` は共通で `--goal TEXT`、`--kind KIND`、`--risk-tier TIER`、`--change ID`、`--check CMD`、`--severity LEVEL`、`--commander NAME`、`--diagnosis-ref REF`、`--defect-layer LAYER` を受け取ります（初回コミットが必要）。
 

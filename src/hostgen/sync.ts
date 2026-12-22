@@ -371,8 +371,8 @@ const antigravityAgent = (a: AgentDef, src: string): string => {
 const SKILL_PURPOSE: Readonly<Record<string, string>> = {
   'forge-workflow': 'plan, change, overdrive, arena, interrogate, hillclimb, ablate, retro, ketchup, dashboard',
   'forge-mode': 'entry: route a request to its workflow and skills',
-  'forge-gate': 'verify a change and evaluate gate evidence',
-  'forge-land': 'prepare a pull request and check delivery readiness',
+  'forge-gate': 'turn required behaviour into a failing check and calibrate it with planted mutants',
+  'forge-land': 'open or repair a Forge pull request and stop before the merge',
   'forge-verify-typescript': 'verify TypeScript and JavaScript changes',
   'forge-verify-web': 'verify web UI changes',
   'forge-verify-python': 'verify Python changes',

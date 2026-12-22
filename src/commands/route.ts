@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { ForgeError, type WorkflowRun } from '../contracts.ts';
 import { readState } from '../ledger/epoch-store.ts';
 import { detectStacks, loadProjectStackConfig, STACK_PACKS } from '../packs/stacks.ts';
-import { selectRoute, type RoutePath, type Stack } from '../pure/route.ts';
+import { selectRoute, workflows, type RoutePath, type Stack } from '../pure/route.ts';
 
 const names: Record<keyof typeof STACK_PACKS, Stack> = {
   'ts-biome-oxlint':'typescript', 'web-ui':'web', 'python-ruff':'python', 'go-golangci':'go', 'rust-clippy':'rust',
@@ -44,7 +44,9 @@ function openChanges(root: string) {
   return changes;
 }
 
-export function route(root: string, request: string, files: string[]) {
+export function route(root: string, request: string, files: string[], name: string | undefined) {
+  const workflow = workflows.find(value => value === name);
+  if (!workflow) invalid('Expected --workflow ' + workflows.join(', '));
   if (!request.trim() || request.includes('\0') || Buffer.byteLength(request) > 16384 || files.length > 256)
     invalid('Expected a non-empty request up to 16 KiB and at most 256 paths');
   root = resolve(root);
@@ -70,7 +72,7 @@ export function route(root: string, request: string, files: string[]) {
     return {path,stacks,nearest,besideTla};
   }
   const changes = openChanges(root);
-  const input = {request:request.trim(), paths:paths.map(describe), stacks:[], changes};
+  const input = {workflow, request:request.trim(), paths:paths.map(describe), stacks:[], changes};
   const result = selectRoute(input);
   if (paths.length || !result.skills.some(s => s.name === 'forge-gate')) return result;
   if (stat(join(root,'forge.config.json'))?.isSymbolicLink()) invalid('Linked project config');

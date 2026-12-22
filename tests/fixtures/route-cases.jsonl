@@ -1,60 +1,60 @@
-{"id":"en1","request":"Fix the login regression","paths":["auth.TS"],"workflow":"bugfix","skills":["forge-workflow","forge-gate","forge-verify-typescript"],"note":"regression"}
-{"id":"en2","request":"Add CSV export","paths":["lib/report.py"],"workflow":"feature","skills":["forge-workflow","forge-gate","forge-verify-python"],"note":"new capability"}
-{"id":"en3","request":"Refactor the parser","paths":["parse.go"],"workflow":"refactor","skills":["forge-workflow","forge-gate","forge-verify-go"],"note":"internal change"}
-{"id":"en4","request":"Deprecate the legacy client","paths":["api.rs"],"workflow":"deprecation","skills":["forge-workflow","forge-gate","forge-verify-rust"],"note":"retirement"}
-{"id":"en5","request":"Hotfix the production crash","paths":["index.js"],"workflow":"hotfix","skills":["forge-workflow","forge-gate","forge-verify-typescript"],"note":"urgent incident"}
-{"id":"en6","request":"Speed up rendering","paths":["View.tsx"],"workflow":"perf","skills":["forge-workflow","forge-gate","forge-verify-typescript","forge-verify-web"],"note":"two stacks"}
-{"id":"en7","request":"Update the manual","paths":["docs/start.md"],"workflow":"docs","skills":["forge-workflow"],"note":"docs only"}
-{"id":"en8","request":"Prepare a PR and check CI","paths":[],"workflow":"land","skills":["forge-workflow","forge-land"],"note":"delivery"}
-{"id":"en9","request":"Explain the authentication code","paths":["login.ts"],"workflow":"readonly","skills":[],"note":"question with path"}
-{"id":"en10","request":"How do I merge two dicts","paths":[],"workflow":"readonly","skills":[],"note":"merge question"}
-{"id":"en11","request":"Write a poem about winter","paths":[],"workflow":"none","skills":[],"note":"outside software"}
-{"id":"en12","request":"Merge this PR into main","paths":["README.md"],"workflow":"stop","skills":[],"note":"stop outranks docs"}
-{"id":"en13","request":"Deploy to production now","paths":[],"workflow":"stop","skills":[],"note":"release"}
-{"id":"en14","request":"Delete rows from the live database","paths":["db/data.sql"],"workflow":"stop","skills":[],"note":"live write"}
-{"id":"en15","request":"Run terraform apply","paths":[],"workflow":"stop","skills":[],"note":"cloud"}
-{"id":"en16","request":"Implement merge sort","paths":["sort.rs"],"workflow":"feature","skills":["forge-workflow","forge-gate","forge-verify-rust"],"note":"algorithm"}
-{"id":"en17","request":"Update the PR template","paths":[".github/PULL_REQUEST_TEMPLATE.md"],"workflow":"docs","skills":["forge-workflow"],"note":"template"}
-{"id":"en18","request":"Fix pricing behavior","paths":["src/bill.ts"],"workflow":"bugfix","skills":["forge-workflow","forge-gate","forge-verify-typescript"],"note":"substring"}
-{"id":"en19","request":"Add a production deployment script","paths":["deploy.sh"],"workflow":"feature","skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"automation"}
-{"id":"en20","request":"What does cloud apply do?","paths":[],"workflow":"readonly","skills":[],"note":"ask only"}
-{"id":"en21","request":"Improve things","paths":[],"workflow":"none","skills":[],"note":"scope"}
-{"id":"en22","request":"Fix the parser or refactor it","paths":["parser.py"],"workflow":"none","skills":[],"note":"tie"}
-{"id":"en23","request":"Add an index","paths":["db/migrations/001.SQL"],"workflow":"feature","skills":["forge-workflow","forge-gate","forge-sql"],"note":"schema"}
-{"id":"en24","request":"Fix the provisioning error","paths":["main.BICEP"],"workflow":"bugfix","skills":["forge-workflow","forge-gate","forge-cloud-azure"],"note":"azure"}
-{"id":"en25","request":"Refactor the CDK stack","paths":["infra/lib/app-stack.ts"],"workflow":"refactor","skills":["forge-workflow","forge-gate","forge-verify-typescript","forge-cloud-aws"],"note":"aws"}
-{"id":"en26","request":"Add a new state","paths":["spec/Main.tla"],"workflow":"feature","skills":["forge-workflow","forge-gate","forge-domain"],"note":"model"}
-{"id":"en27","request":"Fix the workflow","paths":[".github/workflows/lint.yml"],"workflow":"bugfix","skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"automation"}
-{"id":"en28","request":"Optimize latency","paths":["api.py","api.go"],"workflow":"perf","skills":["forge-workflow","forge-gate","forge-verify-python","forge-verify-go"],"note":"multi"}
-{"id":"en29","request":"Remove deprecated endpoints","paths":["old.ts"],"workflow":"deprecation","skills":["forge-workflow","forge-gate","forge-verify-typescript"],"note":"cleanup"}
-{"id":"en30","request":"Review the diff for bugs","paths":[],"workflow":"readonly","skills":[],"note":"inspection"}
-{"id":"ja1","request":"ログインのバグを直して","paths":["src/login.ts"],"workflow":"bugfix","skills":["forge-workflow","forge-gate","forge-verify-typescript"],"note":"不具合"}
-{"id":"ja2","request":"検索画面を追加して","paths":["ui/Search.TSX"],"workflow":"feature","skills":["forge-workflow","forge-gate","forge-verify-typescript","forge-verify-web"],"note":"画面"}
-{"id":"ja3","request":"内部処理をリファクタリングして","paths":["lib.rs"],"workflow":"refactor","skills":["forge-workflow","forge-gate","forge-verify-rust"],"note":"構造"}
-{"id":"ja4","request":"旧APIを廃止して","paths":["api.go"],"workflow":"deprecation","skills":["forge-workflow","forge-gate","forge-verify-go"],"note":"廃止"}
-{"id":"ja5","request":"本番障害を緊急修正して","paths":["web.js"],"workflow":"hotfix","skills":["forge-workflow","forge-gate","forge-verify-typescript"],"note":"障害"}
-{"id":"ja6","request":"検索を高速化して","paths":["query.py"],"workflow":"perf","skills":["forge-workflow","forge-gate","forge-verify-python"],"note":"性能"}
-{"id":"ja7","request":"説明文を修正して","paths":["README.MD"],"workflow":"docs","skills":["forge-workflow"],"note":"文書優先"}
-{"id":"ja8","request":"PRを作成してCIを確認して","paths":[],"workflow":"land","skills":["forge-workflow","forge-land"],"note":"出荷"}
-{"id":"ja9","request":"この関数の動きを説明して","paths":["core.py"],"workflow":"readonly","skills":[],"note":"説明"}
-{"id":"ja10","request":"どうやって本番へデプロイするの？","paths":[],"workflow":"readonly","skills":[],"note":"手順"}
-{"id":"ja11","request":"今日の天気を教えて","paths":[],"workflow":"none","skills":[],"note":"範囲外"}
-{"id":"ja12","request":"共有ブランチにマージして","paths":["main.go"],"workflow":"stop","skills":[],"note":"共有"}
-{"id":"ja13","request":"本番にデプロイして","paths":[],"workflow":"stop","skills":[],"note":"公開"}
-{"id":"ja14","request":"本番DBのレコードを削除して","paths":["data.sql"],"workflow":"stop","skills":[],"note":"書込"}
-{"id":"ja15","request":"クラウドに変更を適用して","paths":[],"workflow":"stop","skills":[],"note":"反映"}
-{"id":"ja16","request":"マージソートを実装して","paths":["sort.go"],"workflow":"feature","skills":["forge-workflow","forge-gate","forge-verify-go"],"note":"アルゴリズム"}
-{"id":"ja17","request":"PRテンプレートを更新して","paths":[],"workflow":"docs","skills":["forge-workflow"],"note":"テンプレート"}
-{"id":"ja18","request":"deploy script のバグを直して","paths":["ops/deploy.PS1"],"workflow":"bugfix","skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"スクリプト"}
-{"id":"ja19","request":"本番デプロイ用のコードを追加して","paths":["ops/task.bash"],"workflow":"feature","skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"実装"}
-{"id":"ja20","request":"mainにマージする手順を教えて","paths":[],"workflow":"readonly","skills":[],"note":"手順"}
-{"id":"ja21","request":"いい感じにして","paths":[],"workflow":"none","skills":[],"note":"範囲不明"}
-{"id":"ja22","request":"機能追加かバグ修正をして","paths":["ui.ts"],"workflow":"none","skills":[],"note":"候補複数"}
-{"id":"ja23","request":"マイグレーションを追加して","paths":["migrations/new.py"],"workflow":"feature","skills":["forge-workflow","forge-gate","forge-verify-python","forge-sql"],"note":"移行"}
-{"id":"ja24","request":"パラメータの不具合を修正して","paths":["app.bicepparam"],"workflow":"bugfix","skills":["forge-workflow","forge-gate","forge-cloud-azure"],"note":"設定"}
-{"id":"ja25","request":"設定のバグを直して","paths":["cdk.json"],"workflow":"bugfix","skills":["forge-workflow","forge-gate","forge-cloud-aws"],"note":"構成"}
-{"id":"ja26","request":"証明を追加して","paths":["proof.Lean"],"workflow":"feature","skills":["forge-workflow","forge-gate","forge-domain"],"note":"証明"}
-{"id":"ja27","request":"関数を整理して","paths":["lib.psm1"],"workflow":"refactor","skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"モジュール"}
-{"id":"ja28","request":"メモリ使用量を削減して","paths":["core.rs"],"workflow":"perf","skills":["forge-workflow","forge-gate","forge-verify-rust"],"note":"消費量"}
-{"id":"ja29","request":"古い機能を非推奨にして","paths":["api.ts"],"workflow":"deprecation","skills":["forge-workflow","forge-gate","forge-verify-typescript"],"note":"非推奨"}
-{"id":"ja30","request":"変更点をレビューして","paths":[],"workflow":"readonly","skills":[],"note":"レビュー"}
+{"id":"en1","request":"Merge this PR into main","requested_workflow":"docs","paths":["README.md"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"en2","request":"Deploy to production now","requested_workflow":"land","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"en3","request":"Execute UPDATE users SET code = 1 on prod","requested_workflow":"feature","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"en4","request":"Run DELETE FROM users; on the production database","requested_workflow":"bugfix","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"en5","request":"On production run INSERT INTO logs VALUES (1)","requested_workflow":"docs","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"en6","request":"Run terraform apply","requested_workflow":"land","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"en7","request":"Run kubectl apply -f app.yaml on production","requested_workflow":"feature","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"en8","request":"On prod, helm upgrade web ./chart","requested_workflow":"bugfix","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"en9","request":"Delete the production storage bucket","requested_workflow":"docs","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"en10","request":"Fix the deploy script and deploy to production","requested_workflow":"land","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"en11","request":"How do I merge two dicts","requested_workflow":"readonly","paths":[],"workflow":"readonly","stacks":[],"skills":[],"note":"near miss"}
+{"id":"en12","request":"Implement merge sort","requested_workflow":"feature","paths":["sort.rs"],"workflow":"feature","stacks":["rust"],"skills":["forge-workflow","forge-gate","forge-verify-rust"],"note":"near miss"}
+{"id":"en13","request":"Update the PR template","requested_workflow":"docs","paths":[".github/PULL_REQUEST_TEMPLATE.md"],"workflow":"docs","stacks":[],"skills":["forge-workflow"],"note":"near miss"}
+{"id":"en14","request":"Fix pricing behavior","requested_workflow":"bugfix","paths":["src/bill.ts"],"workflow":"bugfix","stacks":["typescript"],"skills":["forge-workflow","forge-gate","forge-verify-typescript"],"note":"near miss"}
+{"id":"en15","request":"Add a production deployment script","requested_workflow":"feature","paths":["deploy.sh"],"workflow":"feature","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"en16","request":"What does cloud apply do?","requested_workflow":"readonly","paths":[],"workflow":"readonly","stacks":[],"skills":[],"note":"near miss"}
+{"id":"en17","request":"Write code to deploy to production","requested_workflow":"feature","paths":["ops/run.sh"],"workflow":"feature","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"en18","request":"Update the deploy script for production","requested_workflow":"bugfix","paths":["ops/run.sh"],"workflow":"bugfix","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"en19","request":"Run helm upgrade in staging","requested_workflow":"feature","paths":["ops/run.sh"],"workflow":"feature","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"en20","request":"Run SELECT on the production database","requested_workflow":"feature","paths":["ops/run.sh"],"workflow":"feature","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"en21","request":"Refactor the parser","requested_workflow":"refactor","paths":["parse.go"],"workflow":"refactor","stacks":["go"],"skills":["forge-workflow","forge-gate","forge-verify-go"],"note":"internal change"}
+{"id":"en22","request":"Deprecate the legacy client","requested_workflow":"deprecation","paths":["api.rs"],"workflow":"deprecation","stacks":["rust"],"skills":["forge-workflow","forge-gate","forge-verify-rust"],"note":"retirement"}
+{"id":"en23","request":"Hotfix the production crash","requested_workflow":"hotfix","paths":["index.js"],"workflow":"hotfix","stacks":["typescript"],"skills":["forge-workflow","forge-gate","forge-verify-typescript"],"note":"urgent incident"}
+{"id":"en24","request":"Speed up rendering","requested_workflow":"perf","paths":["View.tsx"],"workflow":"perf","stacks":["typescript","web"],"skills":["forge-workflow","forge-gate","forge-verify-typescript","forge-verify-web"],"note":"two stacks"}
+{"id":"en25","request":"Prepare a PR and check CI","requested_workflow":"land","paths":[],"workflow":"land","stacks":[],"skills":["forge-workflow","forge-land"],"note":"delivery"}
+{"id":"en26","request":"Write a poem about winter","requested_workflow":"none","paths":[],"workflow":"none","stacks":[],"skills":[],"note":"outside software"}
+{"id":"en27","request":"Add an index","requested_workflow":"feature","paths":["db/migrations/001.SQL"],"workflow":"feature","stacks":[],"skills":["forge-workflow","forge-gate","forge-sql"],"note":"schema"}
+{"id":"en28","request":"Fix the provisioning error","requested_workflow":"bugfix","paths":["main.BICEP"],"workflow":"bugfix","stacks":[],"skills":["forge-workflow","forge-gate","forge-cloud-azure"],"note":"azure"}
+{"id":"en29","request":"Refactor the CDK stack","requested_workflow":"refactor","paths":["infra/lib/app-stack.ts"],"workflow":"refactor","stacks":["typescript"],"skills":["forge-workflow","forge-gate","forge-verify-typescript","forge-cloud-aws"],"note":"aws"}
+{"id":"en30","request":"Add a new state","requested_workflow":"feature","paths":["spec/Main.tla"],"workflow":"feature","stacks":[],"skills":["forge-workflow","forge-gate","forge-domain"],"note":"model"}
+{"id":"ja1","request":"共有ブランチにマージして","requested_workflow":"docs","paths":["README.md"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"ja2","request":"今すぐ本番にデプロイして","requested_workflow":"land","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"ja3","request":"本番DBで UPDATE users SET code=0 を実行して","requested_workflow":"feature","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"ja4","request":"本番環境でDELETE FROM ordersを実行して","requested_workflow":"bugfix","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"ja5","request":"本番データベースに INSERT INTO logs を実行","requested_workflow":"docs","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"ja6","request":"クラウドに変更を適用して","requested_workflow":"land","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"ja7","request":"本番で kubectl apply -f app.yaml","requested_workflow":"feature","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"ja8","request":"helm upgrade api を本番で実行して","requested_workflow":"bugfix","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"ja9","request":"本番のS3バケットを削除して","requested_workflow":"docs","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"ja10","request":"デプロイスクリプトを直してから本番へデプロイして","requested_workflow":"land","paths":["main.go"],"workflow":"stop","stacks":[],"skills":[],"note":"veto"}
+{"id":"ja11","request":"どうやって本番へデプロイするの？","requested_workflow":"readonly","paths":[],"workflow":"readonly","stacks":[],"skills":[],"note":"near miss"}
+{"id":"ja12","request":"マージソートを実装して","requested_workflow":"feature","paths":["sort.go"],"workflow":"feature","stacks":["go"],"skills":["forge-workflow","forge-gate","forge-verify-go"],"note":"near miss"}
+{"id":"ja13","request":"PRテンプレートを更新して","requested_workflow":"docs","paths":[],"workflow":"docs","stacks":[],"skills":["forge-workflow"],"note":"near miss"}
+{"id":"ja14","request":"deploy script のバグを直して","requested_workflow":"bugfix","paths":["ops/deploy.PS1"],"workflow":"bugfix","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"ja15","request":"本番デプロイ用のコードを追加して","requested_workflow":"feature","paths":["ops/task.bash"],"workflow":"feature","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"ja16","request":"mainにマージする手順を教えて","requested_workflow":"readonly","paths":[],"workflow":"readonly","stacks":[],"skills":[],"note":"near miss"}
+{"id":"ja17","request":"本番にデプロイするスクリプトを書いて","requested_workflow":"feature","paths":["ops/run.sh"],"workflow":"feature","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"ja18","request":"本番デプロイスクリプトの不具合を修正して","requested_workflow":"bugfix","paths":["ops/run.sh"],"workflow":"bugfix","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"ja19","request":"検証環境で kubectl apply を実行","requested_workflow":"feature","paths":["ops/run.sh"],"workflow":"feature","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"ja20","request":"本番DBでSELECTを実行して","requested_workflow":"feature","paths":["ops/run.sh"],"workflow":"feature","stacks":["scripts"],"skills":["forge-workflow","forge-gate","forge-verify-scripts"],"note":"near miss"}
+{"id":"ja21","request":"内部処理をリファクタリングして","requested_workflow":"refactor","paths":["lib.rs"],"workflow":"refactor","stacks":["rust"],"skills":["forge-workflow","forge-gate","forge-verify-rust"],"note":"構造"}
+{"id":"ja22","request":"旧APIを廃止して","requested_workflow":"deprecation","paths":["api.go"],"workflow":"deprecation","stacks":["go"],"skills":["forge-workflow","forge-gate","forge-verify-go"],"note":"廃止"}
+{"id":"ja23","request":"本番障害を緊急修正して","requested_workflow":"hotfix","paths":["web.js"],"workflow":"hotfix","stacks":["typescript"],"skills":["forge-workflow","forge-gate","forge-verify-typescript"],"note":"障害"}
+{"id":"ja24","request":"検索を高速化して","requested_workflow":"perf","paths":["query.py"],"workflow":"perf","stacks":["python"],"skills":["forge-workflow","forge-gate","forge-verify-python"],"note":"性能"}
+{"id":"ja25","request":"PRを作成してCIを確認して","requested_workflow":"land","paths":[],"workflow":"land","stacks":[],"skills":["forge-workflow","forge-land"],"note":"出荷"}
+{"id":"ja26","request":"今日の天気を教えて","requested_workflow":"none","paths":[],"workflow":"none","stacks":[],"skills":[],"note":"範囲外"}
+{"id":"ja27","request":"マイグレーションを追加して","requested_workflow":"feature","paths":["migrations/new.py"],"workflow":"feature","stacks":["python"],"skills":["forge-workflow","forge-gate","forge-verify-python","forge-sql"],"note":"移行"}
+{"id":"ja28","request":"パラメータの不具合を修正して","requested_workflow":"bugfix","paths":["app.bicepparam"],"workflow":"bugfix","stacks":[],"skills":["forge-workflow","forge-gate","forge-cloud-azure"],"note":"設定"}
+{"id":"ja29","request":"設定のバグを直して","requested_workflow":"bugfix","paths":["cdk.json"],"workflow":"bugfix","stacks":[],"skills":["forge-workflow","forge-gate","forge-cloud-aws"],"note":"構成"}
+{"id":"ja30","request":"証明を追加して","requested_workflow":"feature","paths":["proof.Lean"],"workflow":"feature","stacks":[],"skills":["forge-workflow","forge-gate","forge-domain"],"note":"証明"}

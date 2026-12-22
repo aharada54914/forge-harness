@@ -9,12 +9,15 @@ import { harness, ledgerThrough, put, runFixture, tempRepo } from './fixtures.ts
 
 const cases = readFileSync(join(harness, 'tests/fixtures/route-cases.jsonl'), 'utf8').trim().split('\n');
 for (const line of cases) {
-  const { id, request, paths, workflow, skills, note } = JSON.parse(line);
+  const { id, request, paths, requested_workflow, workflow, stacks, skills, note } = JSON.parse(line);
   test(`route ${id} ${note}`, t => {
-    const result = route(tempRepo(t), request, paths);
+    const result = route(tempRepo(t), request, paths, requested_workflow);
+    assert.equal(result.requested_workflow, requested_workflow);
     assert.equal(result.workflow, workflow);
+    assert.deepEqual(result.stacks, stacks);
+    assert.equal(result.status, workflow === 'stop' ? 'STOP' : 'OK');
+    if (requested_workflow !== workflow) assert.ok(result.reasons.some(r => r.signal === 'stop' && r.chose === 'stop'));
     assert.deepEqual(result.skills, skills.map((name: string) => ({ name, path: `.agents/skills/${name}/SKILL.md` })));
-    if (result.status !== 'NEEDS_SCOPE') assert.ok(result.reasons.length);
     if (['readonly','stop','none'].includes(workflow)) {
       assert.equal(result.change_kind, null);
       assert.equal(result.next_command, null);
@@ -22,109 +25,116 @@ for (const line of cases) {
   });
 }
 
-test('pricing and behavior do not imply PR or CI', t => {
-  assert.equal(route(tempRepo(t), 'pricing behavior', []).status, 'NEEDS_SCOPE');
-});
-test('a shared merge overrides document paths', t => {
-  assert.equal(route(tempRepo(t), 'Merge into main', ['docs/start.md']).workflow, 'stop');
-});
-test('scope questions never load skills', t => {
-  for (const request of ['do something', 'fix or refactor', '修正か機能追加']) {
-    const result = route(tempRepo(t), request, ['a.ts']);
-    assert.equal(result.status, 'NEEDS_SCOPE');
-    assert.equal(result.exitCode, 2);
-    assert.ok(result.question && result.alternatives.length <= 3);
-    assert.deepEqual(result.skills, []);
-  }
-});
 test('route validates requests and paths before reading projects', t => {
   const root = tempRepo(t);
   for (const request of ['', '  ', 'a\0b', '字'.repeat(5462)])
-    assert.throws(() => route(root, request, []), { code: 'INVALID_INPUT' });
+    assert.throws(() => route(root, request, [], 'bugfix'), { code: 'INVALID_INPUT' });
   for (const paths of [['../a'], ['..\\a'], ['C:\\outside.ts'], ['/outside'], ['a\0b'], [''], Array(257).fill('x')])
-    assert.throws(() => route(root, 'fix', paths), { code: 'INVALID_INPUT' });
-  assert.equal(route(root, 'fix '.padEnd(16384), Array(256).fill('a.Ts')).workflow, 'bugfix');
+    assert.throws(() => route(root, 'fix', paths, 'bugfix'), { code: 'INVALID_INPUT' });
+  assert.equal(route(root, 'fix '.padEnd(16384), Array(256).fill('a.Ts'), 'bugfix').workflow, 'bugfix');
 });
 test('nearest manifest and explicit extensions are scoped per path', t => {
   const root = tempRepo(t);
   put(root, 'package.json', {});
   put(root, 'svc/go.mod', '');
   put(root, 'svc/py/pyproject.toml', '');
-  assert.deepEqual(route(root, 'fix', ['svc\\py\\src\\data.json']).stacks, ['python']);
-  assert.deepEqual(route(root, 'fix', ['svc/src/config.yaml']).stacks, ['go']);
-  assert.deepEqual(route(root, 'fix', ['svc\\a.TsX', 'x.PsM1']).stacks, ['typescript','web','scripts']);
-  assert.deepEqual(route(root, 'fix', ['query.SQL']).skills.map(s => s.name), ['forge-workflow','forge-gate','forge-sql']);
-  assert.ok(!route(root, 'fix', ['spec/x.cfg']).skills.some(s => s.name === 'forge-domain'));
+  assert.deepEqual(route(root, 'fix', ['svc\\py\\src\\data.json'], 'bugfix').stacks, ['python']);
+  assert.deepEqual(route(root, 'fix', ['svc/src/config.yaml'], 'bugfix').stacks, ['go']);
+  assert.deepEqual(route(root, 'fix', ['svc\\a.TsX', 'x.PsM1'], 'bugfix').stacks, ['typescript','web','scripts']);
+  assert.deepEqual(route(root, 'fix', ['query.SQL'], 'bugfix').skills.map(s => s.name), ['forge-workflow','forge-gate','forge-sql']);
+  assert.ok(!route(root, 'fix', ['spec/x.cfg'], 'bugfix').skills.some(s => s.name === 'forge-domain'));
   put(root, 'spec/y.TLA', '');
-  assert.ok(route(root, 'fix', ['spec/x.CfG']).skills.some(s => s.name === 'forge-domain'));
+  assert.ok(route(root, 'fix', ['spec/x.CfG'], 'bugfix').skills.some(s => s.name === 'forge-domain'));
 });
 test('reject links on the path and ignore linked manifests', t => {
   const root = tempRepo(t);
   const target = tempRepo(t);
   put(target, 'go.mod', '');
   symlinkSync(target, join(root,'alias'), 'junction');
-  assert.throws(() => route(root, 'fix', ['alias/x.go']), {code:'INVALID_INPUT'});
+  assert.throws(() => route(root, 'fix', ['alias/x.go'], 'bugfix'), {code:'INVALID_INPUT'});
   symlinkSync(join(target,'go.mod'), join(root,'go.mod'));
-  assert.deepEqual(route(root, 'fix', []).stacks, []);
+  assert.deepEqual(route(root, 'fix', [], 'bugfix').stacks, []);
 });
 test('only code changes use project fallback and cap verification at three', t => {
   const root = tempRepo(t);
   for (const name of ['package.json','go.mod','Cargo.toml','index.html','pyproject.toml']) put(root, name, '');
-  const result = route(root, 'fix errors', []);
+  const result = route(root, 'fix errors', [], 'bugfix');
   assert.equal(result.stacks.length, 5);
   assert.equal(result.skills.length, 5);
   assert.equal(result.alternatives.length, 2);
-  assert.deepEqual(route(root, 'prepare PR', []).stacks, []);
-  assert.equal(route(root, 'fix', ['x.tsx','x.py','x.go','x.rs']).skills.length, 7);
+  assert.deepEqual(route(root, 'prepare PR', [], 'land').stacks, []);
+  assert.equal(route(root, 'fix', ['x.tsx','x.py','x.go','x.rs'], 'bugfix').skills.length, 7);
 });
-test('ledger precedence, selection and read-only CLI', t => {
+test('CLI requires a valid workflow and runs without writes or child processes', t => {
   const root = tempRepo(t);
   ledgerThrough(root,'CHG-001',['SCOPING']);
-  function snapshot() {
-    return readdirSync(root, { recursive:true, encoding:'utf8' }).sort().map(p => [p,statSync(join(root,p)).mtimeMs]);
-  }
+  const snapshot = () => readdirSync(root, {recursive:true, encoding:'utf8'}).sort().map(p => [p,statSync(join(root,p)).mtimeMs]);
   const before = snapshot();
   const run = (...args: string[]) => spawnSync(process.execPath, ['--permission','--allow-fs-read=*',join(harness,'bin/forge.mjs'),'route',...args,'--json'], {cwd:root, encoding:'utf8'});
-  const result = run('continue');
+  for (const args of [[], ['--workflow'], ['--workflow',''], ['--workflow','--path','x.ts'], ['--workflow','auto']]) {
+    const result = run('continue', ...args);
+    assert.equal(result.status, 2, result.stderr);
+    const error = JSON.parse(result.stdout);
+    assert.equal(error.code, 'INVALID_INPUT');
+    for (const name of 'bugfix feature refactor deprecation hotfix perf docs land resume recover readonly stop none'.split(' '))
+      assert.ok(error.message.includes(name));
+  }
+  const result = run('continue','--workflow','resume');
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(JSON.parse(result.stdout).next_command, 'forge overdrive --resume CHG-001');
-  assert.equal(route(root,'CHG-001 を続けて',[]).workflow, 'resume');
-  assert.equal(run('unclear', '--path', 'one.ts', '--path', 'two.py').status, 2);
-  assert.equal(JSON.parse(run('').stdout).code, 'INVALID_INPUT');
+  assert.deepEqual(JSON.parse(run('continue','--workflow','feature','--path','a.ts','--path','b.py').stdout).stacks,['typescript','python']);
   assert.deepEqual(snapshot(), before);
+});
+test('scope questions never load skills', t => {
+  const root = tempRepo(t);
+  for (const ids of [[],['CHG-001','CHG-002']]) {
+    for (const id of ids) ledgerThrough(root,id,['SCOPING']);
+    for (const workflow of ['resume','recover']) {
+      for (const request of ['continue','Deploy to production','CHG-003','CHG-001 and CHG-002']) {
+        const result = route(root,request,['a.ts'],workflow);
+        assert.equal(result.status,'NEEDS_SCOPE');
+        assert.ok(result.question && result.exitCode === 2);
+        assert.deepEqual(result.alternatives,ids);
+        assert.deepEqual(result.skills,[]);
+        assert.equal(result.next_command,null);
+      }
+      if (ids.length) assert.match(route(root,'chg-002 を続けて',[],workflow).next_command!, /CHG-002/);
+    }
+  }
+});
+test('a waiting premise attack overrides the agent and veto', () => {
   const open = runFixture({consecutive_same_gate_failures:2, last_failed_gate_id:'tests'});
-  const recovery = selectRoute({request:'Deploy to production', paths:[], stacks:[], changes:[open]});
-  assert.equal(recovery.workflow, 'recover');
-  assert.match(recovery.next_command!, /diagnose .*--attack-premise/);
-  ledgerThrough(root,'CHG-002',['SCOPING']);
-  assert.equal(route(root,'continue',[]).status, 'NEEDS_SCOPE');
-  assert.equal(route(root,'resume CHG-002',[]).next_command, 'forge overdrive --resume CHG-002');
+  const input = {request:'Deploy to production', paths:[], stacks:[], changes:[open]};
+  const recovery = selectRoute({...input,workflow:'feature'});
+  assert.equal(recovery.workflow,'recover');
+  assert.equal(recovery.requested_workflow,'feature');
+  assert.ok(recovery.reasons.some(r => r.signal === 'ledger' && r.match.includes('CHG-001') && r.chose === 'recover'));
+  assert.match(recovery.next_command!, /diagnose .*--attack-premise --change CHG-001 --gate tests/);
+  const changes = [open, {...open,change_id:'CHG-002'}];
+  const ambiguous = selectRoute({...input,workflow:'resume',changes});
+  assert.equal(ambiguous.status,'NEEDS_SCOPE');
+  assert.deepEqual(ambiguous.alternatives,['CHG-001','CHG-002']);
+  assert.match(selectRoute({...input,workflow:'resume',changes,request:'CHG-002'}).next_command!, /--change CHG-002/);
+  for (const workflow of ['readonly','stop','none'] as const) {
+    const result = selectRoute({...input,workflow});
+    assert.equal(result.workflow,workflow);
+    assert.deepEqual(result.skills,[]);
+  }
 });
-
-test('distinguishes implementation, independent actions and questions', t => {
+test('the agent owns intent and next commands have only quoted placeholders', t => {
   const root = tempRepo(t);
-  for (const [request, workflow] of [
-    ['Write code to deploy to production','feature'],
-    ['本番にデプロイするスクリプトを書いて','feature'],
-    ['Add a weather widget','feature'],
-    ['Fix the CI script','bugfix'],
-    ['Fix the deploy script and deploy to production','stop'],
-    ['本番DBにレコードを書き込んで','stop'],
-    ['Apply the migrations to production','stop'],
-    ['Explain how to update production DB records','readonly'],
-    ['Open a pull request for review','land'],
-    ['Create a pull request template','docs'],
-  ]) assert.equal(route(root, request, []).workflow, workflow, request);
-  assert.equal(route(root, 'add export and fix login', []).status, 'NEEDS_SCOPE');
-});
-
-test('no-path routing respects configured stacks and ignores unrelated manifests', t => {
-  const root = tempRepo(t);
+  const request = 'continue CHG-123 or fix "$(bad)"?';
+  for (const [workflow,kind] of Object.entries({perf:'refactor',docs:'spec-amendment',feature:'feature',bugfix:'bugfix',refactor:'refactor',deprecation:'deprecation'})) {
+    const result = route(root,request,['src/lib.ts'],workflow);
+    assert.equal(result.workflow,workflow);
+    assert.equal(result.change_kind,kind);
+    assert.equal(result.next_command,'forge change "GOAL" --kind '+kind+' --check "CHECK"');
+    if (workflow === 'docs') assert.ok(result.reasons.some(r => r.signal === 'path' && r.match === 'src/lib.ts'));
+  }
+  assert.match(route(root,request,[],'hotfix').next_command!, /^forge hotfix start "INCIDENT".*--check "CHECK"/);
+  assert.equal(route(root,request,[],'land').next_command,'forge ship --dry-run');
   put(root,'forge.config.json',{schema:'forge-config/v1',stacks:['rust-clippy']});
   put(root,'package.json',{});
-  const result = route(root,'Optimize lookup',[]);
-  assert.equal(result.change_kind,'refactor');
-  assert.deepEqual(result.stacks,['rust']);
-  assert.ok(result.reasons.some(r => r.signal === 'stack' && r.match === 'rust'));
-  assert.deepEqual(route(root,'add tests',['sub/lib.py']).stacks,['python']);
+  assert.deepEqual(route(root,request,[],'perf').stacks,['rust']);
+  assert.deepEqual(route(root,request,['sub/lib.py'],'feature').stacks,['python']);
 });
