@@ -54,7 +54,8 @@ const signals = {
     /\b(?:write|insert|delete|drop|update|truncate|alter|migrate|apply)\b.{0,80}\b(?:db|database|sql|rows?|tables?|migrations?)\b|\b(?:db|database)\b.{0,45}\b(?:write|insert|delete|drop|update|truncate|migrate)\b|\b(?:apply|run|execute|drop|truncate)\b.{0,35}\b(?:sql|migrations?|table)\b/i,
     /(?:\b(?:DB|SQL)\b|データベース|テーブル|データ|マイグレーション).{0,35}(?:書き込|書込|書き換|書換|挿入|削除|更新|投入|変更|追加|適用)|(?:SQL|マイグレーション)を実行/i,
   ],
-  docs: /(?:^|\/)(?:docs?|documentation)\/|\.(?:mdx?|rst|adoc)$|(?:^|\/)(?:readme|changelog|license)$/i,
+  docs: /(?:^|\/)(?:docs?|documentation)\//i,
+  prose: /\.(?:mdx?|rst|adoc)$|(?:^|\/)(?:readme|changelog|license)$|(?:^|\/)\.github\/(?:issue_template\/|pull_request_template)/i,
   domain: {
     'forge-sql': /\.sql$|(?:^|\/)(?:db|migrations)\//i,
     'forge-cloud-azure': /\.bicep(?:param)?$|(?:^|\/)bicepconfig\.json$|(?:^|\/)infra\/azure\//i,
@@ -111,7 +112,9 @@ export function selectRoute({request, workflow: requested, paths, stacks, change
     result.next_command = workflow === 'hotfix'
       ? 'forge hotfix start "INCIDENT" --goal "GOAL" --commander "COMMANDER" --severity "SEVERITY" --check "CHECK"'
       : `forge change "GOAL" --kind ${result.change_kind} --check "CHECK"`;
-    if (workflow === 'docs' && paths.every(({path}) => signals.docs.test(path))) return result;
+    const code = ({path, stacks: direct, besideTla}: RouteInput['paths'][number]) => !signals.prose.test(path) &&
+      (!signals.docs.test(path) || direct.length || besideTla || signals.scripts.test(path) || Object.values(signals.domain).some(p => p.test(path)));
+    if (workflow === 'docs' && !paths.some(code)) return result;
     result.skills.push(skill('forge-gate'));
     if (!paths.length) for (const stack of stacks) touched.add(stack);
   }
@@ -125,7 +128,7 @@ export function selectRoute({request, workflow: requested, paths, stacks, change
       reasons.push({signal:'path',match:path,chose:name});
     }
     const explicit = signals.scripts.test(path) ? [...direct, 'scripts' as const] : direct;
-    const detected = explicit.length || matches.length || signals.docs.test(path) ? explicit : nearest;
+    const detected = explicit.length || matches.length || signals.docs.test(path) || signals.prose.test(path) ? explicit : nearest;
     for (const stack of detected) {
       touched.add(stack);
       reasons.push({signal:'path', match:path, chose:'forge-verify-' + stack});

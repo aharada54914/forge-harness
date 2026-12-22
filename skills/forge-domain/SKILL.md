@@ -33,7 +33,9 @@ Never hand-edit `meta.status`, `meta.lock_proof` or `meta.approval`.
 4. Lock:
    - Overdrive: `forge domain lock --overdrive` → `Verified-Locked` + `lock_proof`.
    - Governed: `forge domain lock --governed --approver <login> --approval-ref <pr-review-url>` → `Locked`.
-     Without `--governed` the lock is Overdrive, even with an approver.
+     Without `--governed` the lock is Overdrive, even with an approver. A governed lock also needs
+     `domain/reviews/human-approval.json`, a receipt signed by the trusted signer with `verified: true`, `approved_by`,
+     `approval_ref` and `content_sha256`. `approved_by` equals `<login>` and `approval_ref` equals `<pr-review-url>`.
    Lock refuses when a reviewer FAILed, a concept test is `defer`/`reject`, or (full tier)
    a required state machine lacks a passing statechart evidence file.
 
