@@ -266,15 +266,27 @@ Node.js の `--permission` を使う場合は、判定用の子プロセスを�
 
 判定のタイムアウトには、ホストへの最終応答の書き込みは含まれません。ホストが標準出力を読み取らずパイプが満杯になると、書き込みが止まることがあります。
 
-## 3. 同梱の 5 スキルと 10 の分離エージェント役割
+## 3. 同梱の 14 スキルと 10 の分離エージェント役割
 
-### 5 つの同梱スキル
+### 14 の同梱スキル
 
 スキルは AI ホストへ作業手順を渡すガイドです。スキル自体に特別な OS 権限は付かず、実際の操作権限は呼び出すコマンドと役割に従います。
 
+最初に使うのは `forge-mode` です。依頼を読んで作業の型を選び、`forge route` が返したスキルだけを開きます。
+各スキルの詳しい資料は `references/` にあり、`forge manifest sync` がスキル本体と一緒に各ホストへ配ります。
+
 | スキルと正本 | 使う場面 | 確認する証跡 |
 | --- | --- | --- |
+| [forge-mode](../skills/forge-mode/SKILL.md) | すべての依頼の入口。作業の型と使うスキルを選ぶ | `forge route` の JSON |
 | [forge-workflow](../skills/forge-workflow/SKILL.md) | 目標登録、Overdrive、実験、Mini-ADR、PR ガイド、出荷、翌朝の監査 | 変更台帳、検証 receipt、判断行 |
+| [forge-gate](../skills/forge-gate/SKILL.md) | 求める動作を失敗するチェックに変え、欠陥を植えて検出力を確かめる | 修正前の失敗、`.mutations` の検出結果 |
+| [forge-land](../skills/forge-land/SKILL.md) | PR を開く、CI やレビュー指摘を直す。マージの前で止まる | `forge ship --dry-run`、PR の状態 |
+| [forge-verify-typescript](../skills/forge-verify-typescript/SKILL.md) | TypeScript / JavaScript の変更を検証する | 実行件数、検出した欠陥、未検証の範囲 |
+| [forge-verify-web](../skills/forge-verify-web/SKILL.md) | 画面の動作、アクセシビリティ、見た目、競合を検証する | 状態ごとの結果、画像、手動確認の記録 |
+| [forge-verify-python](../skills/forge-verify-python/SKILL.md) | 型、テスト、プロパティ、並行処理を検証する | 収集件数、スキップの理由、乱数の種 |
+| [forge-verify-go](../skills/forge-verify-go/SKILL.md) | 競合検出、ファジング、ビルドタグを含めて検証する | キャッシュなしの結果、`execs`、タグの一覧 |
+| [forge-verify-rust](../skills/forge-verify-rust/SKILL.md) | feature、doctest、`unsafe`、並行処理を検証する | 実行件数、Miri や loom の上限 |
+| [forge-verify-scripts](../skills/forge-verify-scripts/SKILL.md) | シェル、PowerShell、GitHub Actions を検証する | 対象シェルごとの結果、未実行の対象 |
 | [forge-domain](../skills/forge-domain/SKILL.md) | 業務モデル定義、状態機械検証、純粋 Reducer 生成、AST 境界監査 | `domain/domain.yaml` の `lock_proof` と AST 診断 |
 | [forge-sql](../skills/forge-sql/SKILL.md) | マイグレーション互換性チェック、隔離 DB 検証、稼働 DB 観測 | SQL 契約、検証試行、観測結果 |
 | [forge-cloud-azure](../skills/forge-cloud-azure/SKILL.md) | Azure / Bicep の計画、署名チェーン、適用、実リソース照合 | intent、preview、apply、observation receipt |

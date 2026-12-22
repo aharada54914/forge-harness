@@ -40,6 +40,7 @@ Never hand-edit `meta.status`, `meta.lock_proof` or `meta.approval`.
 - Measurable disputes are settled with `forge arena`, never by asking a human.
 
 ## Formal specs → plain diagrams
+- Open `references/verification.md` before you write or check a TLA+ or Lean 4 spec, or call a property verified.
 - `forge domain statechart <spec.tla|file.lean> [--view labels.json] [--mutations spec.mutations]`
 - TLA+: extracts Init / Next / actions / invariants and model-checks the extracted machine
   (TLC is used when `FORGE_TLA2TOOLS_JAR` is set).

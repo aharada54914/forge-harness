@@ -498,6 +498,8 @@ sequenceDiagram
 
 | やりたいこと | 使うスキル・コマンド・役割 | 残る証跡 |
 | --- | --- | --- |
+| 依頼に合う作業の型とスキルを選ぶ | `forge-mode` / `forge route` | 選んだ型、理由、使うスキルの一覧 |
+| 変更した言語に合わせて検証する | `forge-gate` と `forge-verify-*`（TypeScript・Web・Python・Go・Rust・スクリプト） | 実行件数、検出した欠陥、未検証の範囲 |
 | 着手前に影響範囲とテスト漏れを調べる | `forge-workflow` / `forge impact --check` | `affected_layers` と `missing_tests` |
 | 完了条件を固定し仕様をレビューする | `forge overdrive` / `spec-reviewer-a` | `exit-predicate.json` と `eval-spec.json` |
 | 業務モデルを固定し純粋 Reducer を生成する | `forge-domain` / `forge domain codegen`・`audit-boundary` | `domain/domain.yaml` の `lock_proof` と AST 診断 |
