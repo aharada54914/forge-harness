@@ -310,7 +310,7 @@ flowchart TD
 | GitHub Copilot | CLI のフック登録 | Node / PowerShell | 終了コード `2` |
 | Google Antigravity | `agy` のフック登録 | Node / PowerShell | 終了コード `0` ＋改行込み 512 B 以下の ASCII JSON |
 
-`forge init` と `forge manifest sync` は、全 OS で既定の Node ランチャーを登録し、`forge-fast` はコンパイルしません。macOS / Linux では `forge build-fast` の後に `forge manifest sync` を実行すると `forge-fast` が登録され、以後の sync はソースが新しければ再ビルドします。Mac での実測は、デーモンなしで `forge-fast` 50 ms・Node 53 ms、デーモンありで `forge-fast` 2.3 ms・Node 53 ms です。
+`forge init` と `forge manifest sync` は、全 OS で既定の Node ランチャーを登録し、`forge-fast` はコンパイルしません。macOS / Linux では `forge build-fast` の後に `forge manifest sync` を実行すると `forge-fast` が登録され、以後の sync はソースが新しければ再ビルドします。Mac での実測は、デーモンなしで `forge-fast` 48 ms・Node 82 ms、デーモンありで `forge-fast` 2.2 ms・Node 82 ms です。
 
 `forge doctor --isolation-preflight` はフックの有効性、OS の書き込み拒否プローブ、環境変数内の実資格情報の有無をまとめて診断します。フックが無効化されていれば `HOOK_BYPASS_DETECTED`、OS の隔離プローブに失敗すれば `ISOLATION_BOUNDARY_UNAVAILABLE`、隔離外の環境に実資格情報が残っていれば `UNISOLATED_LIVE_CREDENTIALS` を返します。[ホスト・OS 互換性仕様](spec/design/02-host-and-os-compatibility-matrix.md)・[同期の実装](../src/hostgen/sync.ts)・[フック判定の実装](../src/security/hook-guard.ts)
 
