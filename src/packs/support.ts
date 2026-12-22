@@ -473,14 +473,18 @@ const modelCliState = (home: string) => [...MODEL_CLI_STATE.map(p => join(home, 
 const macTempRoot = '/private/var/folders';
 export const reviewExcludedRoots = (home: string) => [...modelCliState(home), macTempRoot, '/private/tmp'];
 /** A script's shebang searches PATH, so offer Forge's own Node first and no directory the project can write. */
-function modelCliPath(opts: SandboxOptions, home: string) {
-  const untrusted = [opts.cwd, ...(opts.denyWriteDirs ?? []), ...reviewExcludedRoots(home)].filter(existsSync).map(p => realpathSync.native(p));
-  const trusted = pathCandidates(null, {absoluteOnly:true}).filter(dir => {
-    if (!existsSync(dir)) return false;
-    const real = realpathSync.native(dir);
-    return !untrusted.some(root => within(root, real));
-  });
-  return [dirname(process.execPath), ...trusted].join(delimiter);
+export function modelCliPath(opts: SandboxOptions, home: string) {
+  const real = (path: string) => { try { return [realpathSync.native(path)]; } catch { return []; } };
+  const untrusted = [opts.cwd, ...(opts.denyWriteDirs ?? []), tmpdir(), ...reviewExcludedRoots(home)].flatMap(real);
+  const trusted = pathCandidates(null, {absoluteOnly:true}).flatMap(real)
+    .filter(dir => !dir.includes(delimiter) && !untrusted.some(root => within(root, dir)));
+  return [dirname(realpathSync.native(process.execPath)), ...trusted].join(delimiter);
+}
+function modelCliEnv(opts: SandboxOptions) {
+  const home = evaluatorHome(opts);
+  const env: NodeJS.ProcessEnv = {HOME:home, PATH:modelCliPath(opts, home)};
+  for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
+  return env;
 }
 /** The Seatbelt read grants that do not depend on the project. A home directory adds the model CLI grants. */
 export const seatbeltReadRoots = (home?: string) => [
@@ -751,10 +755,7 @@ export async function runSandboxedCommand(argv: readonly string[], opts: Sandbox
       const {runWindowsSandbox} = await import('./windows-sandbox.ts');
       const env = safeEnv(temp, {TMP:temp, TEMP:temp, TMPDIR:temp});
       for (const key of commandEnv) if (opts.env?.[key]) env[key] = opts.env[key];
-      if (opts.allowModelCliAccess) {
-        env.HOME = evaluatorHome(opts);
-        for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
-      }
+      if (opts.allowModelCliAccess) Object.assign(env, modelCliEnv(opts));
       return await runWindowsSandbox(argv, opts, temp, env);
     }
     if (darwin) mkdirSync(join(temp, 's'), {mode:0o700});
@@ -820,11 +821,7 @@ async function launchWithMounts(argv: readonly string[], opts: SandboxOptions, t
   if (callerPath !== undefined) env.PATH = callerPath;
   if (context) env.FORGE_SANDBOX_BROKER_SOCK = linux ? context.firstSocket : context.socket;
   for (const key of commandEnv) if (opts.env?.[key]) env[key] = opts.env[key];
-  if (opts.allowModelCliAccess) {
-    env.HOME = evaluatorHome(opts);
-    env.PATH = modelCliPath(opts, env.HOME);
-    for (const key of MODEL_CLI_ENV) if (process.env[key]) env[key] = process.env[key];
-  }
+  if (opts.allowModelCliAccess) Object.assign(env, modelCliEnv(opts));
   if (linux && !peer) throw unavailable('Missing the native mount checker.');
   const scopes: SandboxScope[] = [], maskChecks: string[] = [];
   const prefix = sandboxPrefix(writeDir, temp, opts, context, scopes, peer, maskRoot, mountFds, maskChecks);
