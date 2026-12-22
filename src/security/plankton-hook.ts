@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { delimiter, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathCandidates } from '../hostgen/executable-path.ts';
+import { extname, join, relative, resolve, sep } from 'node:path';
 import { WORKFLOW_STATES, type HostId } from '../contracts.ts';
 import { computeWorktreeStateDigest } from '../ledger/worktree-digest.ts';
 import { loadProjectStackConfig, STACK_PACKS } from '../packs/stacks.ts';
@@ -96,8 +97,8 @@ const result = await runSandboxedCommand(argv, options);
 process.stdout.write(result.stdout);
 process.exitCode = result.exitCode;`;
 const runTool: ToolRunner = (bin, args, cwd, writeFile) => {
-  const dirs = [join(cwd, 'node_modules', '.bin'), ...(process.env.PATH ?? '').split(delimiter).filter(isAbsolute)];
-  const binary = dirs.map(dir => join(dir, process.platform === 'win32' ? bin + '.exe' : bin))
+  const name = process.platform === 'win32' ? bin + '.exe' : bin;
+  const binary = [join(cwd,'node_modules','.bin',name), ...pathCandidates(name,{absoluteOnly:true,unquote:false,extensions:['']})]
     .find(file => statSync(file, {throwIfNoEntry: false})?.isFile());
   if (!binary) return;
   const timeoutMs = 8000;

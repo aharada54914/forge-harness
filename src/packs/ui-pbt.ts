@@ -1,7 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { accessSync, constants, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
+import { pathCandidates } from '../hostgen/executable-path.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { ForgeError } from '../contracts.ts';
@@ -361,10 +362,8 @@ export function findBrowserBinary(env: NodeJS.ProcessEnv = process.env): string 
       if (dir) candidates.push(join(dir, 'Google/Chrome/Application/chrome.exe'), join(dir, 'Microsoft/Edge/Application/msedge.exe'));
     }
   }
-  for (const dir of (env.PATH ?? '/usr/local/bin:/usr/bin:/bin').split(delimiter).filter(Boolean)) {
-    for (const name of ['google-chrome', 'chromium', 'chromium-browser', 'chrome.exe', 'msedge.exe']) candidates.push(join(dir, name));
-  }
-  return candidates.find(executable) ?? null;
+  return candidates.concat(pathCandidates(['google-chrome','chromium','chromium-browser','chrome.exe','msedge.exe'],
+    {env:{...env,PATH:env.PATH ?? '/usr/local/bin:/usr/bin:/bin'},extensions:['']})).find(executable) ?? null;
 }
 
 interface AxNode {
