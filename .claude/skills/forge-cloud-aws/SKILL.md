@@ -16,6 +16,7 @@ and any local provisioning are denied.
 Open `references/verification.md` before you write or judge CDK assertions, policy checks or a change set.
 
 ## Declare intent
+`infra/<provider>/<unit>/cloud-intent.yaml` (or `infra/cloud-intent.yaml`):
 ```yaml
 schema: forge-cloud-intent/v1
 provider: aws

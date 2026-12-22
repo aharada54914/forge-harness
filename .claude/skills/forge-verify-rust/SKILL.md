@@ -35,7 +35,7 @@ rule lives in `.agents/skills/forge-gate/SKILL.md`. This skill picks the Rust ch
 ## Then by risk (run only the rows the change touches)
 | The change touches | Add | Counts as proof when |
 |---|---|---|
-| Branches, arithmetic, parsing | unit test with boundary cases; `cargo mutants --in-diff` if present | exit 0 and at least one mutant was tested |
+| Branches, arithmetic, parsing | unit test with boundary cases; `cargo mutants --in-diff FILE` if present (`references/recipes.md` builds FILE) | exit 0 and at least one mutant was tested |
 | An invariant (round trip, ordering, conservation) | property test with the library in use (proptest, quickcheck) | the property fails on a planted mutant |
 | Atomics, locks, channels, `Send`/`Sync` | loom for small primitives, shuttle for larger code, Miri or ThreadSanitizer for real runs | loom explored every schedule within the bounds you state |
 | `unsafe`, raw pointers, FFI, `transmute` | `cargo +nightly miri test -p <crate>`; Kani for a bounded claim; a sanitizer for FFI | the changed `unsafe` block ran under the tool, and each `// SAFETY:` line names what was checked |
@@ -57,7 +57,7 @@ rule lives in `.agents/skills/forge-gate/SKILL.md`. This skill picks the Rust ch
 | `cargo check`, `clippy` | code behind a disabled feature or cfg is not compiled | repeat with that feature set. A misspelt cfg gives only a warning, so keep `-D warnings` |
 | `cargo clippy` | warnings exit 0 | `-- -D warnings` exits 101 |
 | nextest | `--no-tests=pass`, a profile `default-filter`, or retries hid a failure | read the summary for `skipped` and `flaky`; try `--ignore-default-filter` and `--retries 0` |
-| `cargo mutants --in-diff` | the diff has no mutable code, or cfg removed it | read `N mutants tested`. Exit codes: 2 missed, 3 timeout, 4 baseline failed |
+| `cargo mutants --in-diff FILE` | the diff has no mutable code, or cfg removed it | read `N mutants tested`. Exit codes: 2 missed, 3 timeout, 4 baseline failed |
 | `cargo miri test` | one execution, and `#[cfg(miri)]` or `cfg_attr(miri, ignore)` removed the test | `running N tests` and the ignored count; add `-Zmiri-many-seeds` |
 | loom | tests under `#[cfg(loom)]` do not exist without `--cfg loom`; `LOOM_MAX_DURATION` or `LOOM_MAX_PERMUTATIONS` ended the search early, still green | `running 0 tests`; with `LOOM_LOG=info`, no `Completed in N iterations` line |
 | `cargo semver-checks` | it has no lint for the break, for example a changed parameter type | read the public diff as well |

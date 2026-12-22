@@ -32,7 +32,7 @@ All local steps run on Windows, macOS and Linux.
 | Command | It passes because | Detect it |
 |---|---|---|
 | `bicep build`, `bicep lint` | warnings exit 0; unknown properties are often only warnings | read the output; count warnings before and after. Raising a rule to `error` in `bicepconfig.json` is a human decision |
-| `bicep lint main.bicep` | only this file and what it references is read | `--pattern './**/*.bicep'`, and compare the file count |
+| `bicep lint main.bicep` | only this file and what it references is read | `--pattern "./**/*.bicep"` (double quotes work in every shell), and compare the file count |
 | `bicep snapshot` without a mode | the default mode **overwrites** the baseline, so the next comparison is green | always pass `--mode validate`; the baseline must not change in the diff unless you meant it |
 | `bicep snapshot` | it covers only the parameters you gave, and cannot evaluate `reference()` or `listKeys()` | one snapshot per environment; read entries reported as unsupported |
 | PSRule | Bicep files are not expanded by default, so no Azure resource is tested | set `AZURE_BICEP_FILE_EXPANSION: true`, then check that the output names your resource |

@@ -71,11 +71,12 @@ because the runner does the same. `INJECTED` may appear only inside the printed 
 ## Locking the actions
 1. If `.github/workflows/actions.lock` exists, the workflow's actions must be in it. It is made by `gh actions-lock` and never edited by
    hand. It records the exact commit of each action and of the actions those use. If your change adds a `uses:`
-   line, ask the human to rerun the extension, or run it if the project already has it installed.
+   line, ask the human to rerun the extension.
 2. The lockfile does not pin a called reusable workflow (`jobs.<id>.uses`). Pin that with a full commit SHA.
 3. Without a lockfile, pin each `uses:` to a full 40-character commit SHA with the version in a comment. A tag or a short SHA can move.
 4. Confirm that the SHA belongs to the action's own repository and to the version in the comment:
-   `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`. A commit from a fork can resolve under the parent's name.
+   `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`. The Forge guard refuses `gh`, so use the host's read-only GitHub
+   tool or ask the human to run it. A commit from a fork can resolve under the parent's name.
 5. SHA pinning does not cover actions called inside that action, and Dependabot alerts do not cover SHA-pinned actions.
 6. Introducing the lockfile in a repository that has none is a proposal to the human.
 

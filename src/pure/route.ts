@@ -57,12 +57,12 @@ const signals = {
   docs: /(?:^|\/)(?:docs?|documentation)\/|\.(?:mdx?|rst|adoc)$|(?:^|\/)(?:readme|changelog|license)$/i,
   domain: {
     'forge-sql': /\.sql$|(?:^|\/)(?:db|migrations)\//i,
-    'forge-cloud-azure': /\.bicep(?:param)?$/i,
+    'forge-cloud-azure': /\.bicep(?:param)?$|(?:^|\/)bicepconfig\.json$|(?:^|\/)infra\/azure\//i,
     'forge-cloud-aws': /(?:^|\/)(?:cdk(?:[./_-]|$)|[^/]*[-_.]cdk[./_-]|[^/]+-stack\.(?:[cm]?[jt]s|py)$)|(?:^|\/)infra\/aws\//i,
     'forge-domain': /\.(?:tla|lean)$|(?:^|\/)domain\//i,
   },
   cfg: /\.cfg$/i,
-  scripts: /\.(?:sh|bash|ps1|psm1)$|(?:^|\/)\.github\/workflows\//i,
+  scripts: /\.(?:sh|bash|bats|ps1|psm1|psd1)$|(?:^|\/)\.github\/workflows\/|(?:^|\/)action\.ya?ml$/i,
 };
 
 const stackOrder: Stack[] = ['typescript','web','python','go','rust','scripts'];
@@ -111,10 +111,7 @@ export function selectRoute({request, workflow: requested, paths, stacks, change
     result.next_command = workflow === 'hotfix'
       ? 'forge hotfix start "INCIDENT" --goal "GOAL" --commander "COMMANDER" --severity "SEVERITY" --check "CHECK"'
       : `forge change "GOAL" --kind ${result.change_kind} --check "CHECK"`;
-    if (workflow === 'docs') {
-      for (const {path} of paths) if (!signals.docs.test(path)) reasons.push({signal:'path',match:path,chose:'docs'});
-      return result;
-    }
+    if (workflow === 'docs' && paths.every(({path}) => signals.docs.test(path))) return result;
     result.skills.push(skill('forge-gate'));
     if (!paths.length) for (const stack of stacks) touched.add(stack);
   }

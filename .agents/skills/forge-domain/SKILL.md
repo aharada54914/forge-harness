@@ -26,12 +26,14 @@ Never hand-edit `meta.status`, `meta.lock_proof` or `meta.approval`.
      term vs forbidden-synonym collisions, unreachable states, PII/Secret/Financial retention,
      and lock-proof hash freshness (a stale hash demotes the graph to Draft).
 2. Launch `domain-reviewer-a` (strategic) and `domain-reviewer-b` (tactical) in isolated contexts.
-   Each writes `domain/reviews/<role>.json`:
-   `{"role": "...", "verdict": "PASS|FAIL", "content_sha256": "<from validate>", "findings": [...]}`.
+   Both are read-only and return a verdict as text. `domain/reviews/<role>.json` must be a signed receipt with
+   `verdict`, `content_sha256`, `actor`, `run_id` and `read_only: true`. Plain JSON counts as missing. You cannot
+   sign it: hand both verdicts to the trusted signer and stop.
 3. `forge domain review` confirms both verdicts bind to the current content hash.
 4. Lock:
    - Overdrive: `forge domain lock --overdrive` → `Verified-Locked` + `lock_proof`.
-   - Governed: `forge domain lock --approver <login> --approval-ref <pr-review-url>` → `Locked`.
+   - Governed: `forge domain lock --governed --approver <login> --approval-ref <pr-review-url>` → `Locked`.
+     Without `--governed` the lock is Overdrive, even with an approver.
    Lock refuses when a reviewer FAILed, a concept test is `defer`/`reject`, or (full tier)
    a required state machine lacks a passing statechart evidence file.
 

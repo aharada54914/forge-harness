@@ -26,7 +26,7 @@ rule lives in `.agents/skills/forge-gate/SKILL.md`. This skill picks the checks 
 | Step | Shell | pwsh | Workflow |
 |---|---|---|---|
 | 1 syntax | `bash -n f.sh` (exit 2 on error), with the oldest target shell | the parser recipe in `references/pwsh.md` | `actionlint` |
-| 2 lint | `shellcheck -x f.sh` | `Invoke-ScriptAnalyzer -Path f.ps1 -EnableExit` | `zizmor --strict-collection .` |
+| 2 lint | `shellcheck -x f.sh` | the analyzer recipe in `references/pwsh.md`, which tests the count | `zizmor --strict-collection .` |
 | 3 format | `shfmt -d f.sh` only if the project uses it | project settings file | none |
 | 4 test | the project's runner, or bats | Pester with `Run.Exit` | run the step's script locally with stubs |
 | 5 each target | repeat step 4 per shell on your list | repeat with `pwsh` and `powershell.exe` | a run on a pushed branch, by the human or CI |

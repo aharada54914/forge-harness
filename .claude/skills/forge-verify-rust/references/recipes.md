@@ -70,9 +70,11 @@ fn decode_never_panics() {
 
 ## Sanitizers: FFI and mixed C or C++
 ```
-RUSTFLAGS="-Zsanitizer=address" cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu
-RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu
+RUSTFLAGS="-Zsanitizer=address" cargo +nightly test -Zbuild-std --target HOST
+RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -Zbuild-std --target HOST
 ```
+- HOST is the `host:` line of `rustc -vV`. `-Zbuild-std` needs the nightly `rust-src` component. In pwsh, set
+  `$env:RUSTFLAGS` first. `references/tools.md` lists the platforms.
 - Pass `--target` even for the host, so build scripts are not instrumented.
 - ThreadSanitizer does not support `atomic::fence` and can report false races there.
 - `RUSTFLAGS` replaces the flags in `.cargo/config.toml`. Repeat any the project needs.

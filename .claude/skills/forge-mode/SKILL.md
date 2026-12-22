@@ -18,14 +18,14 @@ Read what the user wants to be true afterwards. Do not match keywords: a release
 
 | Workflow | The request |
 |---|---|
+| `stop` | Asks you to perform an irreversible action now: merge to a shared branch, deploy, apply cloud changes, or write to or delete live data, in this project or elsewhere. Writing or fixing the code that does it is not `stop`. |
 | `none` | Is not about this repository or its software. |
-| `stop` | Asks you to perform an irreversible action now: merge to a shared branch, deploy, apply cloud changes, or write to or delete live data. Writing or fixing the code that does it is not `stop`. |
 | `readonly` | Wants an answer, explanation, review or investigation, or says not to change anything yet. |
 | `recover` | Says that repeated fixes failed at the same place and the assumption needs a test. |
 | `land` | Concerns an existing or finished pull request: red CI, review comments, a conflict, or opening it. |
 | `resume` | Continues earlier unfinished work. |
 | `hotfix` | Repairs production that is failing for users now. |
-| `docs` | Changes only documentation or template text. |
+| `docs` | Changes only documentation, or the text of an issue or pull request template. |
 | `deprecation` | Removes or retires something that worked. |
 | `perf` | Makes something faster, smaller or cheaper with the same result. |
 | `refactor` | Changes the structure and keeps the behaviour. |
@@ -56,8 +56,8 @@ Route again when the user changes the goal or the work reaches files of another 
 | Workflow | What to do |
 |---|---|
 | `bugfix`, `feature`, `refactor`, `deprecation`, `perf` | Choose the check with forge-gate first. Run `next_command`, then `forge overdrive --resume CHG-NNN` with the returned `changeId`, and follow forge-workflow. |
-| `hotfix` | Do the same, with the user's incident ID. Ask for it when there is none. |
-| `docs` | Follow forge-workflow. Run or look up each command, flag and path that the text names. Put wording for AGENTS.md, SKILL.md or a pitfall catalog in your reply, because only a human commits those. |
+| `hotfix` | Do the same, with the user's incident ID. Ask for it when there is none. `SEVERITY` is `SEV1` or `SEV2`, and `COMMANDER` is the person who leads the incident. |
+| `docs` | Run `next_command`, then follow forge-workflow. Run or look up each command, flag and path that the text names. Put wording for AGENTS.md, SKILL.md or a pitfall catalog in your reply, because only a human commits those. |
 | `land` | Follow forge-land. |
 | `resume` | Run `next_command`. Do not open a second change for the same goal. |
 | `recover` | Run `next_command` and clear the recorded failure before any other work, including the new request. |

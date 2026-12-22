@@ -46,6 +46,14 @@ test('nearest manifest and explicit extensions are scoped per path', t => {
   put(root, 'spec/y.TLA', '');
   assert.ok(route(root, 'fix', ['spec/x.CfG'], 'bugfix').skills.some(s => s.name === 'forge-domain'));
 });
+test('every file kind a skill names reaches that skill', t => {
+  const root = tempRepo(t);
+  const names = (path: string, workflow = 'bugfix') => route(root, 'fix', [path], workflow).skills.map(s => s.name);
+  for (const path of ['bicepconfig.json','infra/azure/api/cloud-intent.yaml']) assert.ok(names(path).includes('forge-cloud-azure'), path);
+  for (const path of ['a.bats','a.psd1','action.yml','.github/actions/x/action.yaml']) assert.ok(names(path).includes('forge-verify-scripts'), path);
+  assert.deepEqual(names('docs/a.md','docs'), ['forge-workflow']);
+  assert.deepEqual(names('src/lib.ts','docs'), ['forge-workflow','forge-gate','forge-verify-typescript']);
+});
 test('reject links on the path and ignore linked manifests', t => {
   const root = tempRepo(t);
   const target = tempRepo(t);
