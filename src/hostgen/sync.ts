@@ -3,7 +3,7 @@ import { launchDirectory } from './windows-path.ts';
 // hook launcher and path is stamped here so no LLM ever translates tool names at runtime.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
@@ -370,6 +370,15 @@ const antigravityAgent = (a: AgentDef, src: string): string => {
 // ---------------------------------------------------------------- AGENTS.md
 const SKILL_PURPOSE: Readonly<Record<string, string>> = {
   'forge-workflow': 'plan, change, overdrive, arena, interrogate, hillclimb, ablate, retro, ketchup, dashboard',
+  'forge-mode': 'entry: route a request to its workflow and skills',
+  'forge-gate': 'verify a change and evaluate gate evidence',
+  'forge-land': 'prepare a pull request and check delivery readiness',
+  'forge-verify-typescript': 'verify TypeScript and JavaScript changes',
+  'forge-verify-web': 'verify web UI changes',
+  'forge-verify-python': 'verify Python changes',
+  'forge-verify-go': 'verify Go changes',
+  'forge-verify-rust': 'verify Rust changes',
+  'forge-verify-scripts': 'verify shell scripts and CI workflows',
   'forge-domain': 'domain.yaml validation, review, lock, TLA+/Lean statecharts',
   'forge-sql': 'SQL contract, destructive DDL rules, planted mutants, handoff',
   'forge-cloud-azure': 'Bicep/AVM, cloud receipts, OIDC 4-job workflow',
@@ -475,6 +484,42 @@ const SHARED_SKILL_ROOTS = ['.agents/skills', '.claude/skills'] as const;
 
 const countLines = (body: string): number => (body.endsWith('\n') ? body.split('\n').length - 1 : body.split('\n').length);
 
+function skillFiles(harness: string, manifest: Manifest, errors: string[], watch?: (path: string) => void) {
+  const files = new Map<string, string>();
+  for (const skill of manifest.skills) {
+    const add = (path: string, dest: string, limit: number) => {
+      const file = targetFile(harness, path);
+      watch?.(file);
+      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+        errors.push(path + ': missing or not a regular file');
+        return;
+      }
+      const body = readFileSync(file, 'utf8');
+      const lines = countLines(body);
+      if (lines > limit) errors.push(`${path}: SKILL_TOO_LONG ${lines} > ${limit} lines`);
+      const leak = HOST_TOOL_LEAK.exec(body);
+      if (leak) errors.push(`${path}: HOST_TOOL_NAME_LEAK "${leak[1]}" in shared skill body`);
+      files.set(skill.name + '/' + dest, body);
+    };
+    try {
+      add(skill.path, 'SKILL.md', skill.maxLines);
+      const refs = posixPath.join(posixPath.dirname(skill.path), 'references');
+      const dir = targetFile(harness, refs);
+      watch?.(dir);
+      if (!lstatSync(dir, { throwIfNoEntry: false })) continue;
+      for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a,b) => a.name < b.name ? -1 : 1)) {
+        const path = refs + '/' + entry.name;
+        if (entry.isSymbolicLink()) errors.push(path + ': symlink in skill references');
+        else if (!entry.isFile()) errors.push(path + ': nested directory or non-regular reference');
+        else if (/\.md$/i.test(entry.name)) add(path, 'references/' + entry.name, 200);
+      }
+    } catch (e) {
+      errors.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+  return files;
+}
+
 const buildPlan = (target: string, harness: string, opts: SyncOptions): Plan => {
   const files = new Map<string, string>();
   const errors: string[] = [];
@@ -485,21 +530,12 @@ const buildPlan = (target: string, harness: string, opts: SyncOptions): Plan => 
   const schema = validateAgainstSchemaFile('forge-manifest.schema.json', manifest, harness);
   if (!schema.valid) errors.push(...schema.errors.map((e) => `forge-manifest.json: ${e}`));
 
-  for (const s of manifest.skills) {
-    const srcPath = join(harness, s.path);
-    opts.watchInput?.(srcPath);
-    inputs.push(srcPath);
-    const body = readIfExists(srcPath);
-    if (body === null) {
-      errors.push(`${s.path}: missing`);
-      continue;
-    }
-    const lines = countLines(body);
-    if (lines > s.maxLines) errors.push(`${s.path}: SKILL_TOO_LONG ${lines} > ${s.maxLines} lines`);
-    const leak = HOST_TOOL_LEAK.exec(body);
-    if (leak) errors.push(`${s.path}: HOST_TOOL_NAME_LEAK "${leak[1] ?? ''}" in shared skill body`);
-    for (const root of SHARED_SKILL_ROOTS) files.set(`${root}/${s.name}/SKILL.md`, body);
-  }
+  const skills = skillFiles(harness, manifest, errors, path => {
+    inputs.push(path);
+    opts.watchInput?.(path);
+  });
+  for (const root of SHARED_SKILL_ROOTS)
+    for (const [path, body] of skills) files.set(root + '/' + path, body);
 
   for (const entry of manifest.agents) {
     opts.watchInput?.(join(harness, entry.source));
@@ -796,9 +832,9 @@ const writeTree = (root: string, files: ReadonlyMap<string, string>): void => {
 };
 
 /** Per-host installable bundle. Hooks point at this machine's harness checkout (absolute path). */
-const stageBundle = (harness: string, pluginDir: string, host: HostKey, m: Manifest, agents: ReadonlyArray<{ def: AgentDef; src: string }>): Map<string, string> => {
+const stageBundle = (harness: string, pluginDir: string, host: HostKey, m: Manifest, skills: ReadonlyMap<string, string>, agents: ReadonlyArray<{ def: AgentDef; src: string }>): Map<string, string> => {
   const files = new Map<string, string>();
-  for (const s of m.skills) files.set(`skills/${s.name}/SKILL.md`, readFileSync(join(harness, s.path), 'utf8'));
+  for (const [path, body] of skills) files.set('skills/' + path, body);
   const script = posix(join(pluginDir, 'entry.mjs'));
   files.set('entry.mjs', entryMjs(harness, sha(readFileSync(join(harness, 'bin', 'forge-hook.mjs'))), true));
   if (host === 'claude-code') {
@@ -855,6 +891,7 @@ export const installPluginToHosts = (harnessRoot: string, hosts: string[], dryRu
       errors.push(e instanceof Error ? e.message : String(e));
     }
   }
+  const skills = skillFiles(harness, m, errors);
   const steps: InstallStep[] = [];
   for (const alias of hosts.length ? hosts : ['claude', 'codex', 'copilot', 'agy']) {
     const host = ALIAS[alias];
@@ -862,13 +899,25 @@ export const installPluginToHosts = (harnessRoot: string, hosts: string[], dryRu
       errors.push(`unknown host "${alias}" (expected claude, codex, copilot, agy)`);
       continue;
     }
-    const stageRoot = join(harness, '.forge', stageOnly ? 'staged-plugins' : 'dist', host);
-    const pluginDir = join(stageRoot, PLUGIN_NAME);
+    const stageRoot = targetFile(harness, `.forge/${stageOnly ? 'staged-plugins' : 'dist'}/${host}`);
+    const pluginDir = targetFile(stageRoot, PLUGIN_NAME);
     const step: InstallStep = { host, stagedDir: pluginDir, commands: installCommands(host, stageRoot, pluginDir), results: [] };
     steps.push(step);
     if (dryRun || errors.length) continue;
     if (!stageOnly) rmSync(stageRoot, { recursive: true, force: true });
-    writeTree(pluginDir, stageBundle(harness, pluginDir, host, m, agents));
+    const bundle = stageBundle(harness, pluginDir, host, m, skills, agents);
+    if (stageOnly) {
+      for (const skill of m.skills) {
+        const prefix = `skills/${skill.name}/references`;
+        const dir = targetFile(pluginDir, prefix);
+        if (!existsSync(dir)) continue;
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isFile() && /\.md$/i.test(entry.name) && !bundle.has(prefix + '/' + entry.name))
+            rmSync(join(dir, entry.name));
+        }
+      }
+    }
+    writeTree(pluginDir, bundle);
     writeTree(stageRoot, marketplaceFiles(host, m.version));
     if (stageOnly) continue;
     for (const argv of step.commands) {

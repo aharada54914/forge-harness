@@ -133,6 +133,7 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 | --- | --- | --- |
 | `forge init [DIR]` | 対象リポジトリを初期化し 4 ホスト設定を生成。フックは全 OS で Node ランチャー | `sync`、`status` |
 | `forge doctor [--isolation-preflight] [--hygiene]` | Node・manifest、OS 隔離環境、またはポインタ・ADR・スタック設定の衛生を診断 | 環境情報、隔離時は `ok`・`issues`、`--hygiene` 時は `stacks`・`findings` |
+| `forge route "<request>" [--path FILE]... [--json]` | 依頼文（16 KiB まで）、変更パス（256 件まで）、台帳から作業手順を選ぶ。書き込みやコマンド実行は行わない | `workflow`、`change_kind`、`skills`、`stacks`、`reasons`、`alternatives`、`question`、`next_command`。範囲が曖昧なら `NEEDS_SCOPE`、不可逆な操作なら `STOP`（いずれも終了コード 2） |
 | `forge plan show --change ID --json` | 最新の版を読み取る | 検証計画と改訂番号 |
 | `forge plan revise --change ID --file FILE --json` | 改訂案を登録する | 改訂番号とダイジェスト |
 | `forge plan FEATURE` | 初回機能を登録（`--goal TEXT` でも指定可） | 機能変更宣言と初期台帳 |

@@ -37,6 +37,7 @@ const HELP = [
   'plugin install [--only HOST,...] [--dry-run] [--stage-only]',
   '',
   'hook pre|post|stop                     Run a host hook',
+  'route "<request>" [--path FILE]... [--json]  Select a workflow and skills without starting work',
   'plan, change, reconcile, impact, worktree, retro, hotfix, ship, drift',
   'plan revise --change CHG-NNN --file FILE | plan show --change CHG-NNN',
   'gate-calibration                      Measure the mandatory gate mutants',
@@ -556,6 +557,11 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       const {windowsPath} = await import('./hostgen/windows-path.ts');
       const path = windowsPath(a.pos[0] ?? usage('Provide a directory'));
       return json ? report({path}) : report(path, 0, false);
+    }
+    case 'route': {
+      const a = argumentsFor(args, {max:1, repeated:['path']});
+      const { route } = await import('./commands/route.ts');
+      return send(route(root, a.pos[0] ?? '', a.all('path')));
     }
     case 'ping':
       argumentsFor(args);

@@ -40,6 +40,7 @@ const gateSources: Record<string, string[]> = {
   'fuzz-engine': ['src/verification/fuzzer.ts', 'src/verification/fuzz-targets.ts', 'src/cli.ts'],
   'oracle-verification': ['src/packs/oracle.ts', 'src/cli.ts'],
   'ui-property-testing': ['src/packs/ui-pbt.ts', 'src/cli.ts'],
+  'routing': ['src/pure/route.ts', 'src/commands/route.ts', 'src/cli.ts', 'bin/forge.mjs', 'src/packs/stacks.ts', 'src/hostgen/sync.ts', 'tests/fixtures/route-cases.jsonl'],
   'repository-hygiene': ['src/verification/hygiene.ts', 'src/cli.ts', 'src/packs/stacks.ts'],
   'stack-config': ['src/packs/stacks.ts', 'schemas/forge-config.schema.json', 'src/pure/schema-validator.ts'],
   'sql-expand-contract': ['src/packs/sql.ts'],
