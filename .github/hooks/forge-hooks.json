@@ -5,7 +5,7 @@
       {
         "type": "command",
         "bash": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host copilot --cwd .",
-        "powershell": "& node '.forge/hooks/entry.mjs' --host copilot --cwd .; exit $LASTEXITCODE",
+        "powershell": "$global:LASTEXITCODE = 2; & node '.forge/hooks/entry.mjs' --host copilot --cwd .; exit $LASTEXITCODE",
         "cwd": ".",
         "timeoutSec": 10,
         "_forgeManaged": true
@@ -15,7 +15,7 @@
       {
         "type": "command",
         "bash": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host copilot --cwd . post",
-        "powershell": "& node '.forge/hooks/entry.mjs' --host copilot --cwd . post; exit $LASTEXITCODE",
+        "powershell": "$global:LASTEXITCODE = 2; & node '.forge/hooks/entry.mjs' --host copilot --cwd . post; exit $LASTEXITCODE",
         "cwd": ".",
         "timeoutSec": 60,
         "_forgeManaged": true
@@ -25,7 +25,7 @@
       {
         "type": "command",
         "bash": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host copilot --cwd . stop",
-        "powershell": "& node '.forge/hooks/entry.mjs' --host copilot --cwd . stop; exit $LASTEXITCODE",
+        "powershell": "$global:LASTEXITCODE = 2; & node '.forge/hooks/entry.mjs' --host copilot --cwd . stop; exit $LASTEXITCODE",
         "cwd": ".",
         "timeoutSec": 60,
         "_forgeManaged": true

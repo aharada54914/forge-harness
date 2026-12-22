@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { fork } from 'node:child_process';
-import { enableCompileCache } from 'node:module';
+import { enableCompileCache, flushCompileCache } from 'node:module';
 import { realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -42,44 +42,61 @@ function deny(reason) {
     exitCode: host === 'antigravity' ? 0 : 2 };
 }
 
-async function supervise() {
-  const raw = process.env.FORGE_HOOK_TIMEOUT_MS ?? '';
-  const ms = /^[\t-\r ]*\+?[0-9]+$/.test(raw) ? Number(raw) : 0;
-  const deadline = ms >= 1 && ms <= 600000 ? ms : 5000;
-  if (performance.now() >= deadline) return deny('hook_timeout');
-
-  let timer;
-  try {
-    // A worker blocked in a synchronous syscall can prevent process exit. Only the supervisor writes to the host.
-    const verdict = await new Promise(settle => {
-      const child = fork(import.meta.filename, ['--evaluate', ...args], {
-        execArgv: [], stdio: ['inherit', 'ignore', 'ignore', 'ipc'], windowsHide: true,
-      });
-      timer = setTimeout(() => {
-        child.kill('SIGKILL');
+function supervise() {
+  let child, timer, answered = false;
+  function finish(verdict) {
+    if (answered) return;
+    answered = true;
+    clearTimeout(timer);
+    // Evaluation is complete before send. Never wait for child exit handlers or blocked syscalls.
+    if (child) {
+      try {
         child.unref();
         child.channel?.unref();
-        settle(deny('hook_timeout'));
-      }, Math.max(1, Math.ceil(deadline - performance.now())));
-      child.once('message', settle);
-      child.once('error', () => settle());
-      child.once('close', () => settle());
+        child.kill('SIGKILL');
+      } catch { verdict = deny('hook_fallback_error'); }
+    }
+    process.exitCode = verdict.exitCode;
+    process.stdout.write(verdict.stdout);
+    process.stderr.write(verdict.stderr);
+  }
+  const fail = () => finish(deny('hook_fallback_error'));
+  process.on('uncaughtException', fail);
+  try {
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, fail);
+
+    const raw = process.env.FORGE_HOOK_TIMEOUT_MS ?? '';
+    const ms = /^[\t-\r ]*\+?[0-9]+$/.test(raw) ? Number(raw) : 0;
+    const deadline = ms >= 1 && ms <= 600000 ? ms : 5000;
+    const timeout = () => finish(deny('hook_timeout'));
+    if (performance.now() >= deadline) return timeout();
+
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) {
+      const name = process.platform === 'win32' ? key.toUpperCase() : key;
+      if (name === 'NODE_CHANNEL_SERIALIZATION_MODE' || name === 'WATCH_REPORT_DEPENDENCIES') delete env[key];
+    }
+    child = fork(import.meta.filename, ['--evaluate', ...args], {
+      env, execArgv: ['--disallow-code-generation-from-strings'], stdio: ['inherit', 'ignore', 'ignore', 'ipc'], windowsHide: true,
     });
-    // IPC and the timer may become ready on the same event-loop turn.
-    if (performance.now() >= deadline) return deny('hook_timeout');
-    return verdict ?? deny('hook_fallback_error');
-  } catch { return deny('hook_fallback_error'); }
-  finally { clearTimeout(timer); }
+    timer = setTimeout(timeout, Math.max(1, Math.ceil(deadline - performance.now())));
+    child.on('message', msg => {
+      if (typeof msg?.stdout !== 'string' || typeof msg.stderr !== 'string' || ![0, 2].includes(msg.exitCode)) return;
+      if (performance.now() >= deadline) timeout();
+      else finish(msg);
+    });
+    child.on('error', fail);
+    child.once('close', fail);
+  } catch { fail(); }
 }
 
 if (evaluator) {
   try {
     const verdict = await evaluate();
+    // The supervisor kills this process once it has the answer, so the exit-time cache write never runs.
+    flushCompileCache();
     process.send(verdict, () => process.exit(verdict.exitCode));
   } catch { process.exit(2); }
 } else {
-  const verdict = await supervise();
-  process.stdout.write(verdict.stdout);
-  process.stderr.write(verdict.stderr);
-  process.exitCode = verdict.exitCode;
+  supervise();
 }

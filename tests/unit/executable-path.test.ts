@@ -139,21 +139,32 @@ test('PATH candidates model both platforms, quoted directories, empty entries an
     ['/a/chrome','/a/chromium','rel/chrome','rel/chromium','/b/chrome','/b/chromium']);
   assert.deepEqual(pathCandidates('tool',{platform:'linux',env:{}}),[]);
   assert.deepEqual(pathCandidates('tool',{platform:'win32',env:{PATH:'C:\\bin'}}),['C:\\bin\\tool.EXE','C:\\bin\\tool.CMD']);
-  assert.deepEqual(pathCandidates('tool',{platform:'win32',env:{PATH:'"C:\\bin";relative'},absoluteOnly:true,unquote:false,extensions:['.exe']}),[]);
 });
 
-test('macOS review selects the first sandbox-readable PATH Codex and falls back to the bundle', async t => {
+test('macOS review prefers the app and refuses writable PATH copies without it', async t => {
   const {resolveReviewCodex} = await import('../../src/ledger/codex-review.ts');
+  const bundle = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex';
   const root = fixture(t), project = join(root,'project');
   fs.mkdirSync(project);
   const denied = file(root,'.npm-global/bin/' + nativeName('codex'));
+  const planted = file(root,'.local/state/claude/bin/' + nativeName('codex'));
   const first = file(root,'.local/bin/' + nativeName('codex'));
   const second = file(root,'.nvm/bin/' + nativeName('codex'));
-  pathEnv(t,dirname(denied),dirname(first),dirname(second));
-  assert.deepEqual(resolveReviewCodex([project],'darwin',root),[first]);
-  fs.unlinkSync(first);
-  assert.deepEqual(resolveReviewCodex([project],'darwin',root),[second]);
-  fs.unlinkSync(second);
-  assert.deepEqual(resolveReviewCodex([project],'darwin',root),['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex']);
+  pathEnv(t,dirname(denied),dirname(planted),dirname(first),dirname(second));
+  let installed = true;
+  const exists = fs.existsSync;
+  const mock = t.mock.method(fs,'existsSync', (path: fs.PathLike) => path === bundle ? installed : exists(path));
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  assert.deepEqual(resolveReviewCodex([project],'darwin',root),[bundle]);
+  installed = false;
+  if (process.platform !== 'darwin') {
+    assert.deepEqual(resolveReviewCodex([project],'darwin',root),[first]);
+    fs.unlinkSync(first);
+    assert.deepEqual(resolveReviewCodex([project],'darwin',root),[second]);
+    fs.unlinkSync(second);
+  }
+  // On macOS the entire fixture lives below /private/tmp.
+  assert.equal(resolveReviewCodex([project],'darwin',root),undefined);
   assert.deepEqual(resolveReviewCodex([project],'linux',root),[denied]);
 });

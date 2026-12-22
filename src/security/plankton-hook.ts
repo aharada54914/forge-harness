@@ -98,7 +98,7 @@ process.stdout.write(result.stdout);
 process.exitCode = result.exitCode;`;
 const runTool: ToolRunner = (bin, args, cwd, writeFile) => {
   const name = process.platform === 'win32' ? bin + '.exe' : bin;
-  const binary = [join(cwd,'node_modules','.bin',name), ...pathCandidates(name,{absoluteOnly:true,unquote:false,extensions:['']})]
+  const binary = [join(cwd,'node_modules','.bin',name), ...pathCandidates(name,{absoluteOnly:true,extensions:['']})]
     .find(file => statSync(file, {throwIfNoEntry: false})?.isFile());
   if (!binary) return;
   const timeoutMs = 8000;

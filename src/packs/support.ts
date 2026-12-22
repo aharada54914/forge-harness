@@ -470,12 +470,14 @@ function evaluatorHome(opts: SandboxOptions) {
 }
 // Claude Code also keeps per-user scratch state in a fixed /tmp directory.
 const modelCliState = (home: string) => [...MODEL_CLI_STATE.map(p => join(home, p)), '/private/tmp/claude-' + userInfo().uid];
+const macTempRoot = '/private/var/folders';
+export const reviewExcludedRoots = (home: string) => [...modelCliState(home), macTempRoot, '/private/tmp'];
 /** The Seatbelt read grants that do not depend on the project. A home directory adds the model CLI grants. */
 export const seatbeltReadRoots = (home?: string) => [
   '/System', '/Library/Apple', '/Library/Developer/CommandLineTools', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
   '/private/var/db/timezone', '/private/etc/ssl', '/private/etc/openssl', dirname(dirname(realpathSync.native(process.execPath))),
   ...(home ? ['/Applications', '/Library/Keychains', '/Library/Preferences', '/private/etc', '/private/var/run',
-    '/private/var/db/mds', '/private/var/folders', ...MODEL_CLI_READS.map(p => join(home, p)), ...modelCliState(home)] : []),
+    '/private/var/db/mds', macTempRoot, ...MODEL_CLI_READS.map(p => join(home, p)), ...modelCliState(home)] : []),
 ];
 
 function linuxMaskEntries(dir: string) {
