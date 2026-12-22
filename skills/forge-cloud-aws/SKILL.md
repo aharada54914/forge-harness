@@ -13,6 +13,7 @@ metadata:
 Discovery may use the Agent Toolkit for AWS and the managed MCP proxy with `--read-only`
 (or local `READ_OPERATIONS_ONLY=true` with `AWS_PROFILE=forge-ro`). Script execution tools
 and any local provisioning are denied.
+Open `references/verification.md` before you write or judge CDK assertions, policy checks or a change set.
 
 ## Declare intent
 ```yaml
