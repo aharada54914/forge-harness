@@ -200,7 +200,7 @@ function hookRegistration(host: HostKey, pre: Launch, node: Launch, windows: boo
     const launch = phase === 'pre' ? pre : node;
     const suffix = phase === 'pre' ? '' : ' ' + phase;
     const posixCmd = launch.posix + suffix;
-    const ps = launch.powershell.replace('; exit $LASTEXITCODE', suffix + '; exit $LASTEXITCODE');
+    const ps = '$global:LASTEXITCODE = 2; ' + launch.powershell.replace('; exit $LASTEXITCODE', suffix + '; exit $LASTEXITCODE');
     const command = windows ? winCommand(ps) : posixCmd;
     const timeout = phase === 'pre' ? 10 : 60;
     const matcher = phase === 'stop' ? {} : {matcher: phase === 'post' ? [...GUARDED_TOOLS.file, ...GUARDED_TOOLS.patch].join('|') :

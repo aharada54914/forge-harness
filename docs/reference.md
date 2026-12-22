@@ -252,6 +252,12 @@ SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-cont
 
 ダッシュボードの 7 ビューは `board`、`backlog`、`timeline`、`features`、`quality`、`observations`、`spec-decisions` です。[デーモン実装](../src/daemon/kernel-daemon.ts)・[ダッシュボード描画](../src/dashboard/render.ts)
 
+### PreToolUse フックの実行条件
+
+Node.js の `--permission` を使う場合は、判定用の子プロセスを起動するために `--allow-child-process` も指定してください。指定しないと、すべての呼び出しが `hook_fallback_error` で拒否されます。
+
+判定のタイムアウトには、ホストへの最終応答の書き込みは含まれません。ホストが標準出力を読み取らずパイプが満杯になると、書き込みが止まることがあります。
+
 ## 3. 同梱の 5 スキルと 10 の分離エージェント役割
 
 ### 5 つの同梱スキル

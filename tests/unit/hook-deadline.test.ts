@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -111,4 +111,86 @@ test('timely decisions preserve both streams and exit codes with explicit and de
     assert.deepEqual(result.stderr, Buffer.from(expected.stderr));
     assert.equal(result.status, expected.exitCode);
   }
+});
+
+function runFixture(t: TestContext, body: string, env = {}, flags: string[] = [], host = 'codex') {
+  const { cwd, script } = fixture(t, body);
+  return spawnSync(process.execPath, [...flags, script, '--host', host], {
+    cwd, input: '{}', encoding: 'utf8', timeout: 2500, killSignal: 'SIGKILL', env: { ...process.env, ...env },
+  });
+}
+
+for (const [key, value] of [['NODE_CHANNEL_SERIALIZATION_MODE', 'advanced'], ['WATCH_REPORT_DEPENDENCIES', '1']]) {
+  test('the evaluator strips ' + key, t => {
+    const result = runFixture(t, `if (process.env.${key}) throw Error('leaked');`,
+      { [process.platform === 'win32' ? key.toLowerCase() : key]: value });
+    assert.deepEqual([result.status, result.stdout], [0, '{"decision":"allow"}\n']);
+  });
+}
+
+test('unrelated IPC messages cannot replace a valid answer', t => {
+  const preload = "if(process.send)for(const m of [{unrelated:true},null,{stdout:0,stderr:'',exitCode:0},{stdout:'',stderr:null,exitCode:2},{stdout:'',stderr:'',exitCode:1}])process.send(m)";
+  const result = runFixture(t, '', { NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent(preload) });
+  assert.deepEqual([result.status, result.stdout], [0, '{"decision":"allow"}\n']);
+});
+
+test('an invalid IPC reply alone still denies on exit', t => {
+  const result = runFixture(t, "return {stdout:'',stderr:'',exitCode:1};");
+  assert.deepEqual([result.status, result.stdout], [2, '{"permissionDecision":"deny","reason":"hook_fallback_error"}\n']);
+});
+
+test('a supervisor exception produces one host-specific denial', t => {
+  const result = runFixture(t, '', {}, ['--import', 'data:text/javascript,setImmediate(()=>{throw Error()})'], 'agy');
+  assert.deepEqual([result.status, result.stdout], [0, '{"decision":"deny","reason":"hook_fallback_error"}\n']);
+});
+
+test('a late supervisor exception cannot append a second answer', t => {
+  const result = runFixture(t, '', {}, ['--import', 'data:text/javascript,process.once("beforeExit",()=>{throw Error()})']);
+  assert.deepEqual([result.status, result.stdout], [0, '{"decision":"allow"}\n']);
+});
+
+test('the hook evaluator disallows code generation from strings', t => {
+  const result = runFixture(t, "try { Function('return 1')(); } catch (e) { if (e instanceof EvalError) return {stdout:'blocked',stderr:'',exitCode:0}; }");
+  assert.equal(result.stdout, 'blocked');
+});
+
+test('an evaluator stuck on exit cannot hold a valid answer', t => {
+  const result = runFixture(t, "process.on('exit', () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000));");
+  assert.deepEqual([result.status, result.stdout], [0, '{"decision":"allow"}\n']);
+});
+
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+  test(signal + ' ends the evaluator too', {skip: process.platform === 'win32'}, async t => {
+    const { cwd, script } = fixture(t, `
+      writeFileSync('pid', String(process.pid));
+      process.kill(process.ppid, '${signal}');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);`);
+    const result = spawnSync(process.execPath, [script, '--host', 'codex'], { cwd, input: '{}', encoding: 'utf8', timeout: 3000 });
+    const pid = Number(readFileSync(join(cwd, 'pid')));
+    for (let i = 0; i < 30; i++) {
+      try { process.kill(pid, 0); } catch (error) {
+        assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH');
+        if (result.signal !== signal) assert.deepEqual([result.status, result.stdout], [2, '{"permissionDecision":"deny","reason":"hook_fallback_error"}\n']);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    process.kill(pid, 'SIGKILL');
+    assert.fail('evaluator survived ' + signal);
+  });
+}
+
+test('invalid IPC cannot suppress the deadline', async t => {
+  const {cwd, script} = fixture(t, "process.send({unrelated:true}); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);");
+  await stalled(script, cwd, 'copilot');
+});
+
+test('an ended evaluator leaves its compile cache for the next hook', t => {
+  const { cwd, script } = fixture(t, "process.on('exit', () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000));");
+  const env = { ...process.env };
+  delete env.NODE_DISABLE_COMPILE_CACHE;
+  const result = spawnSync(process.execPath, [script, '--host', 'codex'], { cwd, input: '{}', encoding: 'utf8', timeout: 2500, env });
+  assert.equal(result.status, 0);
+  const cache = join(cwd, '.forge', 'cache');
+  assert.ok(existsSync(cache) && readdirSync(cache, { recursive: true, withFileTypes: true }).some(entry => entry.isFile()));
 });

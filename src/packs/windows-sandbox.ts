@@ -1,5 +1,6 @@
 import { mkdtempSync, readdirSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathCandidates } from '../hostgen/executable-path.ts';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1';
@@ -46,8 +47,7 @@ function commandPaths(argv: readonly string[], cwd: string) {
     return {argv:[node, join(npm, 'bin', 'npm-cli.js'), ...args], reads:[node, npm]};
   }
   const candidates = /[\\/:]/.test(name) ? [resolve(cwd, name)] :
-    (process.env.PATH ?? '').split(delimiter).map(dir => dir.replace(/^"(.*)"$/, '$1'))
-      .filter(isAbsolute).map(dir => join(dir, /\.exe$/i.test(name) ? name : name + '.exe'));
+    pathCandidates(name,{absoluteOnly:true,extensions:[/\.exe$/i.test(name) ? '' : '.exe']});
   for (const candidate of candidates) {
     if (!/\.exe$/i.test(candidate) || !statSync(candidate, {throwIfNoEntry:false})?.isFile()) continue;
     const executable = canonical(candidate);

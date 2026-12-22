@@ -14,7 +14,7 @@ location=$(jq -er '
 tag=$(openssl rand -hex 12)
 file=$(mktemp)
 trap 'rm -- "$file"' EXIT
-guest=$(base64 -w0 "$scripts/windows-11-guest.ps1")
+guest=$(base64 < "$scripts/windows-11-guest.ps1" | tr -d '\r\n')
 sed -e "s|__FORGE_SHA__|$FORGE_TEST_SHA|" -e "s|__FORGE_REPO__|$GITHUB_REPOSITORY|" \
     -e "s|__FORGE_RUN__|$tag|" -e "s|__FORGE_GUEST__|$guest|" "$scripts/windows-11-azure.ps1" > "$file"
 args=(--resource-group "$AZURE_RESOURCE_GROUP" --vm-name "$AZURE_VM_NAME" --run-command-name "verify-$tag")

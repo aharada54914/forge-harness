@@ -1,3 +1,4 @@
+import { pathCandidates } from '../hostgen/executable-path.ts';
 import { launchDirectory, windowsIndex } from '../hostgen/windows-path.ts';
 import { nativeSeatbeltStatus, stagePeerRuntime, type PeerRuntime } from '../daemon/peer-credentials.ts';
 import { privateSocketDirectory } from '../daemon/socket-directory.ts';
@@ -467,6 +468,17 @@ const MODEL_CLI_ENV = ['USER', 'LOGNAME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SS
 function evaluatorHome(opts: SandboxOptions) {
   return realpathSync.native(opts.env?.FORGE_EVALUATOR_HOME ?? homedir());
 }
+// Claude Code also keeps per-user scratch state in a fixed /tmp directory.
+const modelCliState = (home: string) => [...MODEL_CLI_STATE.map(p => join(home, p)), '/private/tmp/claude-' + userInfo().uid];
+const macTempRoot = '/private/var/folders';
+export const reviewExcludedRoots = (home: string) => [...modelCliState(home), macTempRoot, '/private/tmp'];
+/** The Seatbelt read grants that do not depend on the project. A home directory adds the model CLI grants. */
+export const seatbeltReadRoots = (home?: string) => [
+  '/System', '/Library/Apple', '/Library/Developer/CommandLineTools', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
+  '/private/var/db/timezone', '/private/etc/ssl', '/private/etc/openssl', dirname(dirname(realpathSync.native(process.execPath))),
+  ...(home ? ['/Applications', '/Library/Keychains', '/Library/Preferences', '/private/etc', '/private/var/run',
+    '/private/var/db/mds', macTempRoot, ...MODEL_CLI_READS.map(p => join(home, p)), ...modelCliState(home)] : []),
+];
 
 function linuxMaskEntries(dir: string) {
   if (process.platform !== 'linux') return readdirSync(dir, {withFileTypes:true});
@@ -547,15 +559,8 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
     throw new ForgeError('SANDBOX_UNAVAILABLE', 2, 'Cannot grant access to an environment file.');
   if (process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec')) {
     const home = opts.allowModelCliAccess ? evaluatorHome(opts) : undefined;
-    // Claude Code also keeps per-user scratch state in a fixed /tmp directory.
-    const cliState = home ? [...MODEL_CLI_STATE.map(p => join(home, p)), '/private/tmp/claude-' + userInfo().uid] : [];
-    const read = [
-      '/System', '/Library/Apple', '/Library/Developer/CommandLineTools', '/usr', '/bin', '/sbin', '/dev', '/opt/homebrew',
-      '/private/var/db/timezone', '/private/etc/ssl', '/private/etc/openssl',
-      dirname(dirname(realpathSync.native(process.execPath))), ...projectReads, writeDir, temp, ...(peer ? [peer.dir] : []),
-      ...(home ? ['/Applications', '/Library/Keychains', '/Library/Preferences', '/private/etc', '/private/var/run',
-        '/private/var/db/mds', '/private/var/folders', ...MODEL_CLI_READS.map(p => join(home, p)), ...cliState] : []),
-    ];
+    const cliState = home ? modelCliState(home) : [];
+    const read = [...seatbeltReadRoots(home), ...projectReads, writeDir, temp, ...(peer ? [peer.dir] : [])];
     const denied = [...new Set([...(peer ? [dirname(peer.dir)] : []), ...(opts.readOnlyWorktree || home ? [realpathSync.native(opts.cwd)] : []),
       ...(opts.denyWriteDirs ?? []).map(p => realpathSync.native(p))])];
     const ancestors = context?.ancestors ?? [];
@@ -936,8 +941,4 @@ async function stopScratchDaemons(addon: string) {
 export const runShellFree = (cmd: string, opts: SandboxOptions): Promise<CmdResult> =>
   runSandboxedCommand(tokenize(cmd), opts);
 
-export const which = (bin: string): boolean => {
-  const win = process.platform === 'win32';
-  const exts = win ? (process.env.PATHEXT ?? '.EXE;.CMD').split(';') : [''];
-  return (process.env.PATH ?? '').split(win ? ';' : ':').some((d) => d !== '' && exts.some((e) => existsSync(join(d, bin + e))));
-};
+export const which = (bin: string): boolean => pathCandidates(bin).some(existsSync);
