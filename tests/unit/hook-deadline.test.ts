@@ -195,7 +195,7 @@ for (const [state, body, budget] of [
       env: { ...process.env, FORGE_HOOK_TIMEOUT_MS: budget } });
     assert.equal(result.error, undefined);
     assert.equal(result.stdout, '', 'the supervisor answered before it was killed');
-    if (process.platform !== 'win32') assert.equal(result.signal, 'SIGKILL');
+    assert.deepEqual([result.signal, result.status], process.platform === 'win32' ? [null, 1] : ['SIGKILL', null]);
     const pid = Number(readFileSync(join(cwd, 'pid')));
     for (let i = 0; i < 150; i++) {
       try { process.kill(pid, 0); } catch (error) {
@@ -210,7 +210,8 @@ for (const [state, body, budget] of [
 }
 
 test('a preload that a thread cannot run keeps the verdict', t => {
-  const result = runFixture(t, '', { NODE_OPTIONS: '--import=data:text/javascript,process.chdir(process.cwd())' });
+  const result = runFixture(t, `return new Promise(resolve => setTimeout(resolve, 250, { stdout: '{"decision":"allow"}\\n', stderr: '', exitCode: 0 }));`,
+    { NODE_OPTIONS: '--import=data:text/javascript,process.chdir(process.cwd())' });
   assert.deepEqual([result.status, result.stdout], [0, '{"decision":"allow"}\n']);
 });
 

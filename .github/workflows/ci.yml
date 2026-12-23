@@ -177,6 +177,10 @@ jobs:
             tests/unit/epochs.test.ts tests/unit/packs.test.ts tests/unit/path-order.test.ts tests/unit/schemas.test.ts tests/unit/trail-audit.test.ts `
             tests/unit/transitions.test.ts tests/unit/index-identity.test.ts tests/unit/windows-sandbox.test.ts tests/unit/host-cli.test.ts tests/unit/windows-argv.test.ts tests/properties/input-scope.property.test.ts $otherProperties
 
+      - name: Check that hook evaluators end with their supervisor
+        shell: pwsh
+        run: node --test --test-name-pattern=supervisor tests/unit/hook-deadline.test.ts
+
       - name: Run scanner and waiver unit tests
         shell: pwsh
         run: node --test '--test-name-pattern=^(scanner|diff scanner|lexical scanners|PostgreSQL|shell heredoc|YAML literal|waivers require|waiver reviews)' tests/unit/security.test.ts
