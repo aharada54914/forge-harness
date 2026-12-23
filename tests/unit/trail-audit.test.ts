@@ -25,6 +25,6 @@ test('delivery replays the selected custom session and rejects changed reviewer 
   assert.equal(runKetchup(root,run.change_id,{transcriptPath:file}).audit_status,'VERIFIED');
   assert.equal(validateDeliveryAudit(root,run).audit_status,'VERIFIED');
   put(root,reviewerFile,'{}\n');
-  assert.throws(() => validateDeliveryAudit(root,run),/Refresh ketchup/);
+  assert.throws(() => validateDeliveryAudit(root,run),/forge trail-audit/);
   assert.equal(runKetchup(root,run.change_id,{transcriptPath:file}).audit_status,'UNAUDITED');
 });

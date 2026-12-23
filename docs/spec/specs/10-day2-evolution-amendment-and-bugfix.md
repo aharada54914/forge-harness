@@ -81,7 +81,7 @@ export const ALLOWED_CHANGE_TRANSITIONS = {
 
 | 遷移 | `overdrive` モードのガード（すべて機械判定・人間停止なし） | `governed` モードの追加要件 |
 |---|---|---|
-| **`Open → Approved`** | `exit_predicate`（`summary`, `check_commands[]`, `metric_target?`）記録済み ＋ `forge impact --change <CHG-NNN>` の Blast-Radius マニフェスト確定 ＋ `forge eval --phase spec`（`P1〜P6`）PASS（Tier 0 は `SCOPING → SPEC_APPROVED`）＋ 実証可能な `OQ-*` を `forge arena` で解消済み → `autonomy_grant`（`mode: "overdrive"`, `granted_by_invocation: true`, `irreversible_boundary: "pause-at-apply"`）を `state.json` に記録 | 人間 `approval`（`github-pr-review` / `signed-tag` / `github-environment`, `verified: true`） |
+| **`Open → Approved`** | `exit_predicate`（`summary`, `check_commands[]`, `metric_target?`）記録済み ＋ `forge impact --change <CHG-NNN>` の Blast-Radius マニフェスト確定 ＋ `forge eval --phase spec`（`P1〜P6`）PASS（Tier 0 は `SCOPING → SPEC_APPROVED`）＋ 実証可能な `OQ-*` を `forge compare` で解消済み → `autonomy_grant`（`mode: "overdrive"`, `granted_by_invocation: true`, `irreversible_boundary: "pause-at-apply"`）を `state.json` に記録 | 人間 `approval`（`github-pr-review` / `signed-tag` / `github-environment`, `verified: true`） |
 | **`Approved → In-Progress`** | 即時（Worktree・ブランチ作成は可逆作業） | 同左 |
 | **`In-Progress → Reconciled`** | `risk_tier` 別ガード（下表）＋ CI の `baseline_sha256` 鮮度検証 ＋ リポジトリのブランチ保護を満たす実マージ（マージコミット SHA を対象ブランチで観測した時点で `READY_TO_SHIP → DELIVERED`。`autopilot-full` プレイブックでは自動マージ可。ただし `DEGRADED_SINGLE_VENDOR` 時は自動マージ不可） | マージ前の人間 PR レビュー（Tier 0 は `DELIVERED` / `RECONCILING` / `RECONCILED` でのみ人間 `approval` 必須） |
 
@@ -89,8 +89,8 @@ export const ALLOWED_CHANGE_TRANSITIONS = {
 
 | `risk_tier` | 必須ガード | 実行しないもの |
 |---|---|---|
-| **`tier-0`** | 種別固有ゲート（`bugfix`: 赤→緑回帰テスト、`refactor`: Characterization Test ＋ Differential）＋ 決定論ゲート `L1–L4` ＋ Blast-Radius マニフェスト再確認（交差層ゼロ）＋ `forge reconcile <CHG-NNN> --prepare` による PR 内原子 Living Spec 統合 | 独立評価 `G1〜G5` と `forge interrogate`（Tier 0 は決定論検証のみで完結） |
-| **`tier-1` / `tier-2`** | 上記 Tier 0 の全項目 ＋ 独立評価 `G1〜G5` PASS ＋ **Run-Proven `forge interrogate`** の生存指摘ゼロ（`source_command: "interrogate"` の生存指摘は全件 `run_proof` 付き `blocking: true`。1 件でも残れば `FAIL`）。Tier 2 と無人 `overdrive` ではクロスベンダー評価必須（単一ベンダーは `allowSingleVendorFallback: true` 時のみ `DEGRADED_SINGLE_VENDOR`） | — |
+| **`tier-0`** | 種別固有ゲート（`bugfix`: 赤→緑回帰テスト、`refactor`: Characterization Test ＋ Differential）＋ 決定論ゲート `L1–L4` ＋ Blast-Radius マニフェスト再確認（交差層ゼロ）＋ `forge reconcile <CHG-NNN> --prepare` による PR 内原子 Living Spec 統合 | 独立評価 `G1〜G5` と `forge prove-findings`（Tier 0 は決定論検証のみで完結） |
+| **`tier-1` / `tier-2`** | 上記 Tier 0 の全項目 ＋ 独立評価 `G1〜G5` PASS ＋ **Run-Proven `forge prove-findings`** の生存指摘ゼロ（`source_command: "interrogate"` の生存指摘は全件 `run_proof` 付き `blocking: true`。1 件でも残れば `FAIL`）。Tier 2 と無人 `overdrive` ではクロスベンダー評価必須（単一ベンダーは `allowSingleVendorFallback: true` 時のみ `DEGRADED_SINGLE_VENDOR`） | — |
 
 - **停止してよいのは 2 種類のみ**: ① 不可逆一方通行ドア（本番 Cloud `apply`・非サンドボックス DB 書込・共有／既定ブランチへの `git push --force`・無同意 Egress・`deprecation` の実資源削除）、② 測定で決着しない純粋なプロダクトスコープ判断（`OQ-*`）。①②に依存しない作業は停止中も継続する。
 - **前提攻撃ガード**: 同一 `gate_id` の 2 連敗（`consecutive_same_gate_failures >= 2`）では 3 回目の修正を `PREMISE_ATTACK_REQUIRED` で遮断し、`forge diagnose <symptom> --attack-premise` が `premise_checks` を記録するまで再試行させない（`overdrive` では人間待ちではなく内部ループで前提反証へ誘導する）。
@@ -125,7 +125,7 @@ export const ALLOWED_CHANGE_TRANSITIONS = {
 | `change_kind` | 目的 | 適用レーン | 必須事前成果物 | 固有ゲート |
 |---|---|---|---|---|
 | **`feature`** | 新機能追加 | Tier 1（高リスク時 Tier 2） | Delta Spec（`AC-*`） | 通常フルフロー |
-| **`spec-amendment`** | 稼働システムの仕様改訂（要件・契約・UI・ドメイン変更） | Tier 1〜2（破壊的変更は強制 Tier 2） | 現行 Living Spec との差分＋互換性／移行計画 | **Blast-Radius 全層波及チェック**＋再承認（`overdrive`: `P1〜P6` 再評価＋`forge interrogate` 生存指摘ゼロ／`governed`: 人間再承認）＋旧契約との互換検証 |
+| **`spec-amendment`** | 稼働システムの仕様改訂（要件・契約・UI・ドメイン変更） | Tier 1〜2（破壊的変更は強制 Tier 2） | 現行 Living Spec との差分＋互換性／移行計画 | **Blast-Radius 全層波及チェック**＋再承認（`overdrive`: `P1〜P6` 再評価＋`forge prove-findings` 生存指摘ゼロ／`governed`: 人間再承認）＋旧契約との互換検証 |
 | **`bugfix`** | 既存挙動の不具合修正 | Tier 0〜2（欠陥層と影響領域で自動判定） | **`forge diagnose` 赤再現テスト**＋**欠陥 4 層分類** | 赤→緑回帰テスト必須＋欠陥層に応じた正本更新 |
 | **`hotfix`** | 本番緊急障害対応（Break-Glass）。`hotfix_severity: "SEV1" \| "SEV2"` 必須 | **Expedited Hotfix レーン**（`workflow_lane: "hotfix-expedited", risk_tier: "tier-2"`、`status` は `Hotfix-In-Progress` / `Hotfix-Deployed` と双方向束縛） | 障害再現（または観測ログ）＋**欠陥 4 層分類**＋最小パッチ＋Incident Commander 承認（本番への適用は不可逆のため `execution_mode` に関係なく必須） | ハード安全ガード不変＋**適用完了時 72 時間以内の事後精算義務（`hotfix_reconciliation_debt`）**。通常時は `SEV1` / `SEV2` とも起票可、72h 超過凍結中は独立した `SEV1` のみ（§6.2） |
 | **`refactor`** | 振る舞い不変の改善・性能最適化・負債返済 | **Tier 0〜2**（影響範囲・公開契約・データ分類で自動判定。大規模書換は `--mode rebuild`） | **Characterization Test（現行挙動固定テスト）**＋性能ベースライン | 既存入出力等価性（Differential）＋ NFR 予算検証 |
@@ -208,7 +208,7 @@ flowchart TD
 ### 7.1 安全なリファクタリング＆性能改善（`refactor` / `--mode rebuild`）
 1. **Characterization Test 先行**: 変更対象モジュールの現行挙動（境界値・エラー形式含む）をゴールデンテスト／特性テストとして先に固定する。特性テスト自体も、対象モジュールへの植込み変異（戻り値・境界条件の改変）で赤になることを確認してから合格証拠に数える。
 2. **Differential & NFR 予算検証**: `forge ship --mode rebuild` により、改修前後の出力等価性およびレイテンシ・メモリ・SQL クエリ性能（隔離 DB 実測）の非退行を検証する。
-3. **性能改善の科学的ループ**: 数値目標のある最適化は `forge hillclimb --metric "<cmd>" --target "<predicate>" [--min-runs <N>]` で 1 反復 1 変更・凍結済みベンチマークの中央値判定とし、改善しない変更は即時 revert する。
+3. **性能改善の科学的ループ**: 数値目標のある最適化は `forge measure --metric "<cmd>" --target "<predicate>" [--min-runs <N>]` で 1 反復 1 変更・凍結済みベンチマークの中央値判定とし、改善しない変更は即時 revert する。
 
 ### 7.2 稼働中システムの 4 層継続ドリフト監視（`forge drift`）
 構築後に時間経過で生じる「設計と現実のズレ」を定期 CI および変更着手前に機械検知する（`MUST`）：

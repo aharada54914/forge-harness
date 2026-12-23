@@ -29,7 +29,7 @@ This is the only always-loaded rule file. Skills load on demand; references load
 | Skill | Pack | Use for |
 |---|---|---|
 | `forge-mode` | `forge-core` | entry: route a request to its workflow and skills |
-| `forge-workflow` | `forge-core` | plan, change, overdrive, arena, interrogate, hillclimb, ablate, retro, ketchup, dashboard |
+| `forge-workflow` | `forge-core` | plan, change, overdrive, compare, prove-findings, measure, ablate, retro, trail-audit, dashboard |
 | `forge-gate` | `forge-core` | turn required behaviour into a failing check and calibrate it with planted mutants |
 | `forge-land` | `forge-core` | open or repair a Forge pull request and stop before the merge |
 | `forge-verify-typescript` | `forge-core` | verify TypeScript and JavaScript changes |
@@ -38,7 +38,7 @@ This is the only always-loaded rule file. Skills load on demand; references load
 | `forge-verify-go` | `forge-core` | verify Go changes |
 | `forge-verify-rust` | `forge-core` | verify Rust changes |
 | `forge-verify-scripts` | `forge-core` | verify shell scripts and CI workflows |
-| `forge-domain` | `pack-ddd` | domain.yaml validation, review, lock, TLA+/Lean statecharts |
+| `forge-domain` | `pack-ddd` | domain.yaml validation, review, lock, TLA+/Lean model checks |
 | `forge-sql` | `pack-sql` | SQL contract, destructive DDL rules, planted mutants, handoff |
 | `forge-cloud-azure` | `pack-cloud` | Bicep/AVM, cloud receipts, OIDC 4-job workflow |
 | `forge-cloud-aws` | `pack-cloud` | CDK, ChangeSet-only apply, OIDC 4-job workflow |
@@ -55,7 +55,7 @@ This is the only always-loaded rule file. Skills load on demand; references load
 | `wfi-auditor-a` | `read-only` |
 | `wfi-auditor-b` | `read-only` |
 | `adversary-breaker` | `read-and-verify` |
-| `comment-sicko` | `read-only` |
+| `comment-auditor` | `read-only` |
 
 Read-only roles never execute commands. Read-and-verify roles run verification only inside an isolated
 worktree; the worktree state digest must be identical before and after every subagent run.

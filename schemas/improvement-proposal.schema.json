@@ -785,7 +785,7 @@
           "feature": "partial-settlement",
           "root_cause": "test",
           "observed_at": "2026-12-01T09:00:00Z",
-          "summary": "Concurrent allocation over-commit escaped the unit suite and was caught only by forge interrogate."
+          "summary": "Concurrent allocation over-commit escaped the unit suite and was caught only by forge prove-findings."
         },
         {
           "run_id": "run-20261204-overdrive-billing-02",

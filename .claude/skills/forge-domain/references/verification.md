@@ -17,7 +17,7 @@ Facts come from official documents and tool source, not from a local run. Rechec
 2. Parse only: a broken spec must be exit `1` or `2`, never a counterexample.
 3. Simulate a few traces and read one. Check that it describes something the operator recognises.
 4. TLC with the smallest constants (2 of each), then raise one constant at a time.
-5. `forge domain statechart SPEC --mutations FILE`, with one mutant for each invariant.
+5. `forge domain model-check SPEC --mutations FILE`, with one mutant for each invariant.
 6. Liveness, with fairness written out, in a separate run without symmetry.
 7. Code conformance (last section).
 

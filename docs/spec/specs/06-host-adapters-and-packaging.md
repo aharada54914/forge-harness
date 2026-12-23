@@ -44,7 +44,7 @@ flowchart LR
    - **Antigravity**: `.agents/hooks.json` に名前付きグループ構造（`{"forge-guard": {"enabled": true, "PreToolUse": [...]}}`）で `node ... --host antigravity`（常時 `exit 0` + JSON 応答）を出力。
 
 ### 1.2 6 ブロック構造エージェント定義 SSOT（`agents/<role>.agent.yaml` — 全 10 役割）
-すべての独立サブエージェント役割（`spec-reviewer-a/b`, `gate-evaluator-a/b`, `domain-reviewer-a/b`, `wfi-auditor-a/b`, **`adversary-breaker`**, **`comment-sicko`**）を 6 ブロック正本で記述し（`forge-manifest.schema.json#agents[]` の `role` / `source` / `access` / `isolatedContext: true` と 1 対 1）、ホスト固有ツール名は **`{{READ_TOOLS}}` / `{{SEARCH_TOOLS}}` / `{{VERIFY_TOOLS}}`** プレースホルダで抽象化する（Copilot 等で未定義 `{{...}}` 警告が出ないよう `forge manifest sync` 時に各ホストの実ツール名配列へ展開する）：
+すべての独立サブエージェント役割（`spec-reviewer-a/b`, `gate-evaluator-a/b`, `domain-reviewer-a/b`, `wfi-auditor-a/b`, **`adversary-breaker`**, **`comment-auditor`**）を 6 ブロック正本で記述し（`forge-manifest.schema.json#agents[]` の `role` / `source` / `access` / `isolatedContext: true` と 1 対 1）、ホスト固有ツール名は **`{{READ_TOOLS}}` / `{{SEARCH_TOOLS}}` / `{{VERIFY_TOOLS}}`** プレースホルダで抽象化する（Copilot 等で未定義 `{{...}}` 警告が出ないよう `forge manifest sync` 時に各ホストの実ツール名配列へ展開する）：
 1. `role_and_non_goals`: 責務と明確な非目標
 2. `boundary_and_security`: `access: "read-only"`（読取・検索のみ）または `"read-and-verify"`（`gate-evaluator-a/b` と `adversary-breaker` のみ：隔離検証実行可・ファイル編集全面禁止；`adversary-breaker` の再現実行は使い捨て Worktree 内に限定；Codex は `.codex/agents/*.toml` が親の `sandbox_mode` を上書きできないため `codex exec --sandbox read-only -c 'approval_policy="never"'` 子プロセスとして分離実行し、存在しない `--ask-for-approval never` フラグは使わない；全ホスト共通で実行前後の `computeWorktreeStateDigest(cwd)`（[design/02](../design/02-host-and-os-compatibility-matrix.md) §2.2）完全一致を検証し、不一致は `BLOCKED`）
 3. `inputs`: 受け取る厳密な入力バンドル（生出力非共有の明示含む）
@@ -58,11 +58,11 @@ flowchart LR
 | `gate-evaluator-a` / `gate-evaluator-b` | `read-and-verify` | G1〜G5（未較正ゲートを根拠に使わない） | A/B で別系統 |
 | `domain-reviewer-a` / `domain-reviewer-b` | `read-only` | 戦略／戦術レビュー（`forge domain lock --overdrive` の前提） | A/B で別系統 |
 | `wfi-auditor-a` / `wfi-auditor-b` | `read-only` | WFI 2 サイクル監査、`b` は `decisions.tsv` の `trail_audit` も担当 | 実装者と別系統（例: Gemini） |
-| **`adversary-breaker`** | `read-and-verify` | `forge interrogate` の破壊再現と `run_proof` 生成、`trail_audit` 代替担当 | 実装者と別系統必須（例: Claude 実装 → Codex Sol / Gemini） |
-| **`comment-sicko`** | `read-only` | Anti-Alibi：言い訳コメント・コメントアウト死骸・未承認抑制の推論検出 | 任意（決定論 `@ast-grep` 規則が一次防御） |
+| **`adversary-breaker`** | `read-and-verify` | `forge prove-findings` の破壊再現と `run_proof` 生成、`trail_audit` 代替担当 | 実装者と別系統必須（例: Claude 実装 → Codex Sol / Gemini） |
+| **`comment-auditor`** | `read-only` | Anti-Alibi：言い訳コメント・コメントアウト死骸・未承認抑制の推論検出 | 任意（決定論 `@ast-grep` 規則が一次防御） |
 
-- **ホスト別ツール権限の展開（`MUST`）**: `access` に応じて `forge manifest sync` が各ホストの実ツール集合へ展開する。GitHub Copilot `.github/agents/*.agent.md` では、`read-only` 役割（`spec-reviewer-a/b`, `domain-reviewer-a/b`, `wfi-auditor-a/b`, `comment-sicko`）は **`tools: ['read', 'search']`**、`read-and-verify` 役割（`gate-evaluator-a/b`, `adversary-breaker`）は **`tools: ['read', 'search', 'execute']`** とする。`execute` は隔離 Worktree 内の検証実行（`forge verify`・テストスイート・`adversary-breaker` の再現コマンド）に限定し、PreToolUse Hook がプロダクトコード・仕様・テスト・レジャーへの書込を拒否したうえで、実行後に `computeWorktreeStateDigest(cwd)` が実行前と一致することを検証する（不一致は `BLOCKED`）。Claude は `.claude/agents/*.md` の `tools` / `disallowedTools`、Antigravity は `.agents/agents/*.md` の明示 `tools`＋`commandExecutionPolicy`、Codex は上記 `codex exec --sandbox read-only -c 'approval_policy="never"'` で同等の境界を刻印する（[design/02](../design/02-host-and-os-compatibility-matrix.md) §1.2）。
-- **異系統モデル写像**: Forge は独自モデルルーターを持たず、各ホストのモデル選択機能（Claude Code: Claude Opus 5.5 / Fable 5.2、OpenAI Codex: Codex Sol、Antigravity: Gemini、Copilot: 選択可能モデル）へ委譲する。`forge interrogate` と `trail_audit` は実装者と別系統を割り当て、同系統しか使えない場合は `attention_flags[]` に `SAME_FAMILY_AUDIT` を残す（偽 PASS 禁止）。ホスト間の起動手段は [design/02](../design/02-host-and-os-compatibility-matrix.md) §1.2。
+- **ホスト別ツール権限の展開（`MUST`）**: `access` に応じて `forge manifest sync` が各ホストの実ツール集合へ展開する。GitHub Copilot `.github/agents/*.agent.md` では、`read-only` 役割（`spec-reviewer-a/b`, `domain-reviewer-a/b`, `wfi-auditor-a/b`, `comment-auditor`）は **`tools: ['read', 'search']`**、`read-and-verify` 役割（`gate-evaluator-a/b`, `adversary-breaker`）は **`tools: ['read', 'search', 'execute']`** とする。`execute` は隔離 Worktree 内の検証実行（`forge verify`・テストスイート・`adversary-breaker` の再現コマンド）に限定し、PreToolUse Hook がプロダクトコード・仕様・テスト・レジャーへの書込を拒否したうえで、実行後に `computeWorktreeStateDigest(cwd)` が実行前と一致することを検証する（不一致は `BLOCKED`）。Claude は `.claude/agents/*.md` の `tools` / `disallowedTools`、Antigravity は `.agents/agents/*.md` の明示 `tools`＋`commandExecutionPolicy`、Codex は上記 `codex exec --sandbox read-only -c 'approval_policy="never"'` で同等の境界を刻印する（[design/02](../design/02-host-and-os-compatibility-matrix.md) §1.2）。
+- **異系統モデル写像**: Forge は独自モデルルーターを持たず、各ホストのモデル選択機能（Claude Code: Claude Opus 5.5 / Fable 5.2、OpenAI Codex: Codex Sol、Antigravity: Gemini、Copilot: 選択可能モデル）へ委譲する。`forge prove-findings` と `trail_audit` は実装者と別系統を割り当て、同系統しか使えない場合は `attention_flags[]` に `SAME_FAMILY_AUDIT` を残す（偽 PASS 禁止）。ホスト間の起動手段は [design/02](../design/02-host-and-os-compatibility-matrix.md) §1.2。
 
 ### 1.3 ドリフトゼロ・コンパイル時刻印＆生成物保護（`MUST`）
 - 生成物には `.gitattributes` で `linguist-generated=true` を付与する。
@@ -80,13 +80,13 @@ flowchart LR
 ### 最小 5 スキル構成（UI 設計・DADS ダッシュボード・公式クラウドツールキットを統合）
 | スキル名 | パック | 役割 |
 |---|---|---|
-| `forge-workflow` | `forge-core` | Day 1 計画・UI 設計統合・実装・評価・出荷、Day 2+ の変更（`forge change`）・診断・Hotfix・精算・振り返り、**`forge overdrive` 自走ルーター・`forge arena`・`forge interrogate`・`forge hillclimb`・`forge ketchup`**、および **DADS 準拠 Jira 風進捗ダッシュボード（`forge status --dashboard`）** の単一入口 |
-| `forge-domain` | `pack-ddd` | 戦略的 DDD 3 ティア・適応型モデリング・Domain Review・Concept Test・`forge domain lock --overdrive` による `Verified-Locked` 自律ロック・`forge statechart` による TLA+ / Lean 4 可視化 |
+| `forge-workflow` | `forge-core` | Day 1 計画・UI 設計統合・実装・評価・出荷、Day 2+ の変更（`forge change`）・診断・Hotfix・精算・振り返り、**`forge overdrive` 自走ルーター・`forge compare`・`forge prove-findings`・`forge measure`・`forge trail-audit`**、および **DADS 準拠 Jira 風進捗ダッシュボード（`forge status --dashboard`）** の単一入口 |
+| `forge-domain` | `pack-ddd` | 戦略的 DDD 3 ティア・適応型モデリング・Domain Review・Concept Test・`forge domain lock --overdrive` による `Verified-Locked` 自律ロック・`forge domain model-check` による TLA+ / Lean 4 可視化 |
 | `forge-sql` | `pack-sql` | SQL 契約・物理設計・隔離コンテナ（Testcontainers `--internal`）実機検証・Planted-Mutation による SQL 検証感度証明・Expand-Contract・Data Patch・運用引き継ぎ |
 | `forge-cloud-azure` | `pack-cloud` | **Azure Skills / `@azure/mcp --read-only` 共存**＋Bicep/AVM ローカル検証＋CI OIDC 連携 |
 | `forge-cloud-aws` | `pack-cloud` | **`aws/agent-toolkit-for-aws` / AWS Read-Only MCP 共存**＋AWS CDK ローカル検証＋CI OIDC 連携 |
 
-- **スキル数は 5 で固定（v6.0 — `MUST`）**: `forge overdrive` / `arena` / `interrogate` / `hillclimb` / `ablate` / `statechart` / `ketchup` は既存 5 スキルの `forge` CLI 呼出として収容し、新規スキルを増やさない（数十のスキル・プレイブック散文に依存する設計を採らない）。新スキルの追加は [08](./08-meta-harness-and-self-improvement.md) の `tier-3-project-skill` 手続き（人間 PR＋`forge ablate` スコアカード）でのみ行う。
+- **スキル数は 5 で固定（v6.0 — `MUST`）**: `forge overdrive` / `compare` / `prove-findings` / `measure` / `ablate` / `domain model-check` / `trail-audit` は既存 5 スキルの `forge` CLI 呼出として収容し、新規スキルを増やさない（数十のスキル・プレイブック散文に依存する設計を採らない）。新スキルの追加は [08](./08-meta-harness-and-self-improvement.md) の `tier-3-project-skill` 手続き（人間 PR＋`forge ablate` スコアカード）でのみ行う。
 
 ### 2.1 オンデマンド・プロジェクトローカル検証スキル `verify-<app>`（Feature Map）
 

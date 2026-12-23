@@ -2,7 +2,7 @@
 
 設計案が複数ある場合は、pstackのArenaに沿って、同じ課題で独立した案を作り、事前に決めた基準で比較します。選んだ案にほかの案の長所を取り入れ、まとめた結果を改めて検証してください。プラグインは外部AIを自動起動しません。
 
-[pstack Arena](https://github.com/cursor/plugins/blob/37a77f767cd0a409a746e00bff005f6a9166d218/pstack/skills/arena/SKILL.md) に基づく。導入済みなら本家のArenaを利用。Claude Codeでは /pstack:arena。CLIの forge arena は候補の実行比較を行う別機能で、独立した仕様案の作成を代行しない。
+[pstack Arena](https://github.com/cursor/plugins/blob/37a77f767cd0a409a746e00bff005f6a9166d218/pstack/skills/arena/SKILL.md) に基づく。導入済みなら本家のArenaを利用。Claude Codeでは /pstack:arena。CLIの forge compare は候補の実行比較を行う別機能で、独立した仕様案の作成を代行しない。
 
 - [ ] Frame　同じ成果物、前提資料、禁止事項を定義。選定者は実際に確認できる基準を3〜6個先に決め、候補者には採点表を渡さない。
 - [ ] Fan out　同じ依頼を複数の独立した担当に同時に渡す。出力先を分け、代替案と却下理由を添える。

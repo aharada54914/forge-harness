@@ -407,17 +407,17 @@ test('statechart --terminal reports mid-flow abandonment as BROKEN_UNSOUND with 
   const root = tempRepo(t);
   put(root, 'specs/rx.tla', RX_TLA());
   put(root, 'specs/rx.cfg', 'INIT Init\nNEXT Next\nINVARIANT TypeOK\nCHECK_DEADLOCK FALSE\n');
-  assert.equal(forge(root, ['domain', 'statechart', 'specs/rx.tla'], 0).verdict, 'PASS');
-  const trapped = forge(root, ['statechart', 'specs/rx.tla', '--terminal', 'DISPENSED'], 1);
+  assert.equal(forge(root, ['domain', 'model-check', 'specs/rx.tla'], 0).verdict, 'PASS');
+  const trapped = forge(root, ['domain', 'model-check', 'specs/rx.tla', '--terminal', 'DISPENSED'], 1);
   assert.equal(trapped.verdict, 'BROKEN_UNSOUND');
   assert.deepEqual(trapped.violations, ['TerminalReachability']);
   assert.match(trapped.markdown, /終端に到達不能 \(TerminalReachability\): ON_HOLD — 経路 DRAFT → ISSUED → ON_HOLD/);
   assert.match(trapped.mermaid, /BROKEN_UNSOUND 検査失敗 TerminalReachability/);
-  assert.equal(forge(root, ['statechart', 'specs/rx.tla', '--terminal', 'DISPENSED,ON_HOLD'], 0).verdict, 'PASS');
+  assert.equal(forge(root, ['domain', 'model-check', 'specs/rx.tla', '--terminal', 'DISPENSED,ON_HOLD'], 0).verdict, 'PASS');
   put(root, 'domain/domain.yaml', pharmacy({ id: 'rx' }));
-  assert.deepEqual(forge(root, ['statechart', 'specs/rx.tla'], 1).violations, ['TerminalReachability']);
+  assert.deepEqual(forge(root, ['domain', 'model-check', 'specs/rx.tla'], 1).violations, ['TerminalReachability']);
   put(root, 'specs/declared.tla', RX_TLA('TERMINAL_STATES == {"DISPENSED"}').replace('MODULE Rx', 'MODULE Declared'));
-  assert.deepEqual(forge(root, ['statechart', 'specs/declared.tla'], 1).violations, ['Deadlock', 'TerminalReachability']);
+  assert.deepEqual(forge(root, ['domain', 'model-check', 'specs/declared.tla'], 1).violations, ['Deadlock', 'TerminalReachability']);
 });
 
 test('statechart resource exhaustion fails closed as RESOURCE_EXHAUSTED and never PASS', t => {
@@ -426,7 +426,7 @@ test('statechart resource exhaustion fails closed as RESOURCE_EXHAUSTED and neve
     '---- MODULE Wide ----', 'VARIABLES x, y', 'Init == x \\in 0..300 /\\ y \\in 0..300', "Next == x' = x /\\ y' = y",
     'TypeOK == x >= 0', '====', '',
   ].join('\n'));
-  const r = forge(root, ['domain', 'statechart', 'specs/wide.tla'], 2);
+  const r = forge(root, ['domain', 'model-check', 'specs/wide.tla'], 2);
   assert.equal(r.verdict, 'RESOURCE_EXHAUSTED');
   assert.deepEqual(codes(r), ['VERIFICATION_RESOURCE_EXHAUSTED']);
   assert.equal(r.gateCalibrationVerified, false);
@@ -461,7 +461,7 @@ test('statechart resolves the state variable explicitly on multi-variable models
   assert.deepEqual([r.verdict, r.state_var], ['PASS', 'state']);
   const phase = put(root, 'specs/phase.tla', tla('Phase', '\n  phase,\n  retries', body('phase').map(line => line.replace(/\bn\b/g, 'retries'))));
   put(root, 'specs/phase.cfg', NO_DEADLOCK);
-  assert.equal(forge(root, ['statechart', 'specs/phase.tla', '--terminal', 'Done', '--state-var', 'phase'], 0).state_var, 'phase');
+  assert.equal(forge(root, ['domain', 'model-check', 'specs/phase.tla', '--terminal', 'Done', '--state-var', 'phase'], 0).state_var, 'phase');
   const ambiguous = await renderStatechart(phase, { terminalStates: ['Done'] });
   assert.deepEqual([ambiguous.verdict, ambiguous.exitCode], ['INVALID_INPUT', 2]);
   assert.match(ambiguous.findings[0].message, /requires --state-var or state_var/);
@@ -470,10 +470,10 @@ test('statechart resolves the state variable explicitly on multi-variable models
   assert.equal((await renderStatechart(phase, { terminalStates: ['Done'], stateVar: 'missing' })).verdict, 'INVALID_INPUT');
   assert.equal((await renderStatechart(phase, {})).verdict, 'PASS');
   put(root, 'domain/domain.yaml', pharmacy({ id: 'phase', state_var: 'phase', terminal_states: ['VOIDED'] }));
-  const cli = forge(root, ['domain', 'statechart', 'specs/phase.tla', '--terminal', 'Done'], 0);
+  const cli = forge(root, ['domain', 'model-check', 'specs/phase.tla', '--terminal', 'Done'], 0);
   assert.equal(cli.state_var, 'phase');
   assert.equal(JSON.parse(readFileSync(join(root, '.forge/evidence/statechart/phase.json'), 'utf8')).state_var, 'phase');
-  assert.equal(forge(root, ['domain', 'statechart', 'specs/phase.tla', '--terminal', 'Done', '--state-var', 'retries'], 1).verdict, 'BROKEN_UNSOUND');
+  assert.equal(forge(root, ['domain', 'model-check', 'specs/phase.tla', '--terminal', 'Done', '--state-var', 'retries'], 1).verdict, 'BROKEN_UNSOUND');
 });
 
 const RX_LOCKABLE = tla('Rx', 'state', [
@@ -538,7 +538,7 @@ test('a mutant that exhausts the checker makes the whole run RESOURCE_EXHAUSTED 
   put(root, 'specs/rx.cfg', NO_DEADLOCK);
   put(root, 'specs/rx.mutations', RX_MUTANTS + JSON.stringify({ id: 'wide', find: 'Init == state = "DRAFT"',
     replace: 'Init == state \\in 0..60000', expected_violated_invariant: 'TypeOK' }) + '\n');
-  const r = forge(root, ['domain', 'statechart', 'specs/rx.tla', '--mutations', 'specs/rx.mutations', '--terminal', 'DISPENSED,VOIDED'], 2);
+  const r = forge(root, ['domain', 'model-check', 'specs/rx.tla', '--mutations', 'specs/rx.mutations', '--terminal', 'DISPENSED,VOIDED'], 2);
   assert.deepEqual([r.verdict, codes(r)], ['RESOURCE_EXHAUSTED', ['VERIFICATION_RESOURCE_EXHAUSTED']]);
   const receipt = JSON.parse(readFileSync(r.evidencePath, 'utf8'));
   assert.deepEqual([receipt.verdict, receipt.exit_code, receipt.gate_calibration_verified], ['RESOURCE_EXHAUSTED', 2, false]);

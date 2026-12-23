@@ -28,7 +28,7 @@
 
 - **Pre-Flight 隔離検査（`MUST`）**: `forge overdrive` は `autonomy_grant` 発行前に `forge doctor --isolation-preflight` を通過しなければならない。同検査は環境変数および `.env*` を走査し、稼働 DB（本番・共有）への書込可能な接続文字列・資格情報を検出した場合は **`UNISOLATED_LIVE_CREDENTIALS`（exit `2`）** で停止する。PreToolUse Hook がスキップされた場合でもローカルからの稼働 DB 書込経路を残さないための事前遮断であり、CI・Branch Protection・Cloud IAM だけでローカルの稼働 DB アクセスを止められるとはみなさない。
 - **モード非依存のハードガード**: 本番／共有 DB へのローカル接続遮断（§1 の 2）、エンジン厳格一致、Tier 0 降格禁止、`UNKNOWN` 時の無断再実行禁止は `overdrive` / `governed` で同一に強制する。`overdrive` は「人間待ちの撤廃」であり「検証の省略」ではない。
-- **Tier 2 の扱い**: Tier 2 条件（§2.3）に該当する変更も `overdrive` では人間承認待ちにならないが、独立 2 体評価・植込み変異較正・`forge interrogate` の生存 `run_proof` 指摘ゼロを必須証拠とする。`governed` モードでは従来どおり人間承認を加える。
+- **Tier 2 の扱い**: Tier 2 条件（§2.3）に該当する変更も `overdrive` では人間承認待ちにならないが、独立 2 体評価・植込み変異較正・`forge prove-findings` の生存 `run_proof` 指摘ゼロを必須証拠とする。`governed` モードでは従来どおり人間承認を加える。
 
 ---
 

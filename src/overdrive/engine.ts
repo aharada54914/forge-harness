@@ -753,7 +753,7 @@ export async function runArena(repoRoot: string, question: string, candidates: A
     if (!/^CHG-\d{3,}$/.test(id) || !fs.existsSync(nodePath.join(changes, id, 'state.json'))) return false;
     return !['RECONCILED', 'DELIVERED'].includes(readState(repoRoot, id).state);
   }) : [];
-  if (active.length > 1) throw new ForgeError('AMBIGUOUS_CHANGE', 2, 'Supply --change for the arena decision');
+  if (active.length > 1) throw new ForgeError('AMBIGUOUS_CHANGE', 2, 'Supply --change for this comparison');
   const id = changeId ?? active[0];
   const owner = id ? readState(repoRoot, id) : null;
   const results = await withExperiments(repoRoot, async trial => {
@@ -848,7 +848,7 @@ export async function runInterrogate(repoRoot: string, harnessRoot: string, cand
     }
     return kept;
   });
-  return checkedDiagnostic(makeDiagnostic('forge interrogate', 'interrogate', findings, repoRoot,
+  return checkedDiagnostic(makeDiagnostic('forge prove-findings', 'interrogate', findings, repoRoot,
     { startedAt, extra: { dropped_unproven_count: candidates.length - findings.length } }), harnessRoot);
 }
 
@@ -1149,7 +1149,7 @@ function auditTrail(repoRoot: string, changeId: string, opts: { reviewerModel?: 
 
 export function validateDeliveryAudit(root: string, run: WorkflowRun) {
   const file = auditLocal(root, nodePath.join('changes', checkedId(run.change_id), 'trail-audit.json'));
-  const reject = (): never => { throw new ForgeError('TRAIL_AUDIT_REQUIRED', 2, 'Refresh ketchup for this decision trail before delivery'); };
+  const reject = (): never => { throw new ForgeError('TRAIL_AUDIT_REQUIRED', 2, 'Run forge trail-audit for this decision trail before delivery'); };
   if (!fs.existsSync(file)) return reject();
   const recorded: TrailAuditReceipt = JSON.parse(fs.readFileSync(file, 'utf8'));
   const pointer = auditLocal(root,nodePath.join('changes',run.change_id,'trail-audit-input.json'));

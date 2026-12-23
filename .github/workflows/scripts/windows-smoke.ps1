@@ -13,7 +13,7 @@ $install = Invoke-Forge manifest sync --json | ConvertFrom-Json
 if ($install.ok -ne $true -or $null -eq $install.writtenFiles -or $install.writtenFiles.Count -ne 0) { throw 'Manifest installation rewrote committed files' }
 $after = Invoke-Forge manifest sync --check --json | ConvertFrom-Json
 if ($after.ok -ne $true -or $null -eq $after.driftedFiles -or $after.driftedFiles.Count -ne 0) { throw 'Generated files drifted' }
-$audit = Invoke-Forge comment-sicko --json | ConvertFrom-Json
+$audit = Invoke-Forge check-comments --json | ConvertFrom-Json
 if ($null -eq $audit.findings -or $audit.findings.Count -ne 0) { throw 'Static governance findings' }
 & node .github/workflows/scripts/windows-hooks.mjs (Get-Process -Id $PID).Path
 exit $LASTEXITCODE

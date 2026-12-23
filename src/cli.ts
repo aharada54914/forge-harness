@@ -50,22 +50,22 @@ const HELP = [
   'verify --merged-sha SHA [--change CHG-NNN]  Run typecheck and unit smoke on the merge result',
   'eval --phase spec|gate|visual --change CHG-NNN --author-model ID [--evaluator-command CMD]... [--allow-model-cli --review-file FILE...] [--print-inputs]',
   'diagnose <symptom> [--attack-premise --change ID --gate ID --premise TEXT --probe CMD]',
-  'interrogate --findings FILE           Check existing local regression tests',
+  'prove-findings --findings FILE        Keep only the review findings that a local regression test reproduces',
   'fuzz [--target all|NAME|FILE] [--runs N] [--seed N] [--corpus DIR] [--save-corpus] [--replay-only] [--json]',
   'ui-pbt [--url URL | --dashboard] [--runs N] [--max-steps N] [--seed N] [--driver auto|cdp] [--emit-playwright FILE] [--json]',
   '                                      Optional --driver playwright-cli uses an installed @playwright/cli for control actions',
   'oracle run FILE [--runs N] [--max-steps N] [--seed N] [--json]',
   'oracle readme [FILE] [--json]',
   'oracle gaps FILE --mutations FILE [--runs N] [--max-steps N] [--seed N] [--json]',
-  'comment-sicko [file ...]              Scan source comments for anti-alibi findings',
-  'arena <question> --candidates FILE [--change CHG-NNN]',
-  'hillclimb --metric CMD [--min-runs N]',
+  'check-comments [file ...]             Scan source comments for anti-alibi findings',
+  'compare <question> --candidates FILE [--change CHG-NNN]  Run each candidate in its own copy and pick the winner',
+  'measure --metric CMD [--min-runs N]   Repeat a measurement and report its median and range',
   'ablate --target FILE [--check CMD]',
   'wfi create|revise|audit|approve|apply|verify|reject|show [WFI-NNN] [--payload FILE]',
-  'ketchup CHG-NNN [--transcript FILE] [--reviewer-model NAME]',
+  'trail-audit CHG-NNN [--transcript FILE] [--reviewer-model NAME]  Audit the decision trail against evidence',
   '',
   'domain validate|review|lock           Validate and review domain/domain.yaml',
-  'domain statechart SPEC [--mutations FILE] [--view FILE] [--name NAME] [--terminal S1,S2] [--state-var VAR]',
+  'domain model-check SPEC [--mutations FILE] [--view FILE] [--name NAME] [--terminal S1,S2] [--state-var VAR]',
   '                                      --terminal checks AG EF Terminal; exhausted exploration is RESOURCE_EXHAUSTED',
   'domain codegen [--out DIR] [--check] [--allow-draft]  Generate pure transition modules from a locked graph',
   'domain audit-boundary [--domain-dir DIR] [--app-dir DIR] [--state-field NAME]  Audit domain purity and transitions',
@@ -86,6 +86,17 @@ const HELP = [
   '--warmup                              Preload modules into the local compile cache',
   '--version, --help',
 ].join('\n');
+
+// Stored receipts, decision phases and evidence paths keep the old words, so records of open changes stay valid.
+const RENAMED_COMMANDS = new Map([
+  ['arena', 'compare'],
+  ['interrogate', 'prove-findings'],
+  ['hillclimb', 'measure'],
+  ['ketchup', 'trail-audit'],
+  ['comment-sicko', 'check-comments'],
+  ['statechart', 'domain model-check'],
+  ['domain statechart', 'domain model-check'],
+]);
 
 function usage(message: string): never {
   throw new ForgeError('INVALID_ARGUMENT', 2, message);
@@ -214,7 +225,7 @@ function commentFindings(root: string, files: string[], diff = false): Finding[]
     return sourceComments(name, readFileSync(file, 'utf8'))
       .filter(hit => (!changed || changed.has(hit.line)) && !activeWaiver(entries, name, hit, Date.now(), root))
       .map(hit => finding('ANTI_ALIBI', hit.rule + ': ' + hit.excerpt, 'Remove the suppression or cite its approved exception.', {
-        engine: 'comment-sicko', file: name, line: hit.line,
+        engine: 'check-comments', file: name, line: hit.line,
       }));
   });
 }
@@ -536,6 +547,9 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
   const [command, ...args] = argv;
   const [sub, ...rest] = args;
   const send = (value: unknown) => result(value, json);
+  const name = command === 'domain' ? 'domain ' + sub : command;
+  const renamed = RENAMED_COMMANDS.get(name);
+  if (renamed) usage(`forge ${name} is now forge ${renamed}`);
   switch (command) {
     case undefined:
     case '--help':
@@ -670,15 +684,13 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       const a = argumentsFor(args, { max: 1, strings: ['change'], flags: ['reverify'] });
       return send(await (await import('./overdrive/engine.ts')).unblockWorkflow(root, changeId(a.get('change') ?? a.pos[0]), { reverify: a.flag('reverify') }));
     }
-    case 'statechart':
-      return dispatch(['domain', 'statechart', ...args], root, json);
     case 'domain': {
       const ddd = await import('./packs/ddd.ts');
-      if (sub === 'statechart') {
+      if (sub === 'model-check') {
         const a = argumentsFor(rest, { max: 1, strings: ['view', 'mutations', 'name', 'theorem', 'terminal', 'state-var'] });
-        const path = localFile(root, a.pos[0] ?? usage('Missing statechart file'));
+        const path = localFile(root, a.pos[0] ?? usage('Missing state machine file'));
         const name = a.get('name') ?? basename(path, extname(path));
-        if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) usage('Invalid statechart name');
+        if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) usage('Invalid state machine name');
         const terminal = a.get('terminal')?.split(',').map(s => s.trim()).filter(Boolean);
         if (terminal?.length === 0) usage('--terminal expects comma-separated state names');
         const stateVar = a.get('state-var') ?? ddd.domainStateVar(root, name);
@@ -700,7 +712,7 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
         const a = argumentsFor(rest, { strings: ['domain-dir', 'app-dir', 'state-field'] });
         return send((await import('./packs/domain-codegen.ts')).auditDomainBoundary(root, HARNESS, { domainDir: a.get('domain-dir'), appDir: a.get('app-dir'), stateField: a.get('state-field') }));
       }
-      if (sub !== 'validate' && sub !== 'review') usage('Expected domain validate, review, lock, statechart, codegen or audit-boundary');
+      if (sub !== 'validate' && sub !== 'review') usage('Expected domain validate, review, lock, model-check, codegen or audit-boundary');
       argumentsFor(rest);
       const validation = ddd.validateDomain(root, HARNESS);
       if (sub === 'review' && validation.contentSha256 && validation.diagnostic.exit_code === 0)
@@ -778,14 +790,14 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       const attackPremise = a.flag('attack-premise') ? { changeId: changeId(a.need('change')), gateId: a.need('gate'), sharedPremise: a.need('premise'), probeCommand: a.need('probe') } : undefined;
       return send(await (await import('./overdrive/engine.ts')).runDiagnose(root, HARNESS, a.pos[0] ?? usage('Missing symptom'), { attackPremise }));
     }
-    case 'interrogate': {
+    case 'prove-findings': {
       const a = argumentsFor(args, { strings: ['findings', 'change'] });
       const run = a.get('change') ? readState(root,changeId(a.need('change'))) : undefined;
       const before = run && computeWorktreeStateDigest(root);
       const { runInterrogate } = await import('./overdrive/engine.ts');
       const diagnostic = await runInterrogate(root, HARNESS, arrayAt(root, a.need('findings')));
       if (!run) return send(diagnostic);
-      if (before !== computeWorktreeStateDigest(root)) throw new ForgeError('REVIEW_INPUTS_CHANGED',2,'interrogate');
+      if (before !== computeWorktreeStateDigest(root)) throw new ForgeError('REVIEW_INPUTS_CHANGED',2,'prove-findings');
       return send(saveQualityReceipt(root,run,'interrogate',{...diagnostic,head_sha:gitHead(root),worktree_digest:before}));
     }
     case 'fuzz': {
@@ -847,21 +859,21 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       if (sub === 'gaps') return send(await runOracleGaps({ repoRoot: root, specPath, mutationsPath: a.need('mutations'), ...options }));
       return send(await runOracleFile(root, specPath, options));
     }
-    case 'comment-sicko': {
+    case 'check-comments': {
       const a = argumentsFor(args, { flags: ['diff'], max: Infinity });
       const files = a.pos.length ? a.pos.map(p => localFile(root, p)) : walk(root, sourceFile);
-      return send(makeDiagnostic('forge comment-sicko', 'eval', commentFindings(root, files, a.flag('diff')), root));
+      return send(makeDiagnostic('forge check-comments', 'eval', commentFindings(root, files, a.flag('diff')), root));
     }
-    case 'arena': {
+    case 'compare': {
       const a = argumentsFor(args, { max: 1, strings: ['candidates', 'change'] });
       const candidates = arrayAt(root, a.need('candidates')).map((v) => {
         if (typeof v.id !== 'string' || typeof v.checkCmd !== 'string') usage('Each candidate requires id and checkCmd strings');
         if (v.setupCmd !== undefined && typeof v.setupCmd !== 'string' || v.metricCmd !== undefined && typeof v.metricCmd !== 'string') usage('Invalid optional candidate command');
         return { id: v.id, checkCmd: v.checkCmd, setupCmd: v.setupCmd as string | undefined, metricCmd: v.metricCmd as string | undefined };
       });
-      return send(await (await import('./overdrive/engine.ts')).runArena(root, a.pos[0] ?? usage('Missing arena question'), candidates, a.get('change')));
+      return send(await (await import('./overdrive/engine.ts')).runArena(root, a.pos[0] ?? usage('Missing question to compare'), candidates, a.get('change')));
     }
-    case 'hillclimb': {
+    case 'measure': {
       const a = argumentsFor(args, { strings: ['metric', 'min-runs'] });
       return send(await (await import('./overdrive/engine.ts')).runHillclimb(root, { metricCmd: a.need('metric'), minRuns: integer(a.get('min-runs'), '--min-runs', 1, Number.MAX_SAFE_INTEGER) }));
     }
@@ -878,7 +890,7 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       if (a.pos[0]) payload.wfi_id = a.pos[0];
       return send(await (await import('./overdrive/engine.ts')).manageWfi(root, HARNESS, action, payload));
     }
-    case 'ketchup': {
+    case 'trail-audit': {
       const a = argumentsFor(args, { max: 1, strings: ['change', 'reviewer-model', 'transcript'] });
       const audit = await (await import('./overdrive/engine.ts')).runKetchup(root, changeId(a.get('change') ?? a.pos[0]),
         { reviewerModel: a.get('reviewer-model'), transcriptPath: a.get('transcript') && resolve(root, a.need('transcript')) });

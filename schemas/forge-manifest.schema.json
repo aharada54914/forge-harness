@@ -173,7 +173,7 @@
     "agents": {
       "type": "array",
       "minItems": 10,
-      "description": "Isolated fresh-context subagent roles. Canonical roster (all 10 MUST be present with exactly this access): spec-reviewer-a/b, domain-reviewer-a/b, wfi-auditor-a/b, comment-sicko (read-only; Anti-Alibi comment and lint-suppression hunter) and gate-evaluator-a/b, adversary-breaker (read-and-verify; adversary-breaker reproduces `forge interrogate` findings in a throwaway worktree).",
+      "description": "Isolated fresh-context subagent roles. Canonical roster (all 10 MUST be present with exactly this access): spec-reviewer-a/b, domain-reviewer-a/b, wfi-auditor-a/b, comment-auditor (read-only; Anti-Alibi comment and lint-suppression hunter) and gate-evaluator-a/b, adversary-breaker (read-and-verify; adversary-breaker reproduces `forge prove-findings` findings in a throwaway worktree).",
       "allOf": [
         { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "spec-reviewer-a" }, "access": { "const": "read-only" } } } },
         { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "spec-reviewer-b" }, "access": { "const": "read-only" } } } },
@@ -181,7 +181,7 @@
         { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "domain-reviewer-b" }, "access": { "const": "read-only" } } } },
         { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "wfi-auditor-a" }, "access": { "const": "read-only" } } } },
         { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "wfi-auditor-b" }, "access": { "const": "read-only" } } } },
-        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "comment-sicko" }, "access": { "const": "read-only" } } } },
+        { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "comment-auditor" }, "access": { "const": "read-only" } } } },
         { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "gate-evaluator-a" }, "access": { "const": "read-and-verify" } } } },
         { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "gate-evaluator-b" }, "access": { "const": "read-and-verify" } } } },
         { "contains": { "type": "object", "required": ["role", "access"], "properties": { "role": { "const": "adversary-breaker" }, "access": { "const": "read-and-verify" } } } }
@@ -195,7 +195,7 @@
             "then": { "properties": { "access": { "const": "read-and-verify" } } }
           },
           {
-            "if": { "required": ["role"], "properties": { "role": { "enum": ["spec-reviewer-a", "spec-reviewer-b", "domain-reviewer-a", "domain-reviewer-b", "wfi-auditor-a", "wfi-auditor-b", "comment-sicko"] } } },
+            "if": { "required": ["role"], "properties": { "role": { "enum": ["spec-reviewer-a", "spec-reviewer-b", "domain-reviewer-a", "domain-reviewer-b", "wfi-auditor-a", "wfi-auditor-b", "comment-auditor"] } } },
             "then": { "properties": { "access": { "const": "read-only" } } }
           }
         ],
@@ -431,8 +431,8 @@
           "isolatedContext": true
         },
         {
-          "role": "comment-sicko",
-          "source": "agents/comment-sicko.agent.yaml",
+          "role": "comment-auditor",
+          "source": "agents/comment-auditor.agent.yaml",
           "access": "read-only",
           "isolatedContext": true
         }

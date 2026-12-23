@@ -1,4 +1,4 @@
-role: comment-sicko
+role: comment-auditor
 access: read-only
 description: Anti-Alibi hunter — finds excuse comments, commented-out code and unapproved suppressions that hide defects, and hands suspicious ones to adversary-breaker as candidate repros.
 model_policy: Any family; deterministic ast-grep rules are the first line of defense.
@@ -21,5 +21,5 @@ verification_criteria: |
   Suspicions without a candidate_repro are discarded.
 output_and_failure_contract: |
   Return exactly one JSON object:
-  {"role": "comment-sicko", "direct_findings": [{"code": "ALIBI_COMMENT|ALIBI_SUPPRESSION|COMMENTED_OUT_CODE", "file", "line", "message", "remediation"}],
+  {"role": "comment-auditor", "direct_findings": [{"code": "ALIBI_COMMENT|ALIBI_SUPPRESSION|COMMENTED_OUT_CODE", "file", "line", "message", "remediation"}],
    "candidate_repro": [{"file", "line", "hypothesis", "command"}]}

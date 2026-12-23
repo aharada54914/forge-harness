@@ -397,7 +397,7 @@ test('diff scanner keeps lexical context and honors only unexpired path, rule an
   const file = join(cwd, 's.ts');
   const base = '// @ts-ignore\nconst text = `line\n';
   const run = () => {
-    const result = spawnSync(process.execPath, [...accountArgs, cli, 'comment-sicko', '--diff', '--json'], {cwd, encoding:'utf8'});
+    const result = spawnSync(process.execPath, [...accountArgs, cli, 'check-comments', '--diff', '--json'], {cwd, encoding:'utf8'});
     return JSON.parse(result.stdout).findings.map((f: {line:number}) => f.line);
   };
   try {

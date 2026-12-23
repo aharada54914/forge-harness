@@ -29,8 +29,8 @@
 | `forge dashboard start\|status\|publish --url <https-origin>\|build-site\|html --parent <claude\|codex\|antigravity\|copilot\|local>\|stop` | DADS 7 ビュー進捗ダッシュボードの単一 Node スーパーバイザ・ChatGPT Sites Worker・Artifacts HTML 生成（[11](./11-ui-design-and-status-dashboard.md)） | 0 / 1 / 2 / 78 |
 | `forge hook pre-tool\|post-tool --host <claude\|codex\|copilot\|antigravity>` | 手動テスト・デバッグ用 CLI エイリアス（実ホスト設定は `<200ms` 達成のため `packages/forge-core/src/hooks/pre-tool.ts --host <id>` を直接起動；`--host antigravity` は仕様上常時 `exit 0` + JSON 応答） | 0 / 2 |
 | `forge diagnose <symptom> [--attack-premise]` | 赤再現ループ先行 5 フェーズバグ診断（再現→最小化→反証仮説→1 変数計測→回帰テスト設計）。`--attack-premise` は同一 `gate_id` 2 連敗後に共有前提を反証するプローブを実行し `premise_checks[]` へ記録（§3.3） | 0 / 1 / 2 |
-| `forge overdrive "<goal>" [--playbook <auto\|feature\|bugfix\|refactor\|hillclimb\|autopilot-stack\|autopilot-full\|figure-it-out>] [--loop <interval>]` | **v6.0 自走ルーター**。`forge doctor --isolation-preflight` 通過後に `exit_predicate` を先に記録し、スコーピング→`forge arena` 試作→DDD／UI／SQL／Cloud synth→実装→`forge interrogate`→`reconcile --prepare` まで人間の `Approved` 待ちなしで駆動（§3.2）。不可逆 One-Way Door では `IRREVERSIBLE_BOUNDARY_PAUSE` で停止 | 0 / 1 / 2 / 3 |
-| `forge arena "<question-or-design>" [--candidates <2..3>]` | 2〜3 本の使い捨て Worktree 試作を並列実行し、実測で `OQ-*`・設計分岐を決着（人間への質問で止めない） | 0 / 1 / 2 |
+| `forge overdrive "<goal>" [--playbook <auto\|feature\|bugfix\|refactor\|hillclimb\|autopilot-stack\|autopilot-full\|figure-it-out>] [--loop <interval>]` | **v6.0 自走ルーター**。`forge doctor --isolation-preflight` 通過後に `exit_predicate` を先に記録し、スコーピング→`forge compare` 試作→DDD／UI／SQL／Cloud synth→実装→`forge prove-findings`→`reconcile --prepare` まで人間の `Approved` 待ちなしで駆動（§3.2）。不可逆 One-Way Door では `IRREVERSIBLE_BOUNDARY_PAUSE` で停止 | 0 / 1 / 2 / 3 |
+| `forge compare "<question-or-design>" [--candidates <2..3>]` | 2〜3 本の使い捨て Worktree 試作を並列実行し、実測で `OQ-*`・設計分岐を決着（人間への質問で止めない） | 0 / 1 / 2 |
 | `forge plan <feature>` | Day 1 初期構築の要件整理・リスクレーン（Tier 0〜2）判定・`CHG-001` 起票（`execution_mode` 既定 `"overdrive"`） | 0 / 1 / 2 |
 | `forge change --kind <feature\|spec-amendment\|bugfix\|refactor\|deprecation>` | Day 2+ 変更差分起票（`changes/CHG-NNN/`、`execution_mode` 既定 `"overdrive"`）＋ Blast-Radius 自動算出 | 0 / 1 / 2 |
 | `forge hotfix start <incident-id>` | Break-Glass 緊急ホットフィックス開始（ハード安全ガード維持＋適用時 72h 精算負債記録） | 0 / 1 / 2 |
@@ -40,13 +40,13 @@
 | `forge worktree create\|clean` | 変更単位の隔離 `git worktree` 作成・安全破棄 | 0 / 1 / 2 |
 | `forge verify [--scope all\|app\|ddd\|sql\|cloud] [--ticket <id>]` | 決定論センサー一括実行（型・`@ast-grep`・Spec Drift・Anti-Tampering・SQL・IaC） | 0 / 1 / 2 / 3 |
 | `forge eval --phase spec\|gate\|visual` | 多層 Fresh-Context 独立評価者（Spec `P1〜P6` / Gate `G1〜G5` / Web Visual Verify 最大 5 回） | 0 / 1 / 2 |
-| `forge interrogate [--scope <diff\|files>]` | 異系統モデルの敵対的破壊パネル（`adversary-breaker`＋`comment-sicko`）。実行再現 `run_proof`（`command`, `exit_code`, `observed_excerpt`, `breaks_intent`）付き所見のみ残し、未実行の主観指摘は `DROPPED_UNPROVEN` として破棄・計数（§5.1） | 0 / 1 / 2 |
-| `forge hillclimb --metric "<cmd>" --target "<predicate>" [--min-runs <N>]` | 凍結・ノイズ検証済みベンチ（`median of N`）に対する 1 反復 1 変更の科学的最適化ループ。改善はコミット、非改善は即時破棄 | 0 / 1 / 2 |
-| `forge statechart <spec.tla\|file.lean> [--theorem <name>] [--view <file>] [--mutations <file>]` | TLA+ 仕様／Lean 4 証明木を平易な Mermaid 状態図へ変換し、`--mutations` の人工ミュータントで検査感度を証明（§5.3） | 0 / 1 / 2 |
+| `forge prove-findings [--scope <diff\|files>]` | 異系統モデルの敵対的破壊パネル（`adversary-breaker`＋`comment-auditor`）。実行再現 `run_proof`（`command`, `exit_code`, `observed_excerpt`, `breaks_intent`）付き所見のみ残し、未実行の主観指摘は `DROPPED_UNPROVEN` として破棄・計数（§5.1） | 0 / 1 / 2 |
+| `forge measure --metric "<cmd>" --target "<predicate>" [--min-runs <N>]` | 凍結・ノイズ検証済みベンチ（`median of N`）に対する 1 反復 1 変更の科学的最適化ループ。改善はコミット、非改善は即時破棄 | 0 / 1 / 2 |
+| `forge domain model-check <spec.tla\|file.lean> [--theorem <name>] [--view <file>] [--mutations <file>]` | TLA+ 仕様／Lean 4 証明木を平易な Mermaid 状態図へ変換し、`--mutations` の人工ミュータントで検査感度を証明（§5.3） | 0 / 1 / 2 |
 | `forge ship [--mode rebuild]` | ゲート通過・`baseline_sha256` 最新性・承認（`overdrive`: `autonomy_grant`／`governed`: 人間承認 `approval.verified === true`）・Hotfix 精算期限検証後に PR 作成 | 0 / 1 / 2 |
 | `forge retro [--feature <name>] [--change <CHG-NNN>]` / `forge wfi audit [<WFI-NNN>]` | 自己改善メタハーネス（[08-meta-harness-and-self-improvement.md](./08-meta-harness-and-self-improvement.md)） | 0 / 1 / 2 |
 | `forge ablate [--target <skill-or-doc>]` | 盲検 3 アーム（Full / Domain-only / Minimal）反復 Ablation＋生トランスクリプトのファイル参照監査で、トークンに見合わない規約・スキルを削除候補化（[08](./08-meta-harness-and-self-improvement.md) §7） | 0 / 1 / 2 |
-| `forge ketchup [--since-last]` | Read-Only の朝会ブリーフ。`decisions.tsv` を生トランスクリプト・git コミットと異系統モデルで突合し、`attention_flags[]`・スクリーンショット・状態図を要約（§5.4） | 0 / 1 / 2 |
+| `forge trail-audit [--since-last]` | Read-Only の朝会ブリーフ。`decisions.tsv` を生トランスクリプト・git コミットと異系統モデルで突合し、`attention_flags[]`・スクリーンショット・状態図を要約（§5.4） | 0 / 1 / 2 |
 | `forge domain new [seed...]\|reverse [target]\|update\|validate\|diff\|review\|render\|tla-seed\|lock [--overdrive]` | `pack-ddd` 委譲（[02](./02-pack-ddd.md)）。`lock --overdrive` は `validate`＋2 観点 `review` PASS 時に `lock_proof` 付きで `"Verified-Locked"` へ自動遷移（人間署名の `"Locked"` は `governed` 用） | 0 / 1 / 2 |
 | `forge sql validate\|verify\|observe\|handoff` | `pack-sql` 委譲（[03](./03-pack-sql.md)） | 0 / 1 / 2 / 3 |
 | `forge cloud plan\|validate\|preview\|apply\|observe\|verify` | `pack-cloud` 委譲（[04](./04-pack-cloud.md)） | 0 / 1 / 2 / 3 |
@@ -262,7 +262,7 @@ export const ALLOWED_WORKFLOW_TRANSITIONS: Readonly<Record<WorkflowState | 'INIT
 |---|---|---|
 | 起動 | `forge overdrive "<goal>"`、または `forge plan` / `forge change` | `forge plan` / `forge change`（`change.yaml` で `execution_mode: "governed"`） |
 | 完了条件 | **`exit_predicate`（`{ summary, check_commands[], metric_target? }`）を `SCOPING` 開始前に記録必須**。壁時計時間のみの述語（「4 時間回す」等）は `INVALID_DURATION_PREDICATE` で拒否 | AC・ゲート合否 |
-| `OQ-*` の扱い | 実験で決着可能な `OQ-*` は `forge arena` の 2〜3 試作で実測決着し、結果を `decisions.tsv` に記録。`BLOCKED` にするのは製品方向性の真の曖昧さ・不可逆外部操作のみ | Tier 2 は未決 `OQ-*` ゼロ必須（人間回答） |
+| `OQ-*` の扱い | 実験で決着可能な `OQ-*` は `forge compare` の 2〜3 試作で実測決着し、結果を `decisions.tsv` に記録。`BLOCKED` にするのは製品方向性の真の曖昧さ・不可逆外部操作のみ | Tier 2 は未決 `OQ-*` ゼロ必須（人間回答） |
 | `DomainGraph` ロック | `forge domain validate`＋2 観点 `forge domain review` PASS 後、`forge domain lock --overdrive` が `meta.status: "Verified-Locked"`＋`lock_proof`（`{ mode: "overdrive", content_sha256, validator_sha256, reviewer_verdicts_sha256, locked_at }`；`content_sha256` は RFC 8785 JCS 正規化した `domain.yaml` 本文の SHA-256 — 定義は [02](./02-pack-ddd.md)）を記録 | 人間署名の `"Locked"` |
 | `SPEC_EVALUATING → SPEC_APPROVED` | P1〜P6 PASS（Tier 0 は `SCOPING → SPEC_APPROVED`）で `autonomy_grant` を記録し **即時遷移** | P1〜P6 PASS＋`approval.verified === true`（`approved_sha === HEAD`） |
 | `ChangeRequest.status` | `Open → Approved → In-Progress → Reconciled` を決定論＋敵対的ゲート証明で自動前進 | 人間承認で前進 |
@@ -274,13 +274,13 @@ export const ALLOWED_WORKFLOW_TRANSITIONS: Readonly<Record<WorkflowState | 'INIT
 | 遷移 | 根拠（人間の `Approved` は不要） |
 |---|---|
 | `INIT → SCOPING` | `exit_predicate` 記録成功（形式検査 PASS） |
-| `SCOPING → SPEC_EVALUATING` | `forge arena` で決着した `OQ-*` が `decisions.tsv` に記録済み、製品方向性の未決 `OQ-*` ゼロ |
+| `SCOPING → SPEC_EVALUATING` | `forge compare` で決着した `OQ-*` が `decisions.tsv` に記録済み、製品方向性の未決 `OQ-*` ゼロ |
 | `SPEC_EVALUATING → SPEC_APPROVED` | P1〜P6 PASS（Tier 2 は `spec-reviewer-a/b` 2 体）＋`forge doctor --isolation-preflight` PASS → `autonomy_grant` 発行（Tier 0 は `SCOPING → SPEC_APPROVED` で発行） |
 | `SPEC_APPROVED → IMPLEMENTING` | 隔離 Worktree 確保（`forge worktree create`） |
 | `IMPLEMENTING ⇄ SELF_CHECKING` | `forge verify`。FAIL は自己修復、同一 `gate_id` 2 連敗は §3.3、停滞は §3.4 Watchdog |
 | `SELF_CHECKING → EVALUATING` | 全決定論ゲート PASS（`GateCalibration` 済みゲートのみ計上 — §5.3） |
 | `EVALUATING → IMPLEMENTING` | Evaluator / `interrogate` FAIL。同一 `gate_id` 2 連敗は §3.3（全リトライ経路共通） |
-| `EVALUATING → READY_TO_SHIP` | G1〜G5 PASS＋`forge interrogate` の生存所見ゼロ（生存所見はすべて `run_proof` 付き `blocking: true`）＋`reconcile --prepare` 完了＋`patch_identity` 記録＋PR 作成・更新完了 |
+| `EVALUATING → READY_TO_SHIP` | G1〜G5 PASS＋`forge prove-findings` の生存所見ゼロ（生存所見はすべて `run_proof` 付き `blocking: true`）＋`reconcile --prepare` 完了＋`patch_identity` 記録＋PR 作成・更新完了 |
 | `READY_TO_SHIP → DELIVERED` | 異系統 `trail_audit` 完了（§5.4）＋ターゲットブランチ上のマージコミット SHA 観測（上表のマージ条件） |
 
 ```typescript
@@ -363,8 +363,8 @@ export function isAuthorizedToProceed(
 | レーン | 判定基準（該当時は上位へ強制昇格・降格不可） | 必須評価構成 |
 |---|---|---|
 | **Tier 0 (Fast)** | 文書・テスト追加・挙動不変の局所リファクタ（`domain/`・`db/`・`infra/`・UI 契約・認証・`.forge/`・`policies/` 非変更） | 決定論ゲート（`SELF_CHECKING → READY_TO_SHIP`）＋ `DELIVERED`（`overdrive`: §3.2 マージ条件／`governed`: PR 人間レビュー） |
-| **Tier 1 (Standard)** | 通常機能追加・API/UI 実装（UI 検出時は [11](./11-ui-design-and-status-dashboard.md) 自動起動）・後方互換 DB 追加（非 PII） | Spec 評価 **1 体（P1〜P6）** → 承認（`overdrive`: `autonomy_grant`／`governed`: 人間承認） → 実装 → 決定論検証 → Gate 評価 **1 体（G1〜G5）** ＋ `forge interrogate` |
-| **Tier 2 (High Risk)** | `PII`/`Secret`/`Financial`/`TenantScoped`、認証・認可・RLS、破壊的 DDL・大規模 Backfill、機能廃止（`deprecation`）、重要状態マシン、本番 Cloud | **未決 `OQ-*` ゼロ必須**（`overdrive` は `forge arena` 実測決着を含む） ＋ Spec 評価 **独立 2 体並列（`spec-reviewer-a/b`）** → 承認（`overdrive`: `autonomy_grant`／`governed`: 人間承認） → TDD Red→Green ＆隔離実機検証（必要時 CI TLA+、`forge statechart --mutations` で感度証明）→ Gate 評価 **独立 2 体並列（`gate-evaluator-a/b`）** ＋ 異系統 `forge interrogate` ＋ `governed` 時は人間承認必須；`overdrive` 時は可逆な変更・検証・PR 作成まで完全自走し、不可逆 One-Way Door（本番 Cloud apply・非隔離 DB 適用・破壊的削除）実行時のみ Plane 3 CI OIDC Environment 承認で停止 |
+| **Tier 1 (Standard)** | 通常機能追加・API/UI 実装（UI 検出時は [11](./11-ui-design-and-status-dashboard.md) 自動起動）・後方互換 DB 追加（非 PII） | Spec 評価 **1 体（P1〜P6）** → 承認（`overdrive`: `autonomy_grant`／`governed`: 人間承認） → 実装 → 決定論検証 → Gate 評価 **1 体（G1〜G5）** ＋ `forge prove-findings` |
+| **Tier 2 (High Risk)** | `PII`/`Secret`/`Financial`/`TenantScoped`、認証・認可・RLS、破壊的 DDL・大規模 Backfill、機能廃止（`deprecation`）、重要状態マシン、本番 Cloud | **未決 `OQ-*` ゼロ必須**（`overdrive` は `forge compare` 実測決着を含む） ＋ Spec 評価 **独立 2 体並列（`spec-reviewer-a/b`）** → 承認（`overdrive`: `autonomy_grant`／`governed`: 人間承認） → TDD Red→Green ＆隔離実機検証（必要時 CI TLA+、`forge domain model-check --mutations` で感度証明）→ Gate 評価 **独立 2 体並列（`gate-evaluator-a/b`）** ＋ 異系統 `forge prove-findings` ＋ `governed` 時は人間承認必須；`overdrive` 時は可逆な変更・検証・PR 作成まで完全自走し、不可逆 One-Way Door（本番 Cloud apply・非隔離 DB 適用・破壊的削除）実行時のみ Plane 3 CI OIDC Environment 承認で停止 |
 
 ---
 
@@ -373,7 +373,7 @@ export function isAuthorizedToProceed(
 全評価ループで **Perspective Parity** と **完全コンテキスト分離（実装会話履歴ゼロ共有・ファイル無変更保証）** を貫徹する（`MUST`）。v6.0 では「評価者の意見」ではなく **実行で証明された事実** だけをゲート根拠に数える（INV-27）。
 
 - **評価者アクセス権限の 2 区分（`forge.manifest.json#agents[].access` 完全準拠）**:
-  1. **`read-only`**（`spec-reviewer-a/b`, `domain-reviewer-a/b`, `wfi-auditor-a/b`, `comment-sicko`）: `{{READ_TOOLS}}`＋`{{SEARCH_TOOLS}}` のみ許可し、シェル実行およびファイル編集を全面禁止する。
+  1. **`read-only`**（`spec-reviewer-a/b`, `domain-reviewer-a/b`, `wfi-auditor-a/b`, `comment-auditor`）: `{{READ_TOOLS}}`＋`{{SEARCH_TOOLS}}` のみ許可し、シェル実行およびファイル編集を全面禁止する。
   2. **`read-and-verify`**（`gate-evaluator-a/b`, `adversary-breaker`）: `{{READ_TOOLS}}`＋`{{SEARCH_TOOLS}}` に加え、検証実行専用の `{{VERIFY_TOOLS}}`（隔離された `forge verify`・テストスイート実行、`adversary-breaker` は使い捨て Worktree 内の再現コマンド実行のみ）を許可し、プロダクトコード・仕様・テスト・レジャーへの書込を PreToolUse Hook で物理遮断する。**特に OpenAI Codex では `.codex/agents/*.toml` が親の `sandbox_mode` を上書きできないため、`forge eval --phase gate` が `codex exec --sandbox read-only -c 'approval_policy="never"'` 子プロセスとして隔離起動する**（存在しない `--ask-for-approval never` フラグは使わない）。さらに全ホスト共通で評価実行前後の `computeWorktreeStateDigest(cwd)`（`HEAD`＋`.git/index`＋全変更・未追跡ファイル内容＋`.forge/` ツリーの SHA-256 — 正準定義は [design/02](../design/02-host-and-os-compatibility-matrix.md) §2.2）完全一致を検証する（1 ファイルでも差分があれば `BLOCKED`）。
 
 | ループ | コマンド | 観点 / 役割 | Tier 別構成 | 固有不変条件 |
@@ -383,15 +383,15 @@ export function isAuthorizedToProceed(
 | **3. Quality Gate** | `forge eval --phase gate` | **統一 5 観点 G1〜G5** | Tier 1: 1 体 / Tier 2: **2 体並列（`gate-evaluator-a/b`）** | `coverage_complete === true` 必須、未検証 AC 1 件でも `PASS` 不可 |
 | **4. Visual Verify** | `forge eval --phase visual` | Web 実画面 UI（4 状態・2 ビューポート・axe-core） | UI スコープ時・最大 5 回 | 非ブロッキング（証跡保存し最終合否は Gate G1/G5 へ委譲） |
 | **5. WFI Meta-Audit** | `forge wfi audit` | Cycle 1（`wfi-auditor-a`）→ Cycle 2（`wfi-auditor-b`） | 常時 **独立 2 サイクル** | `cycle1_integrated_summary`（`PASS` のみ）引継、1 始まり `audit_attempt`（`1..3`）：試行 3 の `PASS` は `Human-Pending`（Tier 1 自動ゲートは `Approved`）、試行 3 の `NEEDS_REVISION` または任意試行の `BLOCKED` で `Human-Blocked`（[08](./08-meta-harness-and-self-improvement.md) §4） |
-| **6. Adversarial Interrogation** | `forge interrogate` | `adversary-breaker`（破壊再現）＋ `comment-sicko`（Anti-Alibi） | Tier 1: 1 系統 / Tier 2: **実装者と異なる 2 系統以上** | `run_proof` なし所見は `DROPPED_UNPROVEN`、生存所見は全件 `blocking: true`（§5.1）。`comment-sicko` の `candidate_repro` は `adversary-breaker` が `run_proof` 化（§5.2） |
-| **7. Gate Calibration** | `forge verify`・`forge statechart --mutations` | 人工ミュータントに対するゲート感度証明 | 新規・変更ゲート全件 | 未較正ゲートは合格根拠に計上不可（§5.3） |
-| **8. Decision Trail Audit** | `forge ketchup`（`READY_TO_SHIP → DELIVERED` 前に自動実行） | `wfi-auditor-b` または `adversary-breaker`（異系統モデル） | 無人 `overdrive` 実行時は常時 | `decisions.tsv` ↔ 生トランスクリプト ↔ git コミット突合（§5.4） |
+| **6. Adversarial Interrogation** | `forge prove-findings` | `adversary-breaker`（破壊再現）＋ `comment-auditor`（Anti-Alibi） | Tier 1: 1 系統 / Tier 2: **実装者と異なる 2 系統以上** | `run_proof` なし所見は `DROPPED_UNPROVEN`、生存所見は全件 `blocking: true`（§5.1）。`comment-auditor` の `candidate_repro` は `adversary-breaker` が `run_proof` 化（§5.2） |
+| **7. Gate Calibration** | `forge verify`・`forge domain model-check --mutations` | 人工ミュータントに対するゲート感度証明 | 新規・変更ゲート全件 | 未較正ゲートは合格根拠に計上不可（§5.3） |
+| **8. Decision Trail Audit** | `forge trail-audit`（`READY_TO_SHIP → DELIVERED` 前に自動実行） | `wfi-auditor-b` または `adversary-breaker`（異系統モデル） | 無人 `overdrive` 実行時は常時 | `decisions.tsv` ↔ 生トランスクリプト ↔ git コミット突合（§5.4） |
 
 - **P1〜P6**: P1(`REQ↔AC`/境界)・P2(設計整合/採らなかった設計)・P3(タスク/テスト戦略)・P4(セキュリティ/NFR)・P5(移行/ロールバック/回帰)・P6(`OQ-*`/DDD/UI 整合)。
 - **G1〜G5**: G1(`AC-*` 実証/偽装完了検知)・G2(Spec Amendment/スコープ整合)・G3(回帰/異常系)・G4(セキュリティ/SQL/Cloud 安全性)・G5(DDD/UI トークン＆視覚証跡整合)。
-- **モデル役割ポリシー（異系統モデル多様性）**: 自前モデルルーターを廃止しホスト標準機能へ委譲。Tier 2 並列評価（A/B）は生出力非共有とする。**Tier 2 および無人 `Overdrive Mode` では、`forge interrogate`・`trail_audit`・Tier 2 並列評価に実装者と別系統モデル（例: Claude Opus 5.5 / Fable 5.2 の実装を OpenAI Codex Sol または Gemini が監査）を割り当てることを `MUST` とする**（Tier 1 の `governed` 対話実行では `SHOULD`）。単一ベンダー環境で `forge-manifest.json` に `runtime.allowSingleVendorFallback: true` が明示されている場合に限り同系統で続行できるが、その際は `attention_flags[]` に `SAME_FAMILY_AUDIT` を記録して `DEGRADED_SINGLE_VENDOR` とし、**`autopilot-full` の自動マージを禁止** する（人間マージ用の PR 作成までは可）。フラグ未設定で異系統を確保できない場合は `BLOCKED`。
+- **モデル役割ポリシー（異系統モデル多様性）**: 自前モデルルーターを廃止しホスト標準機能へ委譲。Tier 2 並列評価（A/B）は生出力非共有とする。**Tier 2 および無人 `Overdrive Mode` では、`forge prove-findings`・`trail_audit`・Tier 2 並列評価に実装者と別系統モデル（例: Claude Opus 5.5 / Fable 5.2 の実装を OpenAI Codex Sol または Gemini が監査）を割り当てることを `MUST` とする**（Tier 1 の `governed` 対話実行では `SHOULD`）。単一ベンダー環境で `forge-manifest.json` に `runtime.allowSingleVendorFallback: true` が明示されている場合に限り同系統で続行できるが、その際は `attention_flags[]` に `SAME_FAMILY_AUDIT` を記録して `DEGRADED_SINGLE_VENDOR` とし、**`autopilot-full` の自動マージを禁止** する（人間マージ用の PR 作成までは可）。フラグ未設定で異系統を確保できない場合は `BLOCKED`。
 
-### 5.1 Run-Proven Adversarial Interrogation（`forge interrogate` — INV-27 `MUST`）
+### 5.1 Run-Proven Adversarial Interrogation（`forge prove-findings` — INV-27 `MUST`）
 
 1. **入力**: `--scope diff`（既定: `git diff <base_sha>...HEAD`）または `--scope files`。実装会話履歴は渡さない。
 2. **破壊試行**: `adversary-breaker` が使い捨て Worktree（`.forge/worktrees/<CHG-NNN>/interrogate-<n>/`）で diff を壊す入力・並行性・境界値・権限経路を探し、再現コマンドを実際に実行する。
@@ -399,29 +399,29 @@ export function isAuthorizedToProceed(
 4. **再現性検証**: 親オーケストレータが `run_proof.command` を別プロセスで再実行し、`exit_code` と `observed_excerpt` が再現しない所見も破棄する（評価者の自己申告を信用しない）。
 5. **判定**: 生存所見（`run_proof` 付き・`blocking: true`）が 1 件以上なら `FAIL`（`EVALUATING → IMPLEMENTING`、同一 `gate_id` 2 連敗は §3.3）。再現コマンドは回帰テスト化を `remediation` に必須記載する。
 
-### 5.2 Anti-Alibi Hygiene（`comment-sicko` ＋ `@ast-grep/napi` — INV-27 `MUST`）
+### 5.2 Anti-Alibi Hygiene（`comment-auditor` ＋ `@ast-grep/napi` — INV-27 `MUST`）
 
 - **決定論層（`forge verify`）**: `@ast-grep/napi` 規則で、未承認の `@ts-ignore` / `@ts-expect-error` / `eslint-disable*` / `// biome-ignore`、コメントアウトされたコード塊、`TODO: workaround` 型の言い訳コメント（「一時的に」「とりあえず」「テストが通らないため」等）を `ALIBI_SUPPRESSION` / `ALIBI_COMMENT` / `COMMENTED_OUT_CODE` として検出し、`blocking: true` で返す。エラーメッセージには置換先（根本修正の API・型・規則名）を必ず含める（自己教示 Lint）。
-- **推論層（`forge interrogate`）**: `comment-sicko`（`read-only`・シェル実行不可）が決定論規則で拾えない言い訳（コード挙動と矛盾するコメント、問題の存在を認めつつ放置する記述）を検出する。静的に確定する AST / 言い訳コメント違反は `comment-sicko` が直接所見として出力し、コメントが隠している **疑わしい隠れ欠陥** は `candidate_repro`（再現コマンド案）として出力する。`candidate_repro` は `adversary-breaker`（`read-and-verify`）が使い捨て Worktree で実行し、再現できた場合のみ `run_proof` を付けた生存所見になる（§5.1、再現不能は `DROPPED_UNPROVEN`）。
+- **推論層（`forge prove-findings`）**: `comment-auditor`（`read-only`・シェル実行不可）が決定論規則で拾えない言い訳（コード挙動と矛盾するコメント、問題の存在を認めつつ放置する記述）を検出する。静的に確定する AST / 言い訳コメント違反は `comment-auditor` が直接所見として出力し、コメントが隠している **疑わしい隠れ欠陥** は `candidate_repro`（再現コマンド案）として出力する。`candidate_repro` は `adversary-breaker`（`read-and-verify`）が使い捨て Worktree で実行し、再現できた場合のみ `run_proof` を付けた生存所見になる（§5.1、再現不能は `DROPPED_UNPROVEN`）。
 - **承認済み抑制**: 抑制が真に必要な場合は理由・期限・追跡 ID 付きで `CODEOWNERS` 保護下の許可リストに人間 PR で登録したもののみ許可する（ガバナンス規約は [05](./05-security-and-governance.md) §6）。
 
 ### 5.3 Planted-Mutation `GateCalibration`（INV-27 `MUST`）
 
 - 新規・変更された決定論ゲート（テスト・`@ast-grep` 規則・OPA ポリシー・SQL 検証・TLA+ / Lean 検査）は、対象コードへ人工ミュータント（境界値反転・条件削除・権限チェック除去等）を植えた状態で **赤になること** を証明して初めて有効ゲートとして計上する。証明レシートの SHA-256 を `mutation_proof_sha256` として証跡に記録し、診断出力の最上位 `gate_calibration_verified` に較正済みか否かを返す。
-- ミュータントを検知できないゲートは `UNCALIBRATED_GATE`（`blocking: true`）とし、G1（`AC-*` 実証）の根拠に使えない。TLA+ / Lean は `forge statechart <spec> --mutations <file>` で同等の感度証明を行い、平易な Mermaid 状態図を `forge ketchup` と Dashboard へ供給する。
+- ミュータントを検知できないゲートは `UNCALIBRATED_GATE`（`blocking: true`）とし、G1（`AC-*` 実証）の根拠に使えない。TLA+ / Lean は `forge domain model-check <spec> --mutations <file>` で同等の感度証明を行い、平易な Mermaid 状態図を `forge trail-audit` と Dashboard へ供給する。
 - ミュータントは使い捨て Worktree 内でのみ適用し、検証前後で本体ツリーの `computeWorktreeStateDigest(cwd)` が一致することを確認する（本体ツリーへの混入は `BLOCKED`）。
 
-### 5.4 Cross-Vendor Decision Trail Audit（`decisions.tsv` ＋ `forge ketchup` — INV-28 `MUST`）
+### 5.4 Cross-Vendor Decision Trail Audit（`decisions.tsv` ＋ `forge trail-audit` — INV-28 `MUST`）
 
 - **監査タイミング**: 無人 `overdrive` 実行（`--loop`・`autopilot-*`）は `READY_TO_SHIP → DELIVERED` の前に、実装者と別系統モデルの `wfi-auditor-b` または `adversary-breaker` が `decisions.tsv` を生セッショントランスクリプトおよび git コミット列と突合する。
 - **突合規則**: ①トランスクリプトに存在するが TSV にない判断、②TSV の `evidence` が指すファイル／コミットが存在しない行、③`result` とコマンドの実終了コードの不一致、を検出したら既存行を変更せず **superseding 行を追記** し、`attention_flags[]` に記録する。結果は `trail_audit`（`{ reviewed_by_model, verified_rows, attention_flags[], audit_status, audited_run_ids[], decisions_tsv_sha256, transcript_sha256, audited_at }`、`audit_status` は `"VERIFIED" | "DEGRADED_SINGLE_VENDOR" | "UNAUDITED" | "GAP_DETECTED"`）として Dashboard View 6 に供給する（[design/03](../design/03-vendor-cloud-toolkit-and-ui-dashboard-design.md) §3.4）。
-- **`forge ketchup [--since-last]`**: 上記監査結果・`attention_flags[]`・Visual Verify スクリーンショット・`forge statechart` 状態図を Read-Only で 1 枚の朝会ブリーフに要約する（ファイル書込は `.forge/evidence/` の自レシートのみ）。
+- **`forge trail-audit [--since-last]`**: 上記監査結果・`attention_flags[]`・Visual Verify スクリーンショット・`forge domain model-check` 状態図を Read-Only で 1 枚の朝会ブリーフに要約する（ファイル書込は `.forge/evidence/` の自レシートのみ）。
 
 ---
 
 ## 6. バグ診断（`forge diagnose`）・差分リビルド（`--mode rebuild`）・自己修復診断
 
 - **`forge diagnose`**: 「赤になる単一再現コマンドを作る前に仮説を立てない」5 フェーズ規律を実行し、2 回以上再発した不具合を自動で `forge retro` 候補へ連携する。`--attack-premise` は §3.3 の前提反証プローブ専用モード。
-- **`forge hillclimb`**: `--metric` コマンドを凍結（ハッシュ固定）し、着手前に `--min-runs <N>` 回の無変更実行でノイズ幅を測る。各反復は 1 変更のみ、`median of N` がノイズ幅を超えて `--target` 方向に改善した場合のみコミットし、それ以外は自 Worktree 内で即時破棄して `decisions.tsv` に記録する。ベンチ本体・判定スクリプトの変更は Anti-Tampering（`BLOCKED`）。
+- **`forge measure`**: `--metric` コマンドを凍結（ハッシュ固定）し、着手前に `--min-runs <N>` 回の無変更実行でノイズ幅を測る。各反復は 1 変更のみ、`median of N` がノイズ幅を超えて `--target` 方向に改善した場合のみコミットし、それ以外は自 Worktree 内で即時破棄して `decisions.tsv` に記録する。ベンチ本体・判定スクリプトの変更は Anti-Tampering（`BLOCKED`）。
 - **`forge ship --mode rebuild`**: Characterization Test ＋改修前後 Differential 検証＋NFR 予算検証を強制する。
 - **自己修復型構造化診断**: 全検証器が [diagnostic-result.schema.json](../schemas/diagnostic-result.schema.json) に従い `code`, `severity`, `engine`, `file`, `line`, `column`, `message`, `remediation`, `blocking` をシークレットスキャン通過後に返却する（`FAIL` 時は最低 1 件の `blocking: true` 必須 — `MUST`）。
