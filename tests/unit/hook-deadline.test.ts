@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { fork, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -208,6 +208,19 @@ for (const [state, body, budget] of [
     assert.fail('evaluator survived its supervisor');
   });
 }
+
+// Windows ends a child with its parent, so only an evaluator whose parent lives shows that the watchdog works there.
+test('a looping evaluator ends itself after the deadline', async t => {
+  const { cwd, script } = fixture(t, 'while (true) {}');
+  const start = performance.now();
+  const child = fork(script, ['--evaluate', '--host', 'codex'], { cwd, execArgv: [], timeout: 5000, killSignal: 'SIGKILL',
+    env: { ...process.env, FORGE_HOOK_TIMEOUT_MS: '1500' }, stdio: ['pipe', 'ignore', 'ignore', 'ipc'] });
+  child.stdin!.end('{}');
+  await once(child, 'exit');
+  assert.ok(existsSync(join(cwd, 'entered')), 'the evaluator never started');
+  assert.equal(child.killed, false, 'the evaluator outlived its deadline');
+  assert.ok(performance.now() - start >= 1500, 'the evaluator ended before its deadline');
+});
 
 test('a preload that a thread cannot run keeps the verdict', t => {
   const result = runFixture(t, `return new Promise(resolve => setTimeout(resolve, 250, { stdout: '{"decision":"allow"}\\n', stderr: '', exitCode: 0 }));`,
