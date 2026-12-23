@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { installPluginToHosts, syncHostAdapters } from '../../src/hostgen/sync.ts';
@@ -59,4 +59,26 @@ test('skill reference limits and unsafe entries fail before staging', t => {
     assert.deepEqual(sync.writtenFiles, []);
     assert.equal(installPluginToHosts(source,[],false,true).ok,false);
   }
+});
+
+test('an agent whose role was renamed is removed even when no sync state records it', t => {
+  const {source,target} = fixture(t);
+  assert.ok(syncHostAdapters(target,source).ok);
+  const stage = () => installPluginToHosts(source,[],false,true);
+  const staged = stage().steps.map(s => s.stagedDir);
+  const dirs = [...['.claude','.codex','.github','.agents'].map(d => join(target,d,'agents')),
+    join(staged[0],'agents'), join(staged[1],'.codex/agents'), join(staged[2],'.github/agents'), join(staged[3],'agents')];
+  const old = dirs.map(dir => {
+    const name = readdirSync(dir).find(f => f.startsWith('comment-auditor'))!;
+    const body = readFileSync(join(dir,name),'utf8');
+    put(dir,'adapted-'+name,body);
+    return put(dir,name.replace('comment-auditor','old-role'),body.replaceAll('comment-auditor','old-role'));
+  });
+  const check = syncHostAdapters(target,source,{checkOnly:true});
+  assert.equal(check.driftedFiles.filter(p => /old-role.*\(stale\)/.test(p)).length, 4);
+  assert.match(syncHostAdapters(target,source).errors?.join(' ') ?? '', /old-role\.md: UNMANAGED_FILE_CONFLICT/);
+  assert.ok(existsSync(old[0]));
+  assert.ok(syncHostAdapters(target,source,{force:true}).ok && stage().ok);
+  for (const file of old) assert.ok(!existsSync(file), file);
+  for (const dir of dirs) assert.ok(readdirSync(dir).some(f => f.startsWith('adapted-')), dir);
 });
