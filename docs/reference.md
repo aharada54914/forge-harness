@@ -149,13 +149,13 @@ pstack のスキルと同じ名前で見分けにくかったコマンドを、�
 | --- | --- | --- |
 | `forge init [DIR]` | 対象リポジトリを初期化し 4 ホスト設定を生成。フックは全 OS で Node ランチャー | `sync`、`status` |
 | `forge doctor [--isolation-preflight] [--hygiene]` | Node・manifest、OS 隔離環境、またはポインタ・ADR・スタック設定の衛生を診断 | 環境情報、隔離時は `ok`・`issues`、`--hygiene` 時は `stacks`・`findings` |
-| `forge route "<request>" --workflow NAME [--path FILE]... [--json]` | エージェントが選んだ手順を依頼文（16 KiB まで）、変更パス（256 件まで）、台帳と照合する。書き込みやコマンド実行は行わない | `requested_workflow`、`workflow`、`change_kind`、`skills`、`stacks`、`reasons`、`alternatives`、`question`、`next_command` |
+| `forge route "<request>" --workflow NAME [--path FILE]... [--json]` | エージェントが選んだ手順を依頼文（16 KiB まで）、変更パス（256 件まで）、台帳と照合する。書き込みやコマンド実行は行わない | `requested_workflow`、`workflow`、`change_kind`、`skills`、`principles`、`stacks`、`reasons`、`alternatives`、`question`、`next_command` |
 | `forge plan show --change ID --json` | 最新の版を読み取る | 検証計画と改訂番号 |
 | `forge plan revise --change ID --file FILE --json` | 改訂案を登録する | 改訂番号とダイジェスト |
 | `forge plan FEATURE` | 初回機能を登録（`--goal TEXT` でも指定可） | 機能変更宣言と初期台帳 |
-| `forge change [GOAL] --kind KIND` | `feature` / `bugfix` / `spec-amendment` / `refactor` / `deprecation` を登録 | 変更宣言、影響範囲、開始状態 |
+| `forge change [GOAL] --kind KIND` | `feature` / `bugfix` / `spec-amendment` / `refactor` / `deprecation` を登録 | 変更宣言、影響範囲、開始状態、`principles` |
 | `forge hotfix start INCIDENT` | 緊急対応を起票（`--severity SEV1\|SEV2`、`--commander NAME`） | `tier-2` 緊急経路と事後検証の記録 |
-| `forge overdrive <goal> --check CMD... [--max-review-wip N]` | 完了条件と再開指定で自律ループを進行（詳細は下表） | `state`、`code`、`changeId`、`run` |
+| `forge overdrive <goal> --check CMD... [--max-review-wip N]` | 完了条件と再開指定で自律ループを進行（詳細は下表） | `state`、`code`、`changeId`、`principles`、`run` |
 | `forge unblock [ID] --reverify` | `--change ID` 可。`BLOCKED` を解消し新しい HEAD で再検証 | 新しい許可証と再開状態 |
 | `forge worktree create [ID]` / `clean [ID]` | 分離 worktree の作成と片付け（未統合・未清掃なら削除拒否） | `path`、`operation` |
 | `forge impact [--change ID] [--check] [--rebase]` | 基点からの変更範囲・テスト漏れ・上流競合を検査 | `touched_paths`、`affected_layers`、`restack` |
@@ -170,6 +170,30 @@ pstack のスキルと同じ名前で見分けにくかったコマンドを、�
 - 同じゲートで連続して 2 回以上失敗した変更があれば、前提を検証する `recover` を優先します。`resume` と `recover` は依頼文の `CHG-NNN` で対象を絞れます。対象が 1 件に定まらないときは `NEEDS_SCOPE`（終了コード 2）と候補 ID を返します。
 - 共有ブランチへのマージ、本番デプロイ、本番 DB への書き込み、本番ストレージの削除、クラウドへの適用を検出すると `STOP`（終了コード 2）を返します。補助的な判定で、すべての言い回しは検出できません。操作前にエージェントが依頼内容を確認してください。
 - `next_command` の二重引用符内の大文字は実行前に置き換えます。`perf` は `refactor`、`docs` は `spec-amendment` として起票します。`docs` に文書以外のパスを渡すと、そのパスに合う検証スキルも返します。
+
+#### 原則
+
+`AGENTS.md` と `.github/copilot-instructions.md` には、11 の原則を 1 行ずつ載せます。`forge route`、`forge change`、`forge plan FEATURE`、`forge hotfix start`、`forge overdrive`、`forge unblock` は、次の作業に必要な原則の全文を `principles`（`name` と `text`）で返します。エージェントは別のファイルを開かずに読めます。
+
+| 変更の状態 | 返す原則 |
+| --- | --- |
+| 作業中 | 作業の型（`bugfix`、`feature` など）に合うもの |
+| 同じゲートで 2 回以上続けて失敗 | 復旧（`recover`）用 |
+| `READY_TO_SHIP` | PR を出す作業（`land`）用 |
+| `DELIVERED`・`RECONCILED` | なし（空の配列） |
+
+`forge diagnose --attack-premise` は、状態にかかわらず復旧用の原則を返します。
+
+`forge overdrive`、`forge unblock`、`forge reconcile`、`forge diagnose --attack-premise` が途中で止まったときも、次の 2 つの形で原則が届きます。
+
+- **`BLOCKED` などの状態を返して止まった場合：** `--json` の有無にかかわらず、標準出力の JSON に含まれます。
+- **証跡不足や隔離診断の失敗などのエラーで止まった場合：** `--json` を付けると標準出力の JSON に含まれ、付けなければ標準エラー出力のメッセージに続きます。指定した変更の台帳を読めないときは、エラーだけを返します。
+
+レビュー待ちの上限（`REVIEW_WIP_CAP_REACHED`）で新しい変更を受け付けなかったときと、`--max-review-wip 0` のように引数の値が誤っているときは、作業が始まらないので返しません。
+
+`forge route` の `readonly`・`stop`・`none` と、対象の変更が決まらない `NEEDS_SCOPE` では空の配列です。
+
+文面と作業の型の対応は `src/pure/principles.ts` で管理します。変更したら `forge manifest sync` を実行します。forge が保証するのは、原則を渡すことまでです。守られたかどうかは、テスト、変異、独立レビューで確かめます。
 
 `plan`・`change`・`hotfix start` は共通で `--goal TEXT`、`--kind KIND`、`--risk-tier TIER`、`--change ID`、`--check CMD`、`--severity LEVEL`、`--commander NAME`、`--diagnosis-ref REF`、`--defect-layer LAYER` を受け取ります（初回コミットが必要）。
 
@@ -288,6 +312,7 @@ Node.js の `--permission` を使う場合は、判定用の子プロセスを�
 
 スキルは AI ホストへ作業手順を渡すガイドです。スキル自体に特別な OS 権限は付かず、実際の操作権限は呼び出すコマンドと役割に従います。
 
+用途別の頼み方と進み方は[スキルの使い方](skills.md)にあります。
 最初に使うのは `forge-mode` です。依頼を読んで作業の型を選び、`forge route` が返したスキルだけを開きます。
 各スキルの詳しい資料は `references/` にあり、`forge manifest sync` がスキル本体と一緒に各ホストへ配ります。
 
