@@ -670,7 +670,10 @@ function sandboxPrefix(writeDir: string, temp: string, opts: SandboxOptions, con
       const home = evaluatorHome(opts);
       for (const dir of MODEL_CLI_READS.map(p => join(home, p)).filter(existsSync)) hostBind(dir);
       for (const dir of MODEL_CLI_STATE.map(p => join(home, p)).filter(existsSync)) mount(dir, true);
-      for (const file of ['/etc/resolv.conf', '/etc/hosts', '/etc/ssl', '/etc/ca-certificates'].filter(existsSync)) hostBind(file);
+      // systemd-resolved links resolv.conf into /run, which is hidden above. Expose only the file it names.
+      for (const file of ['/etc/resolv.conf', '/etc/hosts', '/etc/ssl', '/etc/ca-certificates'].filter(existsSync)) {
+        hostBind(isolated ? file : realpathSync.native(file));
+      }
     }
     for (const dir of denied) mount(dir);
     for (const dir of new Set((context?.ancestors ?? []).flatMap(s => s.denied)))
