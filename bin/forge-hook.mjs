@@ -4,6 +4,7 @@ import { enableCompileCache, flushCompileCache } from 'node:module';
 import { realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { isMainThread, Worker, workerData } from 'node:worker_threads';
 
 const evaluator = process.send && process.argv[2] === '--evaluate';
 const args = process.argv.slice(evaluator ? 3 : 2);
@@ -42,6 +43,12 @@ function deny(reason) {
     exitCode: host === 'antigravity' ? 0 : 2 };
 }
 
+function budget() {
+  const raw = process.env.FORGE_HOOK_TIMEOUT_MS ?? '';
+  const ms = /^[\t-\r ]*\+?[0-9]+$/.test(raw) ? Number(raw) : 0;
+  return ms >= 1 && ms <= 600000 ? ms : 5000;
+}
+
 function supervise() {
   let child, timer, answered = false;
   function finish(verdict) {
@@ -65,9 +72,7 @@ function supervise() {
   try {
     for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) process.on(signal, fail);
 
-    const raw = process.env.FORGE_HOOK_TIMEOUT_MS ?? '';
-    const ms = /^[\t-\r ]*\+?[0-9]+$/.test(raw) ? Number(raw) : 0;
-    const deadline = ms >= 1 && ms <= 600000 ? ms : 5000;
+    const deadline = budget();
     const timeout = () => finish(deny('hook_timeout'));
     if (performance.now() >= deadline) return timeout();
 
@@ -86,14 +91,22 @@ function supervise() {
       else finish(msg);
     });
     child.on('error', fail);
-    child.once('close', fail);
+    child.once('close', () => performance.now() >= deadline ? timeout() : fail());
   } catch { fail(); }
 }
 
-if (evaluator) {
+if (!isMainThread) {
+  setTimeout(() => process.kill(process.pid, 'SIGKILL'), workerData);
+} else if (evaluator) {
   // A killed supervisor cannot end this process, so end with it.
   process.once('disconnect', () => process.exit(2));
   try {
+    // A blocked evaluator never sees the disconnect, so a second thread ends it after the supervisor's deadline.
+    if (process.permission?.has('worker') !== false) {
+      // Without NODE_OPTIONS or execArgv, so preloads made for the main thread cannot stop it.
+      new Worker(new URL(import.meta.url), { env: {}, execArgv: [],
+        workerData: Math.max(1, budget() + 250 - performance.now()) }).unref();
+    }
     const verdict = await evaluate();
     // The supervisor kills this process once it has the answer, so the exit-time cache write never runs.
     flushCompileCache();
