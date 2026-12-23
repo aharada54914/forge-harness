@@ -188,7 +188,7 @@ jobs:
   windows-native-isolation:
     name: Windows 11 native isolation
     runs-on: windows-11-arm
-    timeout-minutes: 15
+    timeout-minutes: 60
     env:
       FORGE_TEST_REQUIRE_WINDOWS_SANDBOX: "1"
       GIT_CONFIG_COUNT: "1"
@@ -208,3 +208,13 @@ jobs:
         run: node .github/workflows/scripts/windows-recovery.mjs
       - name: Verify the Overdrive review boundary and resume path
         run: node --test '--test-name-pattern=^Overdrive' tests/mutations/contracts.test.ts
+      - name: Run all tests and require full mutation sensitivity
+        shell: pwsh
+        run: |
+          npm.cmd test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $proof = Get-Content .forge/evidence/gate-calibration.json -Raw | ConvertFrom-Json
+          if ($proof.platform -ne 'win32' -or $proof.status -ne 'PASS' -or $proof.killed -lt 16 -or $proof.killed -ne $proof.total_valid_mutants) {
+            throw 'Windows mutation calibration failed.'
+          }
+          "$($proof.killed)/$($proof.total_valid_mutants) valid mutants killed"
