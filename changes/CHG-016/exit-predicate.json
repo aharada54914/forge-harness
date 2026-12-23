@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Deliver the engineering principles to every agent that starts a Forge change",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}
