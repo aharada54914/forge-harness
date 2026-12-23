@@ -229,7 +229,7 @@ flowchart TD
 
 | 状態 | 条件 | 再開方法 |
 | --- | --- | --- |
-| `BLOCKED` | 同一ゲートで 2 回失敗（`PREMISE_ATTACK_REQUIRED`）、不可逆な操作（`IRREVERSIBLE_BOUNDARY_PAUSE`）など | 前提を確認し、`forge unblock --reverify` |
+| `BLOCKED` | 同一ゲートで 2 回失敗（`PREMISE_ATTACK_REQUIRED`）、不可逆な操作（`IRREVERSIBLE_BOUNDARY_PAUSE`）など | 原因を解消し、`forge unblock CHG-001 --reverify` |
 | `UNKNOWN` | 外部への副作用が未確定 | 対象環境で結果を照会 |
 | `FAILED` | 回復不能な失敗 | 原因を修正して再起票 |
 
@@ -243,11 +243,23 @@ flowchart TD
 forge diagnose "数量の扱いが期待と違う" --attack-premise --change CHG-001 \
   --gate order-pricing --premise "テストは複数個の明細を読む" \
   --probe "node --test test/order.test.ts"
+```
+
+`--gate` には、`changes/CHG-001/evidence/verify.json` の `failed_gate_id` を指定します。別の名前では、診断が成功しても失敗回数が残り、解除できません。前提が正しかったかどうかは、終了コードではなく `findings` の `PREMISE_HELD`（正しい）か `PREMISE_FALSIFIED`（誤り）で確認します。
+
+結果をもとにコードを直してコミットし、次の順で検証をやり直します。
+
+```sh
+forge overdrive --resume CHG-001
 forge unblock CHG-001 --reverify
+forge gate-calibration
+forge verify --change CHG-001 --force
 forge overdrive --resume CHG-001
 ```
 
-プローブの実行結果が台帳の `premise_checks` に記録されると、連続失敗のブロックを解除できます。`BLOCKED` に入ると既存の許可証（`autonomy_grant`）は失効するため、`forge unblock --reverify` が隔離環境と完了条件を再確認し、仕様承認前なら `SCOPING`、承認済みの通常変更なら `SELF_CHECKING` へ戻します。
+- 最初の `overdrive --resume` は、新しいコミットを見つけて `AUTONOMY_GRANT_STALE`（終了コード `2`）で止まります。この操作で状態が `BLOCKED` になり、`unblock` を実行できます。先に `unblock` を実行すると `NOT_BLOCKED` で止まることがあります。
+- `BLOCKED` に入ると許可証（`autonomy_grant`）は失効します。`unblock --reverify` は隔離環境と完了条件を再確認し、仕様承認前なら `SCOPING`、承認済みの通常変更なら `SELF_CHECKING` へ戻します。
+- `tier-1` と `tier-2` では、最後の `overdrive --resume` の前に、独立レビュー（`forge eval --phase gate`）と `forge prove-findings` も取り直します。
 
 ### 不可逆な操作とマージ後の完了記録
 
@@ -255,10 +267,16 @@ forge overdrive --resume CHG-001
 
 ```sh
 forge ship --change CHG-001 --dry-run
-forge overdrive --resume CHG-001 --merged-sha "$(git rev-parse main)" --target-branch main
 ```
 
-`forge ship` は既存の PR を確認し、なければ `gh` コマンドで PR を作成します。人間がレビューしてマージした後、対象ブランチの履歴・検証済みファイルツリー・監査証跡が一致すると、状態が `DELIVERED` に確定します。[配送判定の実装](src/overdrive/engine.ts)
+`forge ship` は既存の PR を確認し、なければ `gh` コマンドで PR を作成します。人間がレビューしてマージした後は、マージコミットの SHA を調べ、表示された 40 桁を `MERGE_SHA` の位置に入れて記録します。エージェントのフックは `$(...)` を含むコマンドを拒否するため、2 回に分けて実行します。
+
+```sh
+git rev-parse main
+forge overdrive --resume CHG-001 --merged-sha MERGE_SHA --target-branch main
+```
+
+対象ブランチの履歴・検証済みファイルツリー・監査証跡が一致すると、状態が `DELIVERED` に確定します。[配送判定の実装](src/overdrive/engine.ts)
 
 ## 変更台帳と証跡のデータ構造
 
@@ -548,10 +566,10 @@ xychart-beta
 
 | 検証層 | 記録された結果 | 内容 |
 | --- | --- | --- |
-| 回帰テスト | 単体・敵対的入力・契約 143 件（うち単体 127 件）、認可 2 件、形式 8 件 | 3 OS マトリクスで継続検証 |
+| 回帰テスト | 単体・敵対的入力・契約 354 件（うち単体 337 件）、認可 2 件、形式 8 件（`cebd179` で測定） | 3 OS マトリクスで継続検証 |
 | 敵対的コマンド遮断テスト | 80/80 遮断（100%） | 境界突破・危険コマンドをフックで確実に拒否 |
 | 縮小付きプロパティテスト（PBT） | 68 プロパティ（12 スイート） | 自動生成した入力から最小の反例を探索 |
-| ミュータント校正 | ハーネス本体の意味変異 27/27 検出（`sensitivity: 1`） | 既存 16 件＋衛生・フック・ファズ・オラクル・UI-PBT 11 件。無効変異は対照群として分母から除外 |
+| ミュータント校正 | ハーネス本体の意味変異 35/35 検出（`sensitivity: 1`、`cebd179` で測定） | 19 種類のゲートが対象。無効変異 1 件は対照群として分母から除外 |
 | 組み込みファズスイート（`forge fuzz`） | 6 ターゲット（`hook-guard` / `yaml` / `jcs` / `schema` / `windows-path` / `anti-alibi`）クラッシュ 0 件 | 最小縮小・シークレットマスク・回帰コーパス再生に対応 |
 | プロパティベース UI 検証（`forge ui-pbt`） | 7 汎用不変条件＋カスタムプロパティ、実 Chrome CDP で DADS 7 ビュー自動探索 PASS | Accessibility Tree 駆動・最小操作列縮小・Playwright 再現コード生成 |
 | TypeScript 有限モデル検証 | 8 モデル、14,649 状態、85,238 遷移 | 探索範囲で不変条件違反・デッドロック 0 件 |
