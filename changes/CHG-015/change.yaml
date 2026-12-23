@@ -1,0 +1,23 @@
+title: Give the forge commands and the comment agent names that say what they do
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-015/exit-predicate.json
+    baseline_sha256: "09fa85a330b9f5b187b6fb23634c167000b50dbae6f7279437cea50ab86145e2"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: true
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-015
+execution_mode: overdrive
+change_kind: refactor
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-015/decisions.tsv

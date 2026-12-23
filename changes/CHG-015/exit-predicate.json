@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Give the forge commands and the comment agent names that say what they do",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}
