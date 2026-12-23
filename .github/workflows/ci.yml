@@ -40,6 +40,8 @@ jobs:
         run: |
           node bin/forge.mjs manifest sync --check --json | jq -e '.ok and (.driftedFiles == [])'
           node bin/forge.mjs manifest sync --json | jq -e '.ok and (.writtenFiles == [])'
+          test ! -e .forge/bin/forge-fast
+          node bin/forge.mjs build-fast --json | jq -e '.built'
           test -x .forge/bin/forge-fast
           test -s .forge/bin/forge-peercred.node
           test -x .forge/bin/forge-peercred-check
@@ -92,6 +94,8 @@ jobs:
         run: |
           node bin/forge.mjs manifest sync --check --json | jq -e '.ok and (.driftedFiles == [])'
           node bin/forge.mjs manifest sync --json | jq -e '.ok and (.writtenFiles == [])'
+          test ! -e .forge/bin/forge-fast
+          node bin/forge.mjs build-fast --json | jq -e '.built'
           test -x .forge/bin/forge-fast
           test -s .forge/bin/forge-peercred.node
           test -x .forge/bin/forge-peercred-check
@@ -159,6 +163,12 @@ jobs:
       - name: Check CLI and four hook protocols on PowerShell 7
         shell: pwsh
         run: ./.github/workflows/scripts/windows-smoke.ps1
+      - name: Check Azure desktop user detection on Windows PowerShell 5.1
+        shell: powershell
+        run: ./.github/workflows/scripts/windows-11-azure.test.ps1
+      - name: Check Azure desktop user detection on PowerShell 7
+        shell: pwsh
+        run: ./.github/workflows/scripts/windows-11-azure.test.ps1
       - name: Run registered hook, unit and property tests
         shell: pwsh
         run: |
@@ -166,6 +176,10 @@ jobs:
           node --test tests/adversarial/redteam.test.ts tests/unit/dashboard.test.ts tests/unit/hook-dev-commands.test.ts `
             tests/unit/epochs.test.ts tests/unit/packs.test.ts tests/unit/path-order.test.ts tests/unit/schemas.test.ts tests/unit/trail-audit.test.ts `
             tests/unit/transitions.test.ts tests/unit/index-identity.test.ts tests/unit/windows-sandbox.test.ts tests/unit/host-cli.test.ts tests/unit/windows-argv.test.ts tests/properties/input-scope.property.test.ts $otherProperties
+
+      - name: Check that hook evaluators end with their supervisor
+        shell: pwsh
+        run: node --test --test-name-pattern=supervisor tests/unit/hook-deadline.test.ts
 
       - name: Run scanner and waiver unit tests
         shell: pwsh

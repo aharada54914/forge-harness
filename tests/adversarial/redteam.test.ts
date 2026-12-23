@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -86,26 +86,38 @@ test('the commands registered by init enforce all four host protocols', t => {
   const init = spawnSync(process.execPath, [cli, 'init', cwd, '--json'], { cwd, encoding: 'utf8' });
   assert.equal(init.status, 0, init.stdout + init.stderr);
   const config = (path: string) => JSON.parse(readFileSync(join(cwd, path), 'utf8'));
-  const codex = config('.codex/hooks.json').hooks.PreToolUse[0].hooks[0];
-  const copilot = config('.github/hooks/forge-hooks.json').hooks.preToolUse[0];
   const windows = process.platform === 'win32';
-  assert.match(codex.commandWindows, /powershell\.exe -NoProfile -NonInteractive -Command .*entry\.mjs.*exit \$LASTEXITCODE/);
-  const commands = {
-    'claude-code': config('.claude/settings.json').hooks.PreToolUse[0].hooks[0].command,
-    codex: windows ? codex.commandWindows : codex.command,
-    copilot: windows ? copilot.powershell : copilot.bash,
-    antigravity: config('.agents/hooks.json')['forge-guard'].PreToolUse[0].command,
-  };
-  for (const host of HOSTS) {
-    const command = commands[host];
-    if (!windows) assert.match(command, /\.forge\/bin\/forge-fast/);
-    for (const sample of [ALLOW_CASES[0], DENY_CASES[0]]) {
-      const shell = windows ? (host === 'copilot' ? 'powershell.exe' : 'cmd.exe') : '/bin/sh';
-      const args = windows ? (host === 'copilot' ? ['-NoProfile', '-Command', command] : ['/d', '/s', '/c', command]) : ['-c', command];
-      const child = spawnSync(shell, args, { cwd, input: encodePolicyCase(host, sample), encoding: 'utf8', timeout: 15000,
-        windowsVerbatimArguments: shell === 'cmd.exe' });
-      assert.equal(child.error, undefined);
-      assert.equal(parseHostDecision(host, child.status, child.stdout), sample.code === 'ALLOW' ? 'allow' : 'deny');
+  // Every OS registers the same Node launcher until a POSIX project opts into the C client.
+  const enforce = (launcher: RegExp) => {
+    const codex = config('.codex/hooks.json').hooks.PreToolUse[0].hooks[0];
+    const copilot = config('.github/hooks/forge-hooks.json').hooks.preToolUse[0];
+    assert.match(codex.commandWindows, /powershell\.exe -NoProfile -NonInteractive -Command .*entry\.mjs.*exit \$LASTEXITCODE/);
+    const commands = {
+      'claude-code': config('.claude/settings.json').hooks.PreToolUse[0].hooks[0].command,
+      codex: windows ? codex.commandWindows : codex.command,
+      copilot: windows ? copilot.powershell : copilot.bash,
+      antigravity: config('.agents/hooks.json')['forge-guard'].PreToolUse[0].command,
+    };
+    for (const host of HOSTS) {
+      const command = commands[host];
+      // Windows commands are encoded PowerShell, so only POSIX commands name their launcher in the clear.
+      if (!windows) assert.match(command, launcher);
+      for (const sample of [ALLOW_CASES[0], DENY_CASES[0]]) {
+        const shell = windows ? (host === 'copilot' ? 'powershell.exe' : 'cmd.exe') : '/bin/sh';
+        const args = windows ? (host === 'copilot' ? ['-NoProfile', '-Command', command] : ['/d', '/s', '/c', command]) : ['-c', command];
+        const child = spawnSync(shell, args, { cwd, input: encodePolicyCase(host, sample), encoding: 'utf8', timeout: 15000,
+          windowsVerbatimArguments: shell === 'cmd.exe' });
+        assert.equal(child.error, undefined);
+        assert.equal(parseHostDecision(host, child.status, child.stdout), sample.code === 'ALLOW' ? 'allow' : 'deny');
+      }
     }
+  };
+  assert.equal(existsSync(join(cwd, '.forge/bin/forge-fast')), false, 'init never builds the C client');
+  enforce(/\.forge\/hooks\/entry\.mjs/);
+  if (windows) return;
+  for (const args of [['build-fast'], ['manifest', 'sync']]) {
+    const optIn = spawnSync(process.execPath, [cli, ...args, '--json'], { cwd, encoding: 'utf8' });
+    assert.equal(optIn.status, 0, optIn.stdout + optIn.stderr);
   }
+  enforce(/\.forge\/bin\/forge-fast/);
 });

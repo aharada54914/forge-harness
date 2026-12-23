@@ -2,7 +2,8 @@ import { parseIsoInstant } from '../pure/schema-validator.ts';
 // pack-sql: contract validation, expand-contract destructive-DDL enforcement, planted-mutation
 // applicability (role/constraint always, RLS iff tenant-scoped, PII iff classified) and hand-off bundle.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { pathCandidates } from '../hostgen/executable-path.ts';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { jcsSha256 } from '../pure/jcs.ts';
@@ -533,9 +534,8 @@ console.log(JSON.stringify({ input_sha256: input.input_sha256, instance_id: rand
 
 const verifierIdentity = (argv: string[]) => {
   if (!argv[0]) throw new Error('empty verifier command');
-  const extensions = process.platform === 'win32' ? ['', ...(process.env.PATHEXT ?? '.EXE').split(';')] : [''];
   const candidates = isAbsolute(argv[0]) || /[\\/]/.test(argv[0]) ? [resolve(argv[0])] :
-    (process.env.PATH ?? '').split(delimiter).filter(Boolean).flatMap(dir => extensions.map(ext => join(dir, argv[0] + ext)));
+    pathCandidates(argv[0],{extensions:process.platform === 'win32' ? ['', ...(process.env.PATHEXT ?? '.EXE').split(';')] : ['']});
   const binary = candidates.find(p => existsSync(p) && statSync(p).isFile());
   if (!binary) throw new Error('verifier executable not found');
   const command = [realpathSync.native(binary), ...argv.slice(1).map(a => {

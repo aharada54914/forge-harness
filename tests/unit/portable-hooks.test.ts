@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { nativeHarnessDefine, nativeStampMatches, writeNativeStamp } from '../../src/daemon/build-fast-client.ts';
-import { activeHookLauncher } from '../../src/hostgen/sync.ts';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { activeHookLauncher, renderHookFile } from '../../src/hostgen/sync.ts';
 
 export const PORTABLE_HOOK_RULE =
   'Generated hooks must resolve the checkout at runtime from the hook file location or a relative path. ' +
@@ -70,4 +71,37 @@ test('doctor reports native-c only when the stamp matches the binary the hook wi
   chmodSync(bin, 0o755);
   assert.equal(nativeStampMatches(bin), false);
   assert.equal(activeHookLauncher(root), 'node-esm');
+});
+
+test('Windows hook commands guard missing node before every phase', () => {
+  for (const host of ['claude-code', 'antigravity', 'codex', 'copilot'] as const) {
+    const config = JSON.parse(renderHookFile(host, 'C:\\project', undefined, false, null));
+    const phases = host === 'copilot' ? ['preToolUse', 'postToolUse', 'agentStop'] : ['PreToolUse', 'PostToolUse', 'Stop'];
+    for (const phase of phases) {
+      const entries = (config.hooks ?? config['forge-guard'])[phase];
+      const entry = entries[0].hooks?.[0] ?? entries[0];
+      const ps = entry.powershell ?? entry.commandWindows?.split('"')[1] ??
+        Buffer.from(entry.command.split(' -EncodedCommand ')[1], 'base64').toString('utf16le');
+      assert.match(ps, /^\$global:LASTEXITCODE = 2; & node .*; exit \$LASTEXITCODE$/);
+    }
+  }
+});
+
+test('plain PowerShell preserves native exit codes and denies missing node', t => {
+  const shells = ['pwsh', 'powershell.exe'].filter(name =>
+    !spawnSync(name, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0']).error);
+  if (!shells.length) return t.skip('Neither pwsh nor powershell.exe is installed');
+  const cwd = mkdtempSync(join(tmpdir(), 'forge-powershell-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, '.forge/hooks'), {recursive:true});
+  writeFileSync(join(cwd, '.forge/hooks/entry.mjs'), 'process.exit(Number(process.env.TEST_EXIT))');
+  const command = JSON.parse(renderHookFile('copilot', cwd, undefined, true, null)).hooks.preToolUse[0].powershell;
+  for (const shell of shells) for (const code of [0, 1, 2, undefined]) {
+    const result: SpawnSyncReturns<string> = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', '$env:PATH = $env:TEST_PATH; ' + command], {
+      cwd, encoding:'utf8', timeout:10000,
+      env: {...process.env, TEST_PATH: code === undefined ? cwd : dirname(process.execPath), TEST_EXIT: String(code ?? 0)},
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, code ?? 2, shell + result.stderr);
+  }
 });

@@ -1,0 +1,23 @@
+title: "Run every default Forge path through the same Node code on macOS, Linux and Windows, and keep the C hook client as an explicit opt-in"
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-011/exit-predicate.json
+    baseline_sha256: "15cbcaf2121402c39ad0e021157d3a6c3e1d6fce2cb65290339ce39622d53b8a"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: true
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-011
+execution_mode: overdrive
+change_kind: refactor
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-011/decisions.tsv

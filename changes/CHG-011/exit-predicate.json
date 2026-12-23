@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Run every default Forge path through the same Node code on macOS, Linux and Windows, and keep the C hook client as an explicit opt-in",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}

@@ -1,5 +1,6 @@
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathCandidates } from './executable-path.ts';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 const npmPackages: Readonly<Record<string, string>> = {
   claude: '@anthropic-ai/claude-code',
@@ -13,20 +14,19 @@ const inside = (root: string, file: string): boolean => {
 };
 
 /** Resolve a host without Win32's implicit current-directory search or executing a command shell. */
-export function resolveHostCli(name: string, projectRoots: string[]): [string, ...string[]] | undefined {
+export function resolveHostCli(name: string, projectRoots: string[], readRoots?: readonly string[]): [string, ...string[]] | undefined {
   if (!['claude', 'codex', 'copilot', 'agy', 'git'].includes(name)) throw new Error('Unknown host CLI: ' + name);
   const roots = projectRoots.map(root => realpathSync.native(root));
+  const allowed = (file: string) => !roots.some(root => inside(root,file)) && (!readRoots || readRoots.some(root => inside(root,file)));
   const win = process.platform === 'win32';
-  for (const entry of (process.env.PATH ?? '').split(delimiter)) {
-    const dir = win ? entry.replace(/^"(.*)"$/, '$1') : entry;
-    if (!isAbsolute(dir)) continue;
+  for (const dir of pathCandidates(null,{absoluteOnly:true})) {
     try {
       const base = realpathSync.native(dir);
       if (roots.some(root => inside(root, base))) continue;
       const candidate = join(base, win ? name + '.exe' : name);
       if (statSync(candidate, {throwIfNoEntry: false})?.isFile()) {
         const target = realpathSync.native(candidate);
-        if (roots.some(root => inside(root, target))) continue;
+        if (!allowed(target)) continue;
         accessSync(target, win ? constants.F_OK : constants.X_OK);
         return [target];
       }
@@ -41,7 +41,7 @@ export function resolveHostCli(name: string, projectRoots: string[]): [string, .
       const bin = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin?.[name];
       if (manifest.name !== pkg || typeof bin !== 'string') continue;
       const target = realpathSync.native(resolve(packageDir, bin));
-      if (!inside(packageDir, target) || !statSync(target).isFile() || roots.some(root => inside(root, target))) continue;
+      if (!inside(packageDir, target) || !statSync(target).isFile() || !allowed(target)) continue;
       if (/\.exe$/i.test(target)) return [target];
       // npm can hoist the Windows Codex binary beside the JS launcher. Resolve only
       // the matching package so the review sandbox can grant a single executable.
@@ -53,7 +53,7 @@ export function resolveHostCli(name: string, projectRoots: string[]): [string, .
         const metadata = join(native,'package.json');
         if (statSync(exe,{throwIfNoEntry:false})?.isFile()) {
           if (realpathSync.native(exe) !== exe || realpathSync.native(metadata) !== metadata ||
-              roots.some(root => inside(root, exe))) continue;
+              !allowed(exe)) continue;
           const platform = JSON.parse(readFileSync(metadata,'utf8'));
           if (platform.name !== pkg || platform.version !== manifest.version + '-' + suffix) continue;
           return [exe];
@@ -61,8 +61,7 @@ export function resolveHostCli(name: string, projectRoots: string[]): [string, .
       }
       if (/\.(?:mjs|cjs|js)$/i.test(target)) return [process.execPath, target];
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') throw error;
+      if (!['ENOENT','ENOTDIR','EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
     }
   }
   return undefined;

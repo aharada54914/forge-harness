@@ -40,13 +40,13 @@ node qa/harness.mjs ../..
 
 ## 全体の仕組み
 
-Forge Harness は、Node.js で TypeScript を直接実行します。導入時のビルドやトランスパイルは不要です。POSIX 環境（macOS / Linux）では C11 で書かれた軽量クライアント `forge-fast` がフックイベントを常駐デーモン（Warm Kernel Daemon）へ中継し、繰り返し検査の起動コストを抑えます。JS/TS のコメント検査は npm パッケージ `typescript` を実行時に読み込むため、初回のみチェックアウト先で `npm ci` を実行します。[依存宣言](package.json)・[コメント検査の実装](src/security/anti-alibi.ts)
+Forge Harness は、Node.js で TypeScript を直接実行します。導入時のビルドやトランスパイルは不要です。フックは既定で macOS・Linux・Windows のすべてが同じ Node ランチャーを使います。macOS / Linux では、C11 で書かれた軽量クライアント `forge-fast` を `forge build-fast` に続けて `forge manifest sync` で任意に導入できます。`forge-fast` はフックイベントを常駐デーモン（Warm Kernel Daemon）へ中継する高速化手段です。Mac での実測では、デーモンなしで `forge-fast` 48 ms・Node 82 ms、デーモンありで `forge-fast` 2.2 ms・Node 82 ms でした。JS/TS のコメント検査は npm パッケージ `typescript` を実行時に読み込むため、初回のみチェックアウト先で `npm ci` を実行します。[依存宣言](package.json)・[コメント検査の実装](src/security/anti-alibi.ts)
 
 ```mermaid
 flowchart TD
     goal["目標と Exit Predicate (完了条件となるテストや数値目標)"]
     hosts["4 ホスト用アダプター (.claude / .codex / .github / .agents)"]
-    hook["PreToolUse フック (C11 forge-fast または Node)"]
+    hook["PreToolUse フック (既定は Node / 任意で C11 forge-fast)"]
     kernel["Warm Kernel Daemon (Unix peer UID / Win32 DACL pipe)"]
     cli["forge CLI"]
     ledger["Overdrive 状態機械と fenced epoch 台帳"]
@@ -57,16 +57,17 @@ flowchart TD
     shipped["DELIVERED (マージ・監査完了)"]
     views["読み取り専用の 7 ビュー (ダッシュボード)"]
 
-    goal --> hosts --> hook --> kernel
+    goal --> hosts --> hook
     goal --> cli --> ledger
-    kernel -->|"ツール実行前の検査 RPC"| evidence
+    hook -->|"ツール実行前の検査"| evidence
+    hook -.->|"forge-fast 導入時の RPC"| kernel -.-> evidence
     ledger --> packs --> sandbox --> evidence
     evidence --> ready -->|"人の承認とマージ確認"| shipped
     ledger --> views
     shipped --> views
 ```
 
-この図は上から下へ、1 つの変更が完了するまでの流れを示しています。左側のルートでは、AI ホストがツールを呼び出す直前に `PreToolUse` フックと常駐デーモンが危険なコマンドや境界違反を止めます。右側のルートでは、`forge CLI` が変更台帳（`fenced epoch`：古いプロセスによる上書きを防ぐ通し番号付きの記録）を進め、OS サンドボックスでのテストと別ベンダー AI のレビューが揃った時点で `READY_TO_SHIP` へ進みます。
+この図は上から下へ、1 つの変更が完了するまでの流れを示しています。左側のルートでは、AI ホストがツールを呼び出す直前に `PreToolUse` フック（`forge-fast` を導入した場合は常駐デーモン経由）が危険なコマンドや境界違反を止めます。右側のルートでは、`forge CLI` が変更台帳（`fenced epoch`：古いプロセスによる上書きを防ぐ通し番号付きの記録）を進め、OS サンドボックスでのテストと別ベンダー AI のレビューが揃った時点で `READY_TO_SHIP` へ進みます。
 
 ### sdd-forge・pstack との違い
 
@@ -75,7 +76,7 @@ Forge Harness v6.0 は、`sdd-forge` の仕様駆動の規律と、`pstack` の�
 | 観点 | sdd-forge | pstack | Forge Harness v6.0 |
 | --- | --- | --- | --- |
 | 作業の入口 | 仕様、タスク、品質ゲート | モードと用途別プレイブック | 目標と実行可能な完了条件（`Exit Predicate`） |
-| 同一入力の差分 QA 速度 | 828.40 ms（Orders 基準値） | ベンチ対象外 | 7.59 ms（109.12 倍高速） |
+| 同一入力の差分 QA 速度 | 828.40 ms（Orders 基準値） | ベンチ対象外 | 7.59 ms（109.12 倍高速、任意の `forge-fast` 使用時） |
 | ホストごとのツール名 | ホスト別に個別設定 | 対応表または生成時置換 | 設定ファイルの生成時に書き込むため、実行時の変換は不要 |
 | OS 隔離 | 本番 CLI のフックを起動 | 各ホストの実行環境に依存 | macOS Seatbelt / Linux `bwrap` / Windows 11 ProcessContainer。入れ子の子プロセスも親の制限を継承 |
 | 状態の正本 | 仕様・タスク単位の成果物 | プレイブックごとの記録 | `linkSync` で確定したエポック記録と 1 つ前の記録ハッシュの連鎖 |
@@ -135,7 +136,7 @@ forge doctor --json
 forge doctor --isolation-preflight --json
 ```
 
-`forge doctor --json` の `activeHookLauncher` が `native-c` または `node-esm` であることを確認します。`forge doctor --isolation-preflight --json` で `ok` が `true` で、`issues` が空なら隔離環境は正常です。OpenAI Codex を使う場合、初回に信頼確認を求められたら対象プロジェクトの `/hooks` で中身を確認して承認します。
+`forge doctor --json` の `activeHookLauncher` が、既定の `node-esm`（`forge-fast` を導入した場合は `native-c`）であることを確認します。`forge doctor --isolation-preflight --json` で `ok` が `true` で、`issues` が空なら隔離環境は正常です。OpenAI Codex を使う場合、初回に信頼確認を求められたら対象プロジェクトの `/hooks` で中身を確認して承認します。
 
 **3. 目標と完了条件（`Exit Predicate`）を登録します。**
 未使用の変更 ID（例：`CHG-001`）を指定します。
@@ -446,7 +447,7 @@ Intel ジョブがスキップされた場合、Intel 環境での動作は未�
 
 Azure CLI にログインした Linux からも、同じ VM に対して `AZURE_RESOURCE_GROUP`、`AZURE_VM_NAME`、`GITHUB_REPOSITORY`（公開リポジトリの owner/name）、`FORGE_TEST_SHA`（40 桁）を設定し、`bash .github/workflows/scripts/windows-11-azure.sh` で実行できます。対象 SHA とゲストの成功記録が一致したときだけ合格です。ワークフローは既存 VM を使い、課金の停止や VM の削除は行いません。
 
-Azure ではプラグイン、フック、OS 隔離、Overdrive の確認に続いて `npm test` を実行します。Windows x64 の検証記録で、有効なミュータントが16件以上あり、すべて検出されたことを確認します。Windows では Node 版フックと PowerShell の登録を変異させます。Linux と macOS では引き続き C 版ランチャーを検証します。
+Azure ではプラグイン、フック、OS 隔離、Overdrive の確認に続いて `npm test` を実行します。Windows x64 の検証記録で、有効なミュータントが16件以上あり、すべて検出されたことを確認します。Node 版フックは全 OS で変異させます。Windows では PowerShell の登録も変異させ、Linux と macOS では任意の C 版ランチャーとその登録も検証します。
 
 Windows の MXC 内でさらに MXC を起動すると、`0x800706D9` で拒否されることがあります。プロジェクトの `npm test` には通常のテストを登録し、`forge gate-calibration` はデスクトップから別に実行してください。各テストは個別の読み取り専用コンテナで実行されます。
 
@@ -519,7 +520,7 @@ sequenceDiagram
 
 同一入力に紐付いた検証結果を再利用する差分 QA（`incrementalVerifiedBatch`）では、`sdd-forge` の中央値 828.40 ms に対して Forge Harness は **7.59 ms（109.12 倍高速）** を記録しました。また、敵対的なコマンド入力 80 件に対する PreToolUse フックの遮断率は **100%（80/80 件）** です。
 
-測定環境は Orders サンプル、macOS arm64、Node v26.13.1 です。各条件で先に実行する側を入れ替えて 7 回測定しました。[ベンチマーク生データ](benchmarks/latest-report.json)
+測定環境は Orders サンプル、macOS arm64、Node v26.13.1 です。Forge Harness 側の値は、任意で導入する C クライアント `forge-fast` を使って測定したもので、既定の Node ランチャーの値ではありません。各条件で先に実行する側を入れ替えて 7 回測定しました。[ベンチマーク生データ](benchmarks/latest-report.json)
 
 | 測定条件（JSON キー） | sdd-forge 中央値 | Forge 中央値 | 速度比 |
 | --- | ---: | ---: | ---: |

@@ -29,7 +29,7 @@ try {
   const repo = process.cwd();
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
   const hook = join(root, 'bin', 'forge-hook.mjs');
-  if (createHash('sha256').update(readFileSync(hook)).digest('hex') !== "c772d756dcf9dff12705a61f10152a6e89425f801bd8ae33c98e80885faeb503") deny('hook script digest mismatch');
+  if (createHash('sha256').update(readFileSync(hook)).digest('hex') !== "5fa0618dcc799f575025c5e36d4421e8d19a7396423cd4dd11b474c52ce9be47") deny('hook script digest mismatch');
   const event = args[4];
   if (!(args.length === 4 || args.length === 5 && ['post', 'stop'].includes(event)) || args[0] !== '--host' || args[2] !== '--cwd') deny('invalid launcher arguments');
   const long = process.platform === 'win32' && repo.length >= 240;

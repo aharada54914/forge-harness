@@ -14,7 +14,7 @@ location=$(jq -er '
 tag=$(openssl rand -hex 12)
 file=$(mktemp)
 trap 'rm -- "$file"' EXIT
-guest=$(base64 -w0 "$scripts/windows-11-guest.ps1")
+guest=$(base64 < "$scripts/windows-11-guest.ps1" | tr -d '\r\n')
 sed -e "s|__FORGE_SHA__|$FORGE_TEST_SHA|" -e "s|__FORGE_REPO__|$GITHUB_REPOSITORY|" \
     -e "s|__FORGE_RUN__|$tag|" -e "s|__FORGE_GUEST__|$guest|" "$scripts/windows-11-azure.ps1" > "$file"
 args=(--resource-group "$AZURE_RESOURCE_GROUP" --vm-name "$AZURE_VM_NAME" --run-command-name "verify-$tag")
@@ -25,7 +25,8 @@ guard=$(openssl rand -hex 24)
 printf '::stop-commands::%s\n' "$guard"
 jq -r '.output // "", .error // ""' <<<"$view"
 printf '::%s::\n' "$guard"
-jq -e --arg marker "FORGE_WINDOWS_11_INTEL_PASS $FORGE_TEST_SHA" '
-  .executionState=="Succeeded" and .exitCode==0 and
-  ((.output // "" | gsub("\r"; "") | sub("\\n+$"; "") | split("\n") | last) == $marker)
-' <<<"$view" >/dev/null
+jq -er --arg marker "FORGE_WINDOWS_11_INTEL_PASS $FORGE_TEST_SHA" '
+  select(.executionState=="Succeeded" and .exitCode==0) |
+  (.output // "" | gsub("\r"; "") | sub("\\n+$"; "") | split("\n") | last) |
+  select(. == $marker)
+' <<<"$view"

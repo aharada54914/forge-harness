@@ -1,14 +1,23 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
+import { homedir } from 'node:os';
 import { resolveHostCli } from '../hostgen/host-cli.ts';
 import { ForgeError, type WorkflowRun } from '../contracts.ts';
-import { runSandboxedCommand, scrubSecrets } from '../packs/support.ts';
+import { reviewExcludedRoots, runSandboxedCommand, scrubSecrets, seatbeltReadRoots } from '../packs/support.ts';
 import { sha256Hex } from '../pure/jcs.ts';
 import { readQualityReceipt } from './quality-evidence.ts';
 
 const macCodex = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex';
 const model = 'gpt-6.2-sol';
+
+export function resolveReviewCodex(projectRoots: string[], platform = process.platform, home = homedir()) {
+  if (platform !== 'darwin') return resolveHostCli('codex',projectRoots);
+  if (existsSync(macCodex)) return [macCodex];
+  home = realpathSync.native(home);
+  const excluded = reviewExcludedRoots(home).filter(existsSync);
+  return resolveHostCli('codex', [...projectRoots, ...excluded], seatbeltReadRoots(home));
+}
 
 // The parent selects and reads the bundle. No project-supplied program runs with provider access.
 export async function codexReview(root: string, cwd: string, run: WorkflowRun, phase: string, role: string,
@@ -38,7 +47,7 @@ export async function codexReview(root: string, cwd: string, run: WorkflowRun, p
     'Return only one JSON object with verdict (PASS, FAIL or BLOCKED), perspectives mapping each perspective ID to PASS or FAIL, and a short rationale citing the supplied evidence. Fail a missing obligation.',
     JSON.stringify({role,phase,review_inputs_sha256:digest,files:contents,changed_paths:changes,diff,verify}),
   ].join('\n');
-  const codex = process.platform === 'darwin' ? [macCodex] : resolveHostCli('codex', [root, cwd]);
+  const codex = resolveReviewCodex([root,cwd]);
   if (!codex) throw new ForgeError('EVALUATOR_FAILED', 2, 'Install the Codex CLI outside the project and add it to PATH.');
   const result = await runSandboxedCommand([...codex,'exec','--skip-git-repo-check','-m',model,'-s','read-only',
     '--ephemeral','--ignore-user-config','--ignore-rules','--disable','apps','--disable','hooks','--disable','plugins',
