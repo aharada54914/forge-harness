@@ -4,6 +4,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { ForgeError, type RiskTier, type WorkflowRun } from '../contracts.ts';
 import { readState } from '../ledger/epoch-store.ts';
 import { runOverdrive } from '../overdrive/engine.ts';
+import { advancing } from '../overdrive/stopped-step.ts';
 import { git, gitHead, readYamlFile, sha256File } from '../packs/support.ts';
 import { validateDomain } from '../packs/ddd.ts';
 import { validateSqlContract } from '../packs/sql.ts';
@@ -170,9 +171,8 @@ export async function runLifecycle(command: string, argv: string[], root: string
     return {status:fail ? 'FAIL' : 'PASS', exitCode:fail ? 1 : 0, ...affected, restack, missing_tests:absentTests};
   }
   if (!run) return invalid('A change is required');
-  const request = declaration(root,run.change_id);
-  const refs = specRefs(root,request);
-  if (command === 'reconcile') {
+  if (command === 'reconcile') return advancing(root, {id:run.change_id}, async () => {
+    const refs = specRefs(root,declaration(root,run.change_id));
     const proposal = {change_id:run.change_id, head_sha:gitHead(root), living_spec_refs:refs, impact:impact(root,run.history[0].git_sha)};
     if (a.flag('prepare')) {
       const {receipt, path} = saveReconcilePrepare(root, run);
@@ -180,8 +180,10 @@ export async function runLifecycle(command: string, argv: string[], root: string
     }
     if (run.state === 'RECONCILING') return runOverdrive(root,harness,{goal:run.exit_predicate!.summary, changeId:run.change_id});
     return {status:refs.some(r => r.changed) ? 'NEEDS_RECONCILIATION' : 'CLEAN', proposal};
-  }
+  });
   if (command !== 'ship') return invalid('Unknown lifecycle command');
+  const request = declaration(root,run.change_id);
+  const refs = specRefs(root,request);
   if (a.get('mode') && a.get('mode') !== 'rebuild') return invalid('Unknown ship mode');
   const head = gitHead(root);
   const approved = run.execution_mode === 'governed' ? run.approval?.verified && run.approval.target_sha === head : run.autonomy_grant?.head_sha === head;

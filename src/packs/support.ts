@@ -55,6 +55,7 @@ export interface Diagnostic {
   evidence_sha256?: string;
   dropped_unproven_count?: number;
   gate_calibration_verified?: boolean;
+  principles?: { name: string; text: string }[];
   findings: Finding[];
 }
 

@@ -1,0 +1,23 @@
+title: Deliver the engineering principles to every agent that starts a Forge change
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-016/exit-predicate.json
+    baseline_sha256: c810535bead5e2eaf1f46588ee519429f136f864a297517d4df7d6529dfa38ff
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-016
+execution_mode: overdrive
+change_kind: feature
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-016/decisions.tsv

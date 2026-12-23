@@ -649,6 +649,7 @@ test('an irreversible ADR at SPEC_APPROVED resumes through approval and stops at
   assert.equal(cli(['unblock', id, '--reverify']).state, 'SCOPING');
   const resumed = cli(['overdrive', '--resume', id]);
   assert.equal(resumed.state, 'IMPLEMENTING');
+  assert.ok(resumed.principles.some((p: { name: string }) => p.name === 'prove-it-works'));
   assert.deepEqual(resumed.run.history.slice(-4).map((e: { to: string }) => e.to), ['BLOCKED', 'SCOPING', 'SPEC_APPROVED', 'IMPLEMENTING']);
   for (const phase of ['IMPLEMENTING', 'SELF_CHECKING']) {
     const {adr} = cli(['adr', 'record', id, '--question', 'Pick a format during ' + phase + '?', '--option', 'a:First', '--option', 'b:Second', '--provisional', 'a']);

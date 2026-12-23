@@ -18,10 +18,12 @@ import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { gateEvidence, cleanHead, inCheckCheckout, saveQualityReceipt, readQualityReceipt, requireIndependentEvaluations, saveReconcilePrepare } from '../ledger/quality-evidence.ts';
 import { modelFamily } from '../pure/model-family.ts';
+import { principlesFor, principlesForRun } from '../pure/principles.ts';
 import { effectiveChecks } from '../ledger/adaptive-plan.ts';
 import { classifyRestack, evaluateTransition, recordPremiseCheck, validateExitPredicate, validateWorkflowRunShape, type TransitionOptions } from '../pure/transitions.ts';
 import { runIsolationPreflight } from '../security/hook-guard.ts';
 import { adrBlockers } from './adr-brief.ts';
+import { advancing } from './stopped-step.ts';
 
 export interface OverdriveOptions {
   goal: string;
@@ -350,7 +352,8 @@ function adrGate(root: string, harness: string, run: WorkflowRun): 'IRREVERSIBLE
 }
 
 function workflowResult(run: WorkflowRun, exitCode = 0, code?: string) {
-  return {exitCode, code, status: exitCode === 0 ? 'PASS' : exitCode === 2 ? 'BLOCKED' : 'FAIL', state: run.state, changeId: run.change_id, run};
+  return {exitCode, code, status: exitCode === 0 ? 'PASS' : exitCode === 2 ? 'BLOCKED' : 'FAIL', state: run.state, changeId: run.change_id,
+    principles: principlesForRun(run), run};
 }
 
 // The target ref is read locally. Automatic observation requires a first-parent merge whose
@@ -534,7 +537,12 @@ export function proveDelivery(root: string, run: WorkflowRun, merged: string, ta
   };
 }
 
-export async function runOverdrive(root: string, harness: string, opts: OverdriveOptions) {
+export function runOverdrive(root: string, harness: string, opts: OverdriveOptions) {
+  const kind = opts.changeKind ?? opts.changeRequest?.change_kind as OverdriveOptions['changeKind'] ?? 'feature';
+  return advancing(root, {id: opts.changeId, kind}, () => advanceWorkflow(root, harness, opts));
+}
+
+async function advanceWorkflow(root: string, harness: string, opts: OverdriveOptions) {
   const newChange = opts.changeId === undefined || !fs.existsSync(auditLocal(root, nodePath.join('changes', checkedId(opts.changeId), 'state.json')));
   const cap = newChange ? reviewWipCap(root, harness, opts.maxReviewWip) : undefined;
   const backpressure = reviewIntake({ newChange, kind: String(opts.changeKind ?? opts.changeRequest?.change_kind ?? 'feature'),
@@ -636,6 +644,10 @@ export function unblockTarget(run: Pick<WorkflowRun, 'change_kind' | 'history'>)
 }
 
 export function unblockWorkflow(root: string, changeId: string, opts: {reverify: boolean}) {
+  return advancing(root, {id: changeId}, () => unblock(root, changeId, opts));
+}
+
+function unblock(root: string, changeId: string, opts: {reverify: boolean}) {
   if (!opts.reverify) throw new ForgeError('REVERIFY_REQUIRED', 2, 'use unblock --reverify');
   requireIsolation(root);
   const run = readState(root, checkedId(changeId));
@@ -871,11 +883,12 @@ export async function runDiagnose(repoRoot: string, harnessRoot: string, symptom
     throw new ForgeError('INVALID_PREMISE', 2, 'A gate, shared premise and executable probe are required');
   }
   const before = readState(repoRoot, premise.changeId);
+  const extra = { principles: principlesFor('recover') };
   const result = await withExperiments(repoRoot, trial => trial(t => runShellFree(premise.probeCommand, t)));
   const observed = clip(scrubSecrets((result.stdout + '\n' + result.stderr).trim()), 1024);
   if (result.timedOut || result.exitCode === 127) {
     const why = makeFinding('PROBE_UNAVAILABLE', observed || 'The probe could not complete.', 'Provide a runnable probe.', { engine: 'diagnose' });
-    return checkedDiagnostic(makeDiagnostic('forge diagnose --attack-premise', 'diagnose', [why], repoRoot, { status: 'BLOCKED', startedAt }), harnessRoot);
+    return checkedDiagnostic(makeDiagnostic('forge diagnose --attack-premise', 'diagnose', [why], repoRoot, { status: 'BLOCKED', startedAt, extra }), harnessRoot);
   }
   const summary = 'exit ' + result.exitCode + (observed ? '\n' + observed : '');
   writeStateAtomic(repoRoot, premise.changeId, current => {
@@ -886,7 +899,7 @@ export async function runDiagnose(repoRoot: string, harnessRoot: string, symptom
   const finding = makeFinding(result.exitCode === 0 ? 'PREMISE_HELD' : 'PREMISE_FALSIFIED', symptom + '\n' + summary,
     result.exitCode === 0 ? 'Use the probe result to revisit the failing gate.' : 'Revise the shared premise before retrying the gate.',
     { engine: 'diagnose', blocking: false, severity: 'info' });
-  return checkedDiagnostic(makeDiagnostic('forge diagnose --attack-premise', 'diagnose', [finding], repoRoot, { startedAt }), harnessRoot);
+  return checkedDiagnostic(makeDiagnostic('forge diagnose --attack-premise', 'diagnose', [finding], repoRoot, { startedAt, extra }), harnessRoot);
 }
 
 export async function runHillclimb(repoRoot: string, opts: { metricCmd: string; minRuns?: number }) {

@@ -103,6 +103,19 @@
       "type": "boolean",
       "description": "True only when the gate/test/TLA+/Lean check producing this result was proven to fail on a planted mutation (Planted-Mutation Calibration)."
     },
+    "principles": {
+      "type": "array",
+      "description": "Engineering principles for the next step after `forge diagnose --attack-premise`, each with its full text.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "text"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "text": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "findings": {
       "type": "array",
       "items": {

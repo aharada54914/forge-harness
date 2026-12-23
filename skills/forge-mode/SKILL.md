@@ -40,6 +40,7 @@ and a missing detail is not vague: choose, and state your assumption.
 ## 2. Route
 For `none`, answer without Forge. For every other workflow, run this from the repository root:
 `forge route "<request>" --workflow <name> [--path FILE]... --json`
+- It only reads. In a planning or read-only mode, run it before you write the plan, because the plan depends on its result.
 - Pass the user's own words without backticks, because the hook guard refuses a command that contains one.
 - Repeat `--path` for each file you expect to change. Find the files first when the request does not name them.
 
@@ -48,7 +49,9 @@ Then act on the JSON, not on the exit code, because several results exit `2`:
 2. When `status` is `NEEDS_SCOPE`, ask the returned `question` with `alternatives` as the choices.
 3. Open every file in `skills[].path` with a plain read, in full and in order. Open another Forge skill only when one
    of these files points to it.
-4. Replace each capitalised placeholder in `next_command` before you run it. The goal and the checks cannot change later.
+4. Read every `text` in `principles` before you edit a file, and follow it. In your report, name each principle that
+   changed what you did.
+5. Replace each capitalised placeholder in `next_command` before you run it. The goal and the checks cannot change later.
 
 Route again when the user changes the goal or the work reaches files of another language. Do not route each step.
 
