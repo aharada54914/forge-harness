@@ -153,7 +153,7 @@ const psQuote = (s: string): string => "'" + s.replaceAll("'", "''") + "'";
 const shQuote = (s: string): string => /^[a-zA-Z0-9._\/-]+$/.test(s) ? s : "'" + s.replaceAll("'", "'\\''") + "'";
 const psLaunch = (script: string, host: HostKey, cwd?: string): string =>
   '& ' + [process.execPath, NODE_FLAG, script, '--host', host, '--cwd'].map(psQuote).join(' ') + ' ' +
-  (cwd ? psQuote(cwd) : '(Get-Location).Path') + '; exit $LASTEXITCODE';
+  (cwd ? psQuote(cwd) : '$PWD.Path') + '; exit $LASTEXITCODE';
 const winCommand = (ps: string): string => `powershell.exe -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(ps, 'utf16le').toString('base64')}`;
 
 const portableNode = (host: HostKey): string => ['node', NODE_FLAG, ENTRY, '--host', host, '--cwd', '.'].join(' ');
@@ -200,7 +200,9 @@ function hookRegistration(host: HostKey, pre: Launch, node: Launch, windows: boo
     const launch = phase === 'pre' ? pre : node;
     const suffix = phase === 'pre' ? '' : ' ' + phase;
     const posixCmd = launch.posix + suffix;
-    const ps = '$global:LASTEXITCODE = 2; ' + launch.powershell.replace('; exit $LASTEXITCODE', suffix + '; exit $LASTEXITCODE');
+    // Without this preference, a missing node is searched for in every module: slower than the hook timeout, and a
+    // module function named node would answer in its place.
+    const ps = "$PSModuleAutoLoadingPreference = 'None'; $global:LASTEXITCODE = 2; " + launch.powershell.replace('; exit $LASTEXITCODE', suffix + '; exit $LASTEXITCODE');
     const command = windows ? winCommand(ps) : posixCmd;
     const timeout = phase === 'pre' ? 10 : 60;
     const matcher = phase === 'stop' ? {} : {matcher: phase === 'post' ? [...GUARDED_TOOLS.file, ...GUARDED_TOOLS.patch].join('|') :
