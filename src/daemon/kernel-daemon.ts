@@ -44,7 +44,8 @@ export const MAX_FRAME_BYTES = 512 * 1024;
 const MAX_CONNECTIONS = 64;
 const RESPONSE_TIMEOUT_MS = 10_000;
 const PING_TIMEOUT_MS = 300;
-const START_TIMEOUT_MS = 5_000;
+// The first PowerShell start after boot took 4 to 6 seconds on fresh Windows 11 machines.
+const START_TIMEOUT_MS = process.platform === 'win32' ? 20_000 : 5_000;
 const THIS_FILE = fileURLToPath(import.meta.url);
 
 export function getSocketPath(cwd: string): string {
