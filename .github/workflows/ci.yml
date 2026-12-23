@@ -163,6 +163,12 @@ jobs:
       - name: Check CLI and four hook protocols on PowerShell 7
         shell: pwsh
         run: ./.github/workflows/scripts/windows-smoke.ps1
+      - name: Check Azure desktop user detection on Windows PowerShell 5.1
+        shell: powershell
+        run: ./.github/workflows/scripts/windows-11-azure.test.ps1
+      - name: Check Azure desktop user detection on PowerShell 7
+        shell: pwsh
+        run: ./.github/workflows/scripts/windows-11-azure.test.ps1
       - name: Run registered hook, unit and property tests
         shell: pwsh
         run: |
