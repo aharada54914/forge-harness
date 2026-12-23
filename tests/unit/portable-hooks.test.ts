@@ -82,7 +82,7 @@ test('Windows hook commands guard missing node before every phase', () => {
       const entry = entries[0].hooks?.[0] ?? entries[0];
       const ps = entry.powershell ?? entry.commandWindows?.split('"')[1] ??
         Buffer.from(entry.command.split(' -EncodedCommand ')[1], 'base64').toString('utf16le');
-      assert.match(ps, /^\$global:LASTEXITCODE = 2; & node .*; exit \$LASTEXITCODE$/);
+      assert.match(ps, /^\$PSModuleAutoLoadingPreference = 'None'; \$global:LASTEXITCODE = 2; & node .*; exit \$LASTEXITCODE$/);
     }
   }
 });
@@ -103,5 +103,15 @@ test('plain PowerShell preserves native exit codes and denies missing node', t =
     });
     assert.ifError(result.error);
     assert.equal(result.status, code ?? 2, shell + result.stderr);
+  }
+  // Searching modules for a missing node takes over 20 seconds on Windows PowerShell and can run a planted function.
+  mkdirSync(join(cwd, 'modules/Planted'), {recursive:true});
+  writeFileSync(join(cwd, 'modules/Planted/Planted.psm1'), 'function node { $global:LASTEXITCODE = 0 }\nExport-ModuleMember -Function node\n');
+  for (const shell of shells) {
+    const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', '$env:PATH = $env:TEST_PATH; $env:PSModulePath = $env:TEST_MODULES; ' + command], {
+      cwd, encoding:'utf8', timeout:10000, env: {...process.env, TEST_PATH: cwd, TEST_MODULES: join(cwd, 'modules')},
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 2, shell + ' ran node from a module');
   }
 });

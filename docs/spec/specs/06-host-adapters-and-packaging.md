@@ -40,7 +40,7 @@ flowchart LR
    - **Claude**: シェル非経由 `"command": "node", "args": [...]` + `"onFailure": "block"` + `"matcher": "Bash|PowerShell|..."`。
    - **Codex**: `.codex/hooks.json` に POSIX `command` と Windows `commandWindows`（PS 5.1/7 共通の正準ランチャー形）の両方を出力し、`"onFailure": "block"` を付与。
    - **Copilot**: `.github/hooks/forge-hooks.json`（`"version": 1`, `"timeoutSec": 10`）に `bash` と PS 5.1/7 共通 `powershell`（正準ランチャー形・パイプライン `|` や `&&` 不使用）を出力。
-   - **Windows PowerShell 5.1 / 7 共通の正準形（`MUST`）**。プロジェクトのフックは `$global:LASTEXITCODE = 2; & node '.forge/hooks/entry.mjs' --host copilot --cwd .; exit $LASTEXITCODE` の形で生成する。`--host` には対象ホストの ID を指定し、PostToolUse と Stop では `--cwd .` の後にそれぞれ `post`、`stop` を付ける。平文・エンコード形式ともに、呼び出し前に終了コードを `2` に初期化する。`node` が見つからなければ `2`、実行できた場合はその終了コードを返す。
+   - **Windows PowerShell 5.1 / 7 共通の正準形（`MUST`）**。プロジェクトのフックは `$PSModuleAutoLoadingPreference = 'None'; $global:LASTEXITCODE = 2; & node '.forge/hooks/entry.mjs' --host copilot --cwd .; exit $LASTEXITCODE` の形で生成する。先頭の設定は、`node` がないときに全モジュールを探して時間切れになることと、モジュール内の同名の関数が代わりに動くことを防ぐ。`--host` には対象ホストの ID を指定し、PostToolUse と Stop では `--cwd .` の後にそれぞれ `post`、`stop` を付ける。平文・エンコード形式ともに、呼び出し前に終了コードを `2` に初期化する。`node` が見つからなければ `2`、実行できた場合はその終了コードを返す。
    - **Antigravity**: `.agents/hooks.json` に名前付きグループ構造（`{"forge-guard": {"enabled": true, "PreToolUse": [...]}}`）で `node ... --host antigravity`（常時 `exit 0` + JSON 応答）を出力。
 
 ### 1.2 6 ブロック構造エージェント定義 SSOT（`agents/<role>.agent.yaml` — 全 10 役割）
