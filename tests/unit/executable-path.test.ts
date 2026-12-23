@@ -48,7 +48,8 @@ test('the model CLI PATH holds real directories outside the project and scratch 
   const root = fixture(t);
   const project = join(root,'project'), scratch = join(root,'scratch'), link = join(project,'link'), out = join(root,'out');
   for (const dir of [project, scratch, join(project,'bin')]) fs.mkdirSync(dir,{recursive:true});
-  const node = dirname(fs.realpathSync.native(process.execPath)), trusted = dirname(node);
+  // Node itself can live in the temporary directory, so trust a directory that never does.
+  const node = dirname(fs.realpathSync.native(process.execPath)), trusted = fs.realpathSync.native(win ? process.env.SystemRoot! : '/usr/bin');
   fs.symlinkSync(trusted,link,'junction');
   fs.symlinkSync(join(project,'bin'),out,'junction');
   pathEnv(t, 'node_modules/.bin', join(project,'bin'), out, scratch, join(root,'missing'), link);
@@ -140,11 +141,10 @@ test('Plankton prioritizes local .bin and rejects relative PATH and command shim
   file(root,'external/oxlint.cmd');
   pathEnv(t,relative(process.cwd(),join(root,'relative')),dirname(external));
   const calls: string[] = [];
-  const mock = t.mock.method(cp,'spawnSync', ((...args: Parameters<typeof cp.spawnSync>) => {
-    const argv = args[1] as string[];
+  const mock = t.mock.method(cp,'spawnSync', (_command: string, argv: readonly string[]) => {
     calls.push(JSON.parse(argv.at(-1)!).argv[0]);
     return {status:0,stdout:'{}',stderr:'',pid:1,output:[],signal:null};
-  }) as unknown as typeof cp.spawnSync);
+  });
   syncBuiltinESMExports();
   t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
   const run = () => evaluatePostToolHook(JSON.stringify({tool_name:'Write',tool_input:{file_path:'a.ts'}}),{cwd,harnessRoot:harness});

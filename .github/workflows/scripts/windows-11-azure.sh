@@ -25,7 +25,8 @@ guard=$(openssl rand -hex 24)
 printf '::stop-commands::%s\n' "$guard"
 jq -r '.output // "", .error // ""' <<<"$view"
 printf '::%s::\n' "$guard"
-jq -e --arg marker "FORGE_WINDOWS_11_INTEL_PASS $FORGE_TEST_SHA" '
-  .executionState=="Succeeded" and .exitCode==0 and
-  ((.output // "" | gsub("\r"; "") | sub("\\n+$"; "") | split("\n") | last) == $marker)
-' <<<"$view" >/dev/null
+jq -er --arg marker "FORGE_WINDOWS_11_INTEL_PASS $FORGE_TEST_SHA" '
+  select(.executionState=="Succeeded" and .exitCode==0) |
+  (.output // "" | gsub("\r"; "") | sub("\\n+$"; "") | split("\n") | last) |
+  select(. == $marker)
+' <<<"$view"
