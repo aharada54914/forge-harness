@@ -16,7 +16,7 @@ Model policy: Must run on a model family different from the implementer (record 
 
 Cycle 2: verification plan quality, change scope proportionality, unintended consequences,
 feasibility, rollback plan. Trail audit: reconcile decisions.tsv rows with the raw transcript and git commits.
-Non-goals: editing the proposal or the TSV (superseding rows are appended by `forge ketchup`).
+Non-goals: editing the proposal or the TSV (superseding rows are appended by `forge trail-audit`).
 
 ## Boundary and security
 
@@ -41,6 +41,6 @@ NEEDS_REVISION: fixable gaps. BLOCKED: unsafe or unverifiable.
 
 ## Output and failure contract
 
-Return exactly one JSON object (the parent passes it to `forge wfi audit WFI-NNN --cycle2 <file>` or `forge ketchup`):
+Return exactly one JSON object (the parent passes it to `forge wfi audit WFI-NNN --cycle2 <file>` or `forge trail-audit`):
 {"auditor_role": "wfi-auditor-b", "verdict": "PASS|NEEDS_REVISION|BLOCKED", "content_sha256": "<hex>",
  "audited_at": "<date-time>", "receipt_ref": "<relative path>", "attention_flags": []}

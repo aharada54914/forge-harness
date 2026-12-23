@@ -37,9 +37,9 @@ flowchart TD
         META["meta/ (OTel/Metrics・Retro・WFI 2サイクル監査・TIA)"]
         DASH["dashboard/ (DADS 7ビューHTML + 認証付ループバック + Sites/Artifacts)"]
         HOSTGEN["hostgen/ (forge.manifest.json + 6ブロック10役割agents から 4ホスト生成・ツール名/パスをコンパイル時刻印)"]
-        OVERDRIVE["overdrive/ (Playbook Router・ExitPredicate評価器・Arena Worktree Bakeoff・Hillclimb凍結ベンチ・stuck_after_ms副作用生存監視・Patch-ID Restack追跡)"]
-        INTERRO["interrogate/ (Run-Proven敵対的パネル・Comment Sicko Anti-Alibi AST/エージェント検査・Planted-Mutation GateCalibration)"]
-        TRAIL["trail/ (changes/CHG-NNN/decisions.tsv 原子追記・数式中和・異系統モデル監査・ketchup)"]
+        OVERDRIVE["overdrive/ (Playbook Router・ExitPredicate評価器・compare Worktree 比較・measure 凍結ベンチ・stuck_after_ms副作用生存監視・Patch-ID Restack追跡)"]
+        INTERRO["interrogate/ (Run-Proven敵対的パネル・comment-auditor Anti-Alibi AST/エージェント検査・Planted-Mutation GateCalibration)"]
+        TRAIL["trail/ (changes/CHG-NNN/decisions.tsv 原子追記・数式中和・異系統モデル監査・trail-audit)"]
     end
 
     subgraph PACKS["Domain Packs"]
@@ -61,14 +61,14 @@ flowchart TD
     PCLD -.->|"Published Language"| PDDD
 ```
 
-- **`overdrive/`（v6.0 自走ドライバ）**: `forge overdrive` / `forge arena` / `forge hillclimb` の実体。状態遷移の判定権は持たず、`ledger/` の `ALLOWED_WORKFLOW_TRANSITIONS` と `pure/` のガード（`ExitPredicate` 形式検査・不可逆境界判定・Attack-the-Premise 2 連敗ガード）を呼ぶだけの Imperative Shell とする。
+- **`overdrive/`（v6.0 自走ドライバ）**: `forge overdrive` / `forge compare` / `forge measure` の実体。状態遷移の判定権は持たず、`ledger/` の `ALLOWED_WORKFLOW_TRANSITIONS` と `pure/` のガード（`ExitPredicate` 形式検査・不可逆境界判定・Attack-the-Premise 2 連敗ガード）を呼ぶだけの Imperative Shell とする。
   - **Playbook Router**: `--playbook <auto|feature|bugfix|refactor|hillclimb|autopilot-stack|autopilot-full|figure-it-out>` を `WorkflowRun` の遷移列へ写像する（`auto` は `forge change --kind` 判定と同一ロジック）。
   - **`ExitPredicate` 評価器**: `exit_predicate.check_commands[]` を `execFile(..., { shell: false })` で実行し、全件 `exit 0`（＋任意 `metric_target`）で完了判定する。壁時計時間のみの述語は `INVALID_DURATION_PREDICATE` で拒否。
-  - **`Arena` Worktree Bakeoff**: `forge worktree create` で 2〜3 本の使い捨て Worktree を作り、同一計測コマンドで比較して `OQ-*` を実測で決着する。敗者 Worktree は `killProcessTree` 後に `forge worktree clean`。
-  - **`Hillclimb`**: 凍結ベンチ（ハッシュ固定・`median of N`・ノイズ幅事前計測）に対し 1 反復 1 変更。改善なしは `git reset --hard <iteration_base_sha>`（自 Worktree 内に限定）で即時破棄する。
+  - **`compare` の Worktree 比較**: `forge worktree create` で 2〜3 本の使い捨て Worktree を作り、同一計測コマンドで比較して `OQ-*` を実測で決着する。敗者 Worktree は `killProcessTree` 後に `forge worktree clean`。
+  - **`measure`**: 凍結ベンチ（ハッシュ固定・`median of N`・ノイズ幅事前計測）に対し 1 反復 1 変更。改善なしは `git reset --hard <iteration_base_sha>`（自 Worktree 内に限定）で即時破棄する。
   - **`stuck_after_ms` 役割別生存監視（Role-Aware Watchdog）**: 書込可能な実装ワーカーは **観測可能な副作用**（`computeWorktreeStateDigest(cwd)` の変化・`.forge/evidence/` 証跡ファイル追加・`decisions.tsv` 行追加）で、`read-only` / `read-and-verify` サブエージェントは JSONL / stdout ストリームのハートビート＋子検証プロセスの CPU / I/O 進捗＋ハード `timeout_ms` で判定する（Worktree 無変更を理由に読取専用レビュアーを停止しない）。`stuck_after_ms` 超過で `STUCK_NO_SIDE_EFFECT` として停止・回収する（詳細は [design/02](./02-host-and-os-compatibility-matrix.md) §2.2）。
   - **`Patch-ID` Restack 追跡**: `patch_identity: { head_sha, base_sha, merge_tree_sha?, patch_id }`（`git patch-id --stable`・`git merge-tree --write-tree`）を記録し、`origin/main` 更新時は §6.1 の統一 3 ケース Restack 表で再検証範囲を決定して CI 無限リベースを防ぐ。
-- **`interrogate/`（v6.0 敵対的検証）**: `forge interrogate` の実体。`adversary-breaker`（`read-and-verify`）が使い捨て Worktree で再現コマンドを実行し、`run_proof` を持たない所見は `DROPPED_UNPROVEN` として破棄・計数のみ。`comment-sicko`（`read-only`）＋ `@ast-grep/napi` 規則で言い訳コメント・未承認抑制を検出。`GateCalibration` は人工ミュータントを植え、ゲートが赤になることを証明できた検査のみを有効ゲートとして数える。
+- **`interrogate/`（v6.0 敵対的検証）**: `forge prove-findings` の実体。`adversary-breaker`（`read-and-verify`）が使い捨て Worktree で再現コマンドを実行し、`run_proof` を持たない所見は `DROPPED_UNPROVEN` として破棄・計数のみ。`comment-auditor`（`read-only`）＋ `@ast-grep/napi` 規則で言い訳コメント・未承認抑制を検出。`GateCalibration` は人工ミュータントを植え、ゲートが赤になることを証明できた検査のみを有効ゲートとして数える。
 - **`trail/`（v6.0 決定証跡）**: `changes/CHG-NNN/decisions.tsv`（列 `ts`, `run_id`, `phase`, `decision`, `why`, `evidence`, `result`）を「一時ファイル → `fsyncSync` → 既存内容＋新行で `renameSync`」の原子追記で更新する（§4 と同一プロトコル）。`=`, `+`, `-`, `@`, `"` で始まるセルは先頭に `'` を付与して表計算／TSV インジェクションを中和し、セル内のタブ・改行は `\t` / `\n` エスケープする。既存行の書換・削除は不可（訂正は superseding 行の追記のみ）。
 
 ### 2.1 Git 管理 vs ローカル隔離ポリシー（並列 PR 競合ゼロ設計）
@@ -77,10 +77,10 @@ flowchart TD
 |---|---|---|---|
 | `domain/domain.yaml`, `system/specs/`, `db/sql-contract.yaml`, `infra/**/cloud-intent.yaml`, `design-system/` | **Committed** | Living System Spec（コア 4 層＋UI スコープ時 `design-system/` の計 5 層現在正本） | マージ時 `baseline_sha256` 一致検査＋不一致時 `forge impact --rebase` |
 | `changes/CHG-NNN/change.yaml`, `changes/CHG-NNN/state.json`, `changes/CHG-NNN/delta-spec.md` | **Committed** | **変更単位の独立レジャー＆差分集約**（`change.yaml` が Hotfix 72h 精算負債の唯一 SSOT） | 変更 ID ごとに独立ディレクトリのため並列 PR / Worktree 競合ゼロ |
-| `changes/CHG-NNN/decisions.tsv` | **既定 Git-Ignored／`autopilot-stack`・`autopilot-full`・`--loop`（Ambitious / Overnight）実行時は Committed** | v6.0 追記専用の判断証跡（`forge ketchup`・異系統モデル `trail_audit`・Dashboard View 6 の入力） | 変更 ID 単位ファイルのため並列非競合。Committed 時は PreToolUse Hook ＋ CI `git diff` で既存行の変更・削除を `CONTROL_PLANE_TAMPERING` として拒否（追記差分のみ許可） |
+| `changes/CHG-NNN/decisions.tsv` | **既定 Git-Ignored／`autopilot-stack`・`autopilot-full`・`--loop`（Ambitious / Overnight）実行時は Committed** | v6.0 追記専用の判断証跡（`forge trail-audit`・異系統モデル `trail_audit`・Dashboard View 6 の入力） | 変更 ID 単位ファイルのため並列非競合。Committed 時は PreToolUse Hook ＋ CI `git diff` で既存行の変更・削除を `CONTROL_PLANE_TAMPERING` として拒否（追記差分のみ許可） |
 | `.forge/approved-test-retirements.json`, `.forge/rejected-decisions.yaml` | **Committed (`CODEOWNERS` 保護)** | 承認済みテスト改廃・却下判断台帳 | 人間レビューのみ更新 |
 | `.forge/hook.node.json`, `.forge/readonly.node.json`, `changes/CHG-NNN/state.lock`, `changes/CHG-NNN/.epochs/`, `.forge/evidence/` | **Git-Ignored** | マシン・Node 版固有の絶対パス入り `--permission` 設定・変更単位ロック・フェンシング用エポックスロット（§4.4）・ローカル証跡 | `forge init` が環境固有パスで生成；ロックも変更単位で分離し並列 Worktree 非競合 |
-| `.forge/worktrees/<CHG-NNN>/<arena\|hillclimb\|interrogate>-<n>/` | **Git-Ignored** | `forge arena` 候補・`forge hillclimb` 反復・`adversary-breaker` 再現用の使い捨て Worktree | 終了・`STUCK_NO_SIDE_EFFECT` 時は `killProcessTree` で孫プロセスまで停止してから `forge worktree clean`（Win32 ファイルロック残存による削除失敗を防止） |
+| `.forge/worktrees/<CHG-NNN>/<arena\|hillclimb\|interrogate>-<n>/` | **Git-Ignored** | `forge compare` 候補・`forge measure` 反復・`adversary-breaker` 再現用の使い捨て Worktree | 終了・`STUCK_NO_SIDE_EFFECT` 時は `killProcessTree` で孫プロセスまで停止してから `forge worktree clean`（Win32 ファイルロック残存による削除失敗を防止） |
 | `$XDG_CACHE_HOME/forge-harness/compile-cache/<os>-<arch>-<node>/`（Win32: `%LOCALAPPDATA%\forge-harness\compile-cache\...`） | **OS ユーザー隔離** | ローカル OS/Arch/Node 版別 Compile Cache | OS・CPU・Node 版ごとにキー分離 |
 | `$XDG_STATE_HOME/forge-harness/<repo-sha256-16>/`（Win32: `%LOCALAPPDATA%\forge-harness\state\<hash>\`） | **OS ユーザー隔離** | Dashboard ループバックスーパーバイザ状態・観測履歴・ChatGPT Sites ビルド作業領域 | リポジトリ単位ハッシュ隔離（複数プロジェクト衝突ゼロ） |
 
@@ -94,8 +94,8 @@ flowchart TD
 | `gate-evaluator-a` / `gate-evaluator-b` | `read-and-verify` | `forge eval --phase gate` | G1〜G5 品質ゲート（Codex は `codex exec --sandbox read-only -c 'approval_policy="never"'` 分離） |
 | `domain-reviewer-a` / `domain-reviewer-b` | `read-only` | `forge domain review` | 戦略／戦術 DDD レビュー（`forge domain lock --overdrive` の前提） |
 | `wfi-auditor-a` / `wfi-auditor-b` | `read-only` | `forge wfi audit`・`trail_audit` | WFI 2 サイクル監査、`b` は `decisions.tsv` 異系統監査も担当 |
-| `adversary-breaker` | `read-and-verify` | `forge interrogate`・`trail_audit` | 使い捨て Worktree での破壊再現（`run_proof` 生成）、異系統モデル優先 |
-| `comment-sicko` | `read-only` | `forge interrogate`・`forge verify` | Anti-Alibi：言い訳コメント・コメントアウト死骸・未承認 `@ts-ignore` / `@ts-expect-error` / `eslint-disable` を静的に直接検出。隠れた欠陥の疑いは `candidate_repro` として出力し、`adversary-breaker` が使い捨て Worktree で実行して `run_proof` 化する |
+| `adversary-breaker` | `read-and-verify` | `forge prove-findings`・`trail_audit` | 使い捨て Worktree での破壊再現（`run_proof` 生成）、異系統モデル優先 |
+| `comment-auditor` | `read-only` | `forge prove-findings`・`forge verify` | Anti-Alibi：言い訳コメント・コメントアウト死骸・未承認 `@ts-ignore` / `@ts-expect-error` / `eslint-disable` を静的に直接検出。隠れた欠陥の疑いは `candidate_repro` として出力し、`adversary-breaker` が使い捨て Worktree で実行して `run_proof` 化する |
 
 ---
 
@@ -189,8 +189,8 @@ sequenceDiagram
     participant U as Human (起動のみ)
     participant P as overdrive/ Router
     participant L as ledger/ (state.json + ALLOWED_WORKFLOW_TRANSITIONS)
-    participant A as Arena / Hillclimb Worktrees
-    participant I as interrogate/ (adversary-breaker + comment-sicko)
+    participant A as compare / measure Worktrees
+    participant I as interrogate/ (adversary-breaker + comment-auditor)
     participant T as trail/ decisions.tsv
 
     participant G as GitHub (PR / Branch Protection)
@@ -198,7 +198,7 @@ sequenceDiagram
     U->>P: forge overdrive "<goal>" --playbook auto
     P->>P: forge doctor --isolation-preflight (HOOK_BYPASS_DETECTED / UNISOLATED_LIVE_CREDENTIALS なら exit 2)
     P->>L: exit_predicate 記録 (壁時計のみなら INVALID_DURATION_PREDICATE)
-    P->>A: OQ-* を forge arena で実測決着 (2〜3 候補)
+    P->>A: OQ-* を forge compare で実測決着 (2〜3 候補)
     A-->>T: 勝者・計測値・敗者破棄を追記
     P->>L: P1-P6 PASS → autonomy_grant 記録 → SPEC_APPROVED (人間待ちなし)
     loop IMPLEMENTING ⇄ SELF_CHECKING / EVALUATING (役割別 stuck_after_ms 監視)
@@ -208,7 +208,7 @@ sequenceDiagram
             P->>T: forge diagnose --attack-premise → premise_checks[] 追記
         end
     end
-    P->>I: forge interrogate (comment-sicko candidate_repro → adversary-breaker run_proof、run_proof なし所見は DROPPED_UNPROVEN)
+    P->>I: forge prove-findings (comment-auditor candidate_repro → adversary-breaker run_proof、run_proof なし所見は DROPPED_UNPROVEN)
     P->>L: G1-G5 PASS + patch_identity 記録
     alt 不可逆 One-Way Door (live apply / 非隔離 DB / 共有ブランチ force-push 等)
         P-->>U: IRREVERSIBLE_BOUNDARY_PAUSE (exit 2)

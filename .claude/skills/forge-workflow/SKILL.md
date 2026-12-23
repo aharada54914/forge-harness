@@ -1,6 +1,6 @@
 ---
 name: forge-workflow
-description: The change loop that forge-mode selects — Day 1 plan, Day 2+ change, Overdrive autonomous runs, arena experiments, run-proven interrogation, hillclimb, ablation, retro/WFI, morning ketchup and the DADS status dashboard. Use when forge-mode routes a request here or an open change needs its next step. New requests start in forge-mode.
+description: The change loop that forge-mode selects — Day 1 plan, Day 2+ change, Overdrive autonomous runs, candidate comparison, run-proven findings, measurement, ablation, retro/WFI, decision trail audits and the DADS status dashboard. Use when forge-mode routes a request here or an open change needs its next step. New requests start in forge-mode.
 license: Apache-2.0
 compatibility: Node.js >= 24.22.3 (recommended >= 26.13.1); hosts claude-code, codex, copilot, antigravity
 metadata:
@@ -21,7 +21,7 @@ Drive every change through the `forge` CLI. Never edit `changes/*/state.json`,
 
 ## 2. Loop contract (Overdrive)
 1. Read `state` and `code` in the JSON result of `forge overdrive`. They name what is missing for the next step.
-2. Ambiguous but measurable choice (`OQ-*`)? Settle it: `forge arena "<question>" --candidates <file.json>`.
+2. Ambiguous but measurable choice (`OQ-*`)? Settle it: `forge compare "<question>" --candidates <file.json>`.
    Unmeasurable spec choice: `forge adr record CHG-NNN ... --provisional ID` and continue (`--irreversible` waits); humans `adr resolve`, you `adr reconcile`; `forge brief CHG-NNN` writes the review guide.
    `--max-review-wip N` returns `BACKPRESSURE` while N changes await review: work the WFI/hardening lane instead.
 3. Implement only in the checkout where the change is open.
@@ -29,8 +29,8 @@ Drive every change through the `forge` CLI. Never edit `changes/*/state.json`,
 5. Two consecutive failures of the same gate return `PREMISE_ATTACK_REQUIRED`:
    run `forge diagnose "<symptom>" --attack-premise --change CHG-NNN --gate <id> --premise "<belief>" --probe "<cmd>"`.
 6. Gate evaluation: launch `gate-evaluator-a`/`b` subagents, then `forge eval --phase gate --change CHG-NNN --author-model MODEL`.
-7. Adversarial panel: launch `adversary-breaker` + `comment-sicko`, then
-   `forge interrogate --findings <candidates.json> --change CHG-NNN`. Only run-proven findings survive.
+7. Adversarial panel: launch `adversary-breaker` + `comment-auditor`, then
+   `forge prove-findings --findings <candidates.json> --change CHG-NNN`. Only run-proven findings survive.
 8. Stop only on `IRREVERSIBLE_BOUNDARY_PAUSE` (merge to shared branch, cloud apply,
    live DB write, unconsented egress) or a falsified-premise dead end. Report and wait.
 
@@ -40,14 +40,14 @@ Drive every change through the `forge` CLI. Never edit `changes/*/state.json`,
 - `forge fuzz [--target all|NAME|FILE] [--runs N] [--save-corpus] [--replay-only]` — mutation/adversarial fuzzing with regression corpus.
 - `forge oracle run|readme|gaps` — model-based behavioral laws, executable README specs, and mutation gap proofs.
 - `forge ui-pbt [--url URL | --dashboard] [--emit-playwright FILE]` — Accessibility-Tree property-based UI exploration and shrinking.
-- `forge hillclimb --metric "<cmd>" [--min-runs 5]`
+- `forge measure --metric "<cmd>" [--min-runs 5]`
 - `forge ablate --target <skill-or-doc> [--check "<cmd>"]`
 - A gate counts only after planted-mutation calibration (every valid mutant KILLED).
 
 ## 4. Day 2+ and recovery
 - `forge unblock CHG-NNN --reverify` re-runs isolation preflight and issues a fresh grant.
 - `forge reconcile CHG-NNN --prepare` stages the Living Spec merge proposal.
-- `forge ketchup --change CHG-NNN` audits `decisions.tsv` against transcript and commits.
+- `forge trail-audit --change CHG-NNN` audits `decisions.tsv` against transcript and commits.
 - `forge retro` drafts WFI proposals from recurring evidence; `forge wfi audit WFI-NNN`.
 - Prose (AGENTS.md, SKILL.md, pitfalls) is never written by agents: human PR only.
 

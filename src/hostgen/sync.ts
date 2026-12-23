@@ -371,7 +371,7 @@ const antigravityAgent = (a: AgentDef, src: string): string => {
 
 // ---------------------------------------------------------------- AGENTS.md
 const SKILL_PURPOSE: Readonly<Record<string, string>> = {
-  'forge-workflow': 'plan, change, overdrive, arena, interrogate, hillclimb, ablate, retro, ketchup, dashboard',
+  'forge-workflow': 'plan, change, overdrive, compare, prove-findings, measure, ablate, retro, trail-audit, dashboard',
   'forge-mode': 'entry: route a request to its workflow and skills',
   'forge-gate': 'turn required behaviour into a failing check and calibrate it with planted mutants',
   'forge-land': 'open or repair a Forge pull request and stop before the merge',
@@ -381,7 +381,7 @@ const SKILL_PURPOSE: Readonly<Record<string, string>> = {
   'forge-verify-go': 'verify Go changes',
   'forge-verify-rust': 'verify Rust changes',
   'forge-verify-scripts': 'verify shell scripts and CI workflows',
-  'forge-domain': 'domain.yaml validation, review, lock, TLA+/Lean statecharts',
+  'forge-domain': 'domain.yaml validation, review, lock, TLA+/Lean model checks',
   'forge-sql': 'SQL contract, destructive DDL rules, planted mutants, handoff',
   'forge-cloud-azure': 'Bicep/AVM, cloud receipts, OIDC 4-job workflow',
   'forge-cloud-aws': 'CDK, ChangeSet-only apply, OIDC 4-job workflow',
@@ -731,6 +731,19 @@ const saveState = (target: string, key: string, plan: Plan): void => {
   atomicWrite(out, json(state));
 };
 
+/**
+ * Generated agents of a renamed or removed role. A fresh clone has no sync state that lists them.
+ * The name must match the recorded source, because a user may copy a generated agent and adapt it.
+ */
+const retiredAgents = (root: string, dir: string, current: ReadonlyMap<string, string>): string[] => {
+  const abs = targetFile(root, dir);
+  return !existsSync(abs) ? [] : readdirSync(abs, { withFileTypes: true }).filter(entry => {
+    const role = /^([a-z][a-z0-9-]*)(?:\.agent)?\.(?:md|toml)$/.exec(entry.name)?.[1];
+    return role && entry.isFile() && !current.has(dir + '/' + entry.name) &&
+      readFileSync(join(abs, entry.name), 'utf8').includes(`${GENERATED_NOTE} Source: agents/${role}.agent.yaml`);
+  }).map(entry => dir + '/' + entry.name);
+};
+
 // ---------------------------------------------------------------- public API
 export const syncHostAdapters = (targetRepoRoot: string, harnessRoot: string, opts: SyncOptions = {}): SyncResult => {
   const target = realRoot(targetRepoRoot);
@@ -772,6 +785,16 @@ export const syncHostAdapters = (targetRepoRoot: string, harnessRoot: string, op
       drifted.push(rel + ' (stale)');
       if (sha(before) !== old.sha256) errors.push(rel + ': STALE_FILE_MODIFIED');
       changes.set(rel, { before, after: null });
+    }
+    for (const dir of ['.claude/agents', '.codex/agents', '.github/agents', '.agents/agents']) {
+      opts.watchInput?.(join(target, dir));
+      for (const rel of retiredAgents(target, dir, plan.files)) {
+        if (prior?.outputs[rel]) continue;
+        opts.watchInput?.(join(target, rel));
+        drifted.push(rel + ' (stale)');
+        if (!opts.force && !opts.checkOnly) errors.push(rel + ': UNMANAGED_FILE_CONFLICT');
+        changes.set(rel, { before: readIfExists(targetFile(target, rel)), after: null });
+      }
     }
     if (!opts.checkOnly && !errors.length) {
       ensurePeerCredentialBinaries();
@@ -918,6 +941,8 @@ export const installPluginToHosts = (harnessRoot: string, hosts: string[], dryRu
             rmSync(join(dir, entry.name));
         }
       }
+      for (const dir of ['agents', '.codex/agents', '.github/agents'])
+        for (const rel of retiredAgents(pluginDir, dir, bundle)) rmSync(join(pluginDir, rel));
     }
     writeTree(pluginDir, bundle);
     writeTree(stageRoot, marketplaceFiles(host, m.version));

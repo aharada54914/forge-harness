@@ -4,7 +4,7 @@
 - **所属コンテキスト**: Workflow & Evaluation Context（UI 設計・視覚検証・実行時検証レーン）＋ Presentation & Observation Surface（Read-Only ダッシュボード）
 - **関連スキーマ**: [status-dashboard.schema.json](../schemas/status-dashboard.schema.json), [workflow-ledger.schema.json](../schemas/workflow-ledger.schema.json), [diagnostic-result.schema.json](../schemas/diagnostic-result.schema.json)
 - **依存**: [01-core-kernel.md](./01-core-kernel.md), [02-pack-ddd.md](./02-pack-ddd.md), [05-security-and-governance.md](./05-security-and-governance.md), [06-host-adapters-and-packaging.md](./06-host-adapters-and-packaging.md), [07-verification-and-acceptance.md](./07-verification-and-acceptance.md), [10-day2-evolution-amendment-and-bugfix.md](./10-day2-evolution-amendment-and-bugfix.md), [design/03](../design/03-vendor-cloud-toolkit-and-ui-dashboard-design.md)
-- **v6.0 要点**: `Overdrive Mode` Zero-Pause UI ループ（`OQ-*` を `forge arena` 実測で決着）・プロジェクトローカル `verify-<app>` Feature Map（`.mutations` 感度証明）・ステートフル UI 性質ベースファジング・View 6 への `decisions.tsv` / `trail_audit` / `forge ketchup` / `forge statechart` 統合。対応不変条件: INV-23・INV-24（UI／ダッシュボード）、INV-26・INV-27・INV-28（自走・感度証明・判断証跡監査）。**全表示は [status-dashboard.schema.json](../schemas/status-dashboard.schema.json) に定義されたフィールドのみから描画する**（v6.0 で同スキーマに追加された `items[].autonomy_grant_active`・`items[].trail_audit_status`・`items[].run_id`・拡張 `data.trail_audit` を含む。スキーマ外の値をダッシュボード側で推測・合成しない）。
+- **v6.0 要点**: `Overdrive Mode` Zero-Pause UI ループ（`OQ-*` を `forge compare` 実測で決着）・プロジェクトローカル `verify-<app>` Feature Map（`.mutations` 感度証明）・ステートフル UI 性質ベースファジング・View 6 への `decisions.tsv` / `trail_audit` / `forge trail-audit` / `forge domain model-check` 統合。対応不変条件: INV-23・INV-24（UI／ダッシュボード）、INV-26・INV-27・INV-28（自走・感度証明・判断証跡監査）。**全表示は [status-dashboard.schema.json](../schemas/status-dashboard.schema.json) に定義されたフィールドのみから描画する**（v6.0 で同スキーマに追加された `items[].autonomy_grant_active`・`items[].trail_audit_status`・`items[].run_id`・拡張 `data.trail_audit` を含む。スキーマ外の値をダッシュボード側で推測・合成しない）。
 
 ---
 
@@ -17,7 +17,7 @@ flowchart TD
     DDD["1. DDD: domain.yaml (ユーザーフロー・画面一覧・用語)"]
     DS["2. Design Token Contract (design-system/: W3C DTCG + 公式DADSプリセット可)"]
     MOCK["3. 使い捨てHTMLモックアップ (4状態 + レスポンシブ + Egress Consent)"]
-    ARENA["3a. forge arena (overdrive: 2〜3 試作で OQ-* を実測決着)"]
+    ARENA["3a. forge compare (overdrive: 2〜3 試作で OQ-* を実測決着)"]
     SPEC["4. Living UI Spec (AC-* + キーボード/WAI-ARIA/WCAG 2.2 AA基準)"]
     APP["5. Component Implementation (Worktree + トークン参照強制・生カラーコード禁止)"]
     VIS["6. 4-State Visual Verify (Playwright + @axe-core/playwright・最大5回)"]
@@ -49,11 +49,11 @@ flowchart TD
 
 ### A.4 `Overdrive Mode` Zero-Pause UI ループ（v6.0 — INV-26 `MUST`）
 
-`execution_mode: "overdrive"`（既定）では、UI 設計の曖昧な選択（`OQ-*`）を人間の承認待ちで止めず、`forge arena` の実測で決着させたうえで **Design Token Contract → Component Implementation → 4-State Visual Verify → Runtime Feature Map → Stateful UI PBT Fuzzing** を無停止で駆動する（カーネル側契約は [01](./01-core-kernel.md) §3.2）。
+`execution_mode: "overdrive"`（既定）では、UI 設計の曖昧な選択（`OQ-*`）を人間の承認待ちで止めず、`forge compare` の実測で決着させたうえで **Design Token Contract → Component Implementation → 4-State Visual Verify → Runtime Feature Map → Stateful UI PBT Fuzzing** を無停止で駆動する（カーネル側契約は [01](./01-core-kernel.md) §3.2）。
 
 | 論点 | `overdrive`（既定） | `governed`（opt-in） |
 |---|---|---|
-| 測定で決着可能な UI `OQ-*`（レイアウト密度・ナビゲーション構造・コンポーネント選択・空状態表現 等） | `forge arena "<OQ-NNN>" --candidates <2..3>` が使い捨て Worktree に 2〜3 本のライブ試作を並列生成し、各候補へ A.3 の 4-State Visual Verify・A.6 のファジングを同一条件で実行して勝者を決定 | 人間が選択（`arena` 結果は参考証跡として添付可） |
+| 測定で決着可能な UI `OQ-*`（レイアウト密度・ナビゲーション構造・コンポーネント選択・空状態表現 等） | `forge compare "<OQ-NNN>" --candidates <2..3>` が使い捨て Worktree に 2〜3 本のライブ試作を並列生成し、各候補へ A.3 の 4-State Visual Verify・A.6 のファジングを同一条件で実行して勝者を決定 | 人間が選択（`arena` 結果は参考証跡として添付可） |
 | 勝者決定規則 | ①適格条件: axe `serious` / `critical` 0 件・トークン違反 0 件・UI 不変条件違反 0 件・該当 `AC-*` 全充足。②適格候補間のタイブレーク: axe `moderate` 件数 → 4 状態 × 2 ビューポートでの水平オーバーフロー余裕 → 差分行数の少なさの順。判定は決定論で、モデルの好みを入れない | 同左の指標を表示し人間が判断 |
 | 記録 | 勝者・敗者の証跡パス・判定指標を `decisions.tsv`（`phase=SCOPING`）へ原子追記し、ダッシュボード View 7 では当該 `decision_id` を `status: "local-draft-selected"` として表示 | 人間回答まで `status: "open"` |
 | 全候補が不適格 | 同一 `gate_id`（`ui-arena`）の失敗として計上し、2 連敗で `PREMISE_ATTACK_REQUIRED`（[01](./01-core-kernel.md) §3.3） | 人間へ差戻し |
@@ -135,8 +135,8 @@ UI を持つ導入先アプリには、`forge-workflow` が対象アプリごと
 | **3** | **タイムライン＆バーンダウン（`timeline`）** | `features[].progress_pct`、Hotfix 72 時間精算カウントダウン（`items[].reconciliation_due_at`：正本 `change.yaml` から投影）、`wfi_summary`（`draft` / `human_pending` / `human_blocked` / `approved` / `applied` / `verified` / `rejected` の排他 7 区分）進捗 |
 | **4** | **フィーチャー／ドメイン俯瞰（`features`）** | Bounded Context 別（`context_id`）・Feature 別集計（`display_name`・`phase`・`warnings`；`dashboard-labels.json` 日本語表示名対応；不正 JSON は `LABEL_FILE_INVALID` エラー明示） |
 | **5** | **品質ゲート＆ドリフト証跡（`quality`）** | `quality_summary.mechanical_pass_rate` と `independent_verdict_pass_rate` の分離表示、4 層ドリフト（`drift_layers.{spec,domain,sql,cloud}` の `clean` / `drifted` / `not-run`）、`evidence_digests`（SQL/Cloud・`statechart/*`・`ketchup/*` 証跡ハッシュ）、`hotfix_reconciliation_overdue` |
-| **6** | **Observations & Decision Trail（`observations`）— 観測履歴・`decisions.tsv`・Cross-Vendor Morning Audit** | ステータス変化履歴・通知一覧・連続観測滞在時間（`items[].observed_dwell_seconds`、`observations` 最大 200 件・30 日保持；観測欠損でリセット、エラー時は凍結；既読はブラウザローカルのみ）に加え、B.5 の `decisions.tsv` 判断証跡・`trail_audit`・`forge ketchup` 要約・`forge statechart` 状態図 |
-| **7** | **仕様の相談（`spec-decisions`）** | 未決事項（`spec_decisions[]` の `decision_id`・`question`・`options`）・Concept Test 境界論点の比較閲覧（`status` は `open` / `local-draft-selected` のみ — `overdrive` で `forge arena` が決着させた論点は `local-draft-selected`。ワークフロー承認や状態書換を一切行わない） |
+| **6** | **Observations & Decision Trail（`observations`）— 観測履歴・`decisions.tsv`・Cross-Vendor Morning Audit** | ステータス変化履歴・通知一覧・連続観測滞在時間（`items[].observed_dwell_seconds`、`observations` 最大 200 件・30 日保持；観測欠損でリセット、エラー時は凍結；既読はブラウザローカルのみ）に加え、B.5 の `decisions.tsv` 判断証跡・`trail_audit`・`forge trail-audit` 要約・`forge domain model-check` 状態図 |
+| **7** | **仕様の相談（`spec-decisions`）** | 未決事項（`spec_decisions[]` の `decision_id`・`question`・`options`）・Concept Test 境界論点の比較閲覧（`status` は `open` / `local-draft-selected` のみ — `overdrive` で `forge compare` が決着させた論点は `local-draft-selected`。ワークフロー承認や状態書換を一切行わない） |
 
 ### B.3 鮮度・障害可視化と Read-Only 絶対不変条件（`MUST`）
 - **4 つの独立タイムスタンプ表示**: `freshness.checked_at`・`changed_at`・`last_success_at`・`attempted_at` をヘッダへ常時表示する。
@@ -179,7 +179,7 @@ UI を持つ導入先アプリには、`forge-workflow` が対象アプリごと
   - スキーマ上 `autonomy_grant_active: true` は `execution_mode: "overdrive"` のときのみ有効であり、`governed` の item に `true` が来た場合はスナップショット不正として `error` 表示する。
 - **現在の `run_id` の投影**: 各 workflow item はコレクタが当該 `changes/CHG-NNN/state.json.run_id`（現在アクティブな実行）を `items[].run_id` へそのまま投影し（`execution_mode: "overdrive"` の item ではスキーマ上 `run_id` 必須・非 `null`）、View 6 は **`data.trail_audit.audited_run_ids.includes(item.run_id)`** でのみ監査済みと判定する（`CHG-NNN` 一致では判定しない）。同一 `CHG-NNN` が再実行されて `run_id` が変わると、`item.run_id` は旧 `audited_run_ids[]` に含まれなくなるため **直ちに `UNAUDITED`（「監査未実施」）表示へ戻り**、再監査で新 `run_id` が `audited_run_ids[]` に入るまで解除しない（判定規約は §B.5「実行単位の監査状態」）。
 
-### B.5 View 6「Observations & Decision Trail」— `decisions.tsv`・`trail_audit`・`forge ketchup`・`forge statechart`（v6.0 — INV-28 `MUST`）
+### B.5 View 6「Observations & Decision Trail」— `decisions.tsv`・`trail_audit`・`forge trail-audit`・`forge domain model-check`（v6.0 — INV-28 `MUST`）
 
 無人の `Overdrive Mode` 実行（`forge overdrive --loop` 等）の翌朝確認を View 6 の 1 画面で完結させる（描画規約の正本は [design/03](../design/03-vendor-cloud-toolkit-and-ui-dashboard-design.md) §3.4）。
 
@@ -187,12 +187,12 @@ UI を持つ導入先アプリには、`forge-workflow` が対象アプリごと
 
 | 表示要素 | スナップショット上の供給元 | 描画規約 |
 |---|---|---|
-| `decisions.tsv` 判断証跡 | `changes/CHG-NNN/decisions.tsv`（列 `ts`, `run_id`, `phase`, `decision`, `why`, `evidence`, `result`）をコレクタが `data.observations[]` へ投影：`timestamp` ← `ts`、`item_id` ← `CHG-NNN`、`event` ← `DECISION:<phase>`、`detail` ← `decision` / `result` / `evidence` の連結（`maxLength: 512` で切詰め） | 数式中和用の先頭 `'` を除去せず `textContent` で生文字列描画。上限は既存 Observations と同一（最大 200 件・30 日）、それ以上は `forge ketchup` へ誘導 |
+| `decisions.tsv` 判断証跡 | `changes/CHG-NNN/decisions.tsv`（列 `ts`, `run_id`, `phase`, `decision`, `why`, `evidence`, `result`）をコレクタが `data.observations[]` へ投影：`timestamp` ← `ts`、`item_id` ← `CHG-NNN`、`event` ← `DECISION:<phase>`、`detail` ← `decision` / `result` / `evidence` の連結（`maxLength: 512` で切詰め） | 数式中和用の先頭 `'` を除去せず `textContent` で生文字列描画。上限は既存 Observations と同一（最大 200 件・30 日）、それ以上は `forge trail-audit` へ誘導 |
 | Cross-Vendor Morning Audit | `data.trail_audit` の `reviewed_by_model` / `verified_rows` / `attention_flags[]` / `audit_status` / `audited_run_ids[]` / `decisions_tsv_sha256` / `transcript_sha256` / `audited_at` | 監査モデル名・照合済み行数・監査時刻・監査対象 `run_id` 一覧を表示。`attention_flags[]` が 1 件以上、または `audit_status` が `GAP_DETECTED` / `DEGRADED_SINGLE_VENDOR` の場合は View 6 最上部へピン留めアラート帯（`--dads-error-bg` `#fdeeee` 背景＋`--dads-error` `#ec0000` 左枠線・アイコン＋本文 `--dads-ink-primary` `#333333`）で全件表示（先頭が `CHG-NNN:` のフラグは該当カードへリンク）。現在の `decisions.tsv` の SHA-256 が `decisions_tsv_sha256` と一致しない場合は `GAP_DETECTED` として扱う |
 | 実行単位の監査状態 | `items[].trail_audit_status`（任意、`"VERIFIED"` / `"DEGRADED_SINGLE_VENDOR"` / `"UNAUDITED"` / `"GAP_DETECTED"`）と、`items[].run_id`（`state.json.run_id` の投影）の `data.trail_audit.audited_run_ids[]` への包含 | **未監査の検出**: `execution_mode: "overdrive"` の item で、`trail_audit_status` が `UNAUDITED`、または `!data.trail_audit.audited_run_ids.includes(item.run_id)`（同一 `CHG-NNN` の再実行で `run_id` が変わった場合を含む — `trail_audit_status: "VERIFIED"` が残っていても `audited_run_ids` 不包含を優先して `UNAUDITED` 扱い）、または `data.trail_audit` 自体が欠落 → `--dads-warn-border` `#927200` 左帯＋`--dads-warn-bg` `#fbf5e0` 背景で「監査未実施」と表示。`verified_rows` を `0` や「問題なし」と誤表示せず `N/A` 表記。`GAP_DETECTED` / `DEGRADED_SINGLE_VENDOR` はカード上でも上記アラート帯と同配色で表示 |
-| 同系統監査（単一ベンダー縮退） | `allowSingleVendorFallback: true` で実装者と監査者のモデル系統が一致した場合、コレクタ（`forge ketchup`）が `attention_flags[]` に `SAME_FAMILY_AUDIT: ...` を追加し `audit_status` / `trail_audit_status` を `DEGRADED_SINGLE_VENDOR` とする | ピン留めアラート帯で表示し、「`autopilot-full` 自動マージ不可（人間マージ待ち）」を併記（ダッシュボード側で系統を推測しない） |
-| `forge ketchup` 要約 | HTML 生成時（`forge dashboard html` / `GET /`）に `.forge/evidence/` の最新ブリーフを埋込み、SHA-256 を `quality_summary.evidence_digests["ketchup/latest"]` と照合 | Markdown を HTML 変換せず `textContent` のプレーンテキストで表示。ハッシュ不一致・欠落時は非表示にして理由を明示 |
-| `forge statechart` 状態図 | `forge statechart` が生成した平易な Mermaid 状態図（TLA+ / Lean 4 由来）。SHA-256 を `evidence_digests["statechart/<spec-name>"]` と照合 | ①状態・遷移の平易な一覧を `textContent` で常時表示（支援技術向け正本）。②事前レンダリング済み SVG が証跡に存在しハッシュ一致する場合のみ `<img src="data:image/svg+xml;base64,...">` で埋込み（CSP `img-src 'self' data:` の範囲内；ダッシュボード内で Mermaid ランタイムを実行しない）。③`--mutations` 感度証明が未了の状態図には「未較正」ラベルを併記 |
+| 同系統監査（単一ベンダー縮退） | `allowSingleVendorFallback: true` で実装者と監査者のモデル系統が一致した場合、コレクタ（`forge trail-audit`）が `attention_flags[]` に `SAME_FAMILY_AUDIT: ...` を追加し `audit_status` / `trail_audit_status` を `DEGRADED_SINGLE_VENDOR` とする | ピン留めアラート帯で表示し、「`autopilot-full` 自動マージ不可（人間マージ待ち）」を併記（ダッシュボード側で系統を推測しない） |
+| `forge trail-audit` 要約 | HTML 生成時（`forge dashboard html` / `GET /`）に `.forge/evidence/` の最新ブリーフを埋込み、SHA-256 を `quality_summary.evidence_digests["ketchup/latest"]` と照合 | Markdown を HTML 変換せず `textContent` のプレーンテキストで表示。ハッシュ不一致・欠落時は非表示にして理由を明示 |
+| `forge domain model-check` 状態図 | `forge domain model-check` が生成した平易な Mermaid 状態図（TLA+ / Lean 4 由来）。SHA-256 を `evidence_digests["statechart/<spec-name>"]` と照合 | ①状態・遷移の平易な一覧を `textContent` で常時表示（支援技術向け正本）。②事前レンダリング済み SVG が証跡に存在しハッシュ一致する場合のみ `<img src="data:image/svg+xml;base64,...">` で埋込み（CSP `img-src 'self' data:` の範囲内；ダッシュボード内で Mermaid ランタイムを実行しない）。③`--mutations` 感度証明が未了の状態図には「未較正」ラベルを併記 |
 
 - **親ホスト別**: Claude Artifacts / ChatGPT Sites / Antigravity Side Panel・Artifacts / `$GITHUB_STEP_SUMMARY`（`< 1 MiB` GFM）は同一の `forge-dashboard/v1` スナップショットから描画する。GitHub Step Summary では状態図を GFM の ` ```mermaid ` フェンスとして出力する（描画されない環境でもソースが可読）。`decisions.tsv` の生ファイルや絶対パスを外部公開面に埋め込まず、`evidence` 列はリポジトリ相対パスのみとする。
 

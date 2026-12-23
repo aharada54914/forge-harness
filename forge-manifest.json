@@ -44,7 +44,7 @@
     { "role": "wfi-auditor-a", "source": "agents/wfi-auditor-a.agent.yaml", "access": "read-only", "isolatedContext": true },
     { "role": "wfi-auditor-b", "source": "agents/wfi-auditor-b.agent.yaml", "access": "read-only", "isolatedContext": true },
     { "role": "adversary-breaker", "source": "agents/adversary-breaker.agent.yaml", "access": "read-and-verify", "isolatedContext": true },
-    { "role": "comment-sicko", "source": "agents/comment-sicko.agent.yaml", "access": "read-only", "isolatedContext": true }
+    { "role": "comment-auditor", "source": "agents/comment-auditor.agent.yaml", "access": "read-only", "isolatedContext": true }
   ],
   "hooks": {
     "preToolEntry": "src/security/hook-guard.ts",

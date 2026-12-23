@@ -15,7 +15,7 @@ Self-Improvement (Meta-Harness) Context は、**「ハーネス自身と導入�
 ### 1.1 コンテキスト分離原則（`MUST`）
 - **実行パスからの非結合**: 実行系コンテキスト（Workflow / Evaluation / DDD / SQL / Cloud）が発行する **Read-Only のテレメトリイベントと確定証跡のみ** を購読する。Meta-Harness 側からプロダクトコード・タスク承認・`forge eval --phase gate` 判定を直接書き換えてはならない（`MUST NOT`）。また、`.forge/factory-metrics.jsonl`・`.forge/drift-events.jsonl`・`.forge/rejected-decisions.yaml` および `docs/workflow-improvements/WFI-*.yaml` は PreToolUse Hook でエージェント直接編集を物理禁止する（カーネル追記または人間承認 PR のみ）。
 - **事実検知（Computational）と改善起案（Inferential）の分離**: 指標集計・再発回数算出・ドリフト検出は 100% 決定論スクリプトで行い、改善案（WFI）の起案と独立監査のみ LLM が担う。
-- **判断証跡の購読（v6.0）**: `changes/CHG-*/decisions.tsv` と `trail_audit.attention_flags[]`、`premise_checks[]`（`falsified: true` の前提誤り）、`forge interrogate` の `run_proof` 付き所見を Read-Only で購読し、再発パターン検知の入力にする（`decisions.tsv` は追記専用のため Meta-Harness からも書換不可）。
+- **判断証跡の購読（v6.0）**: `changes/CHG-*/decisions.tsv` と `trail_audit.attention_flags[]`、`premise_checks[]`（`falsified: true` の前提誤り）、`forge prove-findings` の `run_proof` 付き所見を Read-Only で購読し、再発パターン検知の入力にする（`decisions.tsv` は追記専用のため Meta-Harness からも書換不可）。
 
 ---
 
@@ -59,12 +59,12 @@ Self-Improvement (Meta-Harness) Context は、**「ハーネス自身と導入�
 
 | Level | 手段 | 具体例 | WFI 対応 | 必須証明 |
 |---|---|---|---|---|
-| **1. アーキテクチャ／単一所有者** | 誤用が構造上書けなくなるよう所有権・境界を変える（責務を 1 モジュールへ集約、ディレクトリトポロジー境界、危険 API の非公開化） | 2 箇所で独自実装されていた日付正規化を 1 モジュールへ集約し他を削除 | WFI ではなく `forge change --kind refactor` として実施（境界を固定する規則が要る場合のみ Level 2 の WFI を併設） | 通常の Gate G1〜G5 ＋ `forge interrogate` |
+| **1. アーキテクチャ／単一所有者** | 誤用が構造上書けなくなるよう所有権・境界を変える（責務を 1 モジュールへ集約、ディレクトリトポロジー境界、危険 API の非公開化） | 2 箇所で独自実装されていた日付正規化を 1 モジュールへ集約し他を削除 | WFI ではなく `forge change --kind refactor` として実施（境界を固定する規則が要る場合のみ Level 2 の WFI を併設） | 通常の Gate G1〜G5 ＋ `forge prove-findings` |
 | **2. 型システム＆自己教示 AST / OPA Lint** | ブランド型・判別共用体・`@ast-grep` 規則・OPA ポリシーで違反をコンパイル／検査時に止める。**エラーメッセージに置換先 API 名を必ず記載**（例: `USE_PARSE_TENANT_ID: 生 string ではなく parseTenantId() を使う`） | 生 `string` のテナント ID 受け渡しを型と Lint で禁止 | `deterministic-rule`（`tier-1-deterministic`） | `mutation_proof_sha256`（違反コードを植えた状態で規則が赤になる証明） |
 | **3. 振る舞いテスト** | 型で表現できない振る舞いを回帰テストで固定 | 境界日付での集計誤りを再現するテスト | `regression-test`（`tier-1-deterministic`） | `mutation_proof_sha256`（修正前コード／人工ミュータントで赤、修正後で緑） |
 | **4. 人間が書く判断メモ（最後の手段）** | 機械化できない設計判断のみ、人間が `pitfalls/` に 1 エントリ記述 | 「この外部 API はレート制限が文書と異なる」 | `pitfall-catalog`（`tier-2-pitfall`） | 人間 PR（AI は必要性の提案のみ、本文を書かない） |
 
-- `forge diagnose` と `forge interrogate` の `remediation` も同じ順序で修正案を提示する（Level 1 から検討）。
+- `forge diagnose` と `forge prove-findings` の `remediation` も同じ順序で修正案を提示する（Level 1 から検討）。
 - `@ts-ignore` / `eslint-disable` 等による抑制は Level のいずれにも該当しない「言い訳」として扱い、Anti-Alibi 規則で拒否する（[05](./05-security-and-governance.md) §6）。
 
 ### 3.3 AI Prose Write-Ban（`/no-prose` — 理解負債ゼロ — v6.0 `MUST`）

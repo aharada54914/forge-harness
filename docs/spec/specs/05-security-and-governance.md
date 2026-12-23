@@ -60,7 +60,7 @@
 - **v6.0 追加検査（`overdrive` / `governed` 共通）**:
   - **`decisions.tsv` 追記専用検査**: Committed な `changes/CHG-*/decisions.tsv` は、`<base_sha>` 時点の内容が新内容のバイト完全一致プレフィックスであることを検証し、違反は `CONTROL_PLANE_TAMPERING`（`BLOCKED`）。追加行の全セルについて数式中和（`=`, `+`, `-`, `@`, `"` 先頭への `'` 付与）済みであることも検査する。
   - **Anti-Alibi 差分検査**: 追加行に未承認の `@ts-ignore` / `@ts-expect-error` / `eslint-disable*` / 言い訳コメント／コメントアウト死骸が含まれれば `blocking: true`（§6）。
-  - **ベンチ・判定器の凍結**: `forge hillclimb` の凍結ベンチと `exit_predicate.check_commands[]` が参照する判定スクリプトの変更は、対象変更の宣言スコープ外なら Anti-Tampering（`BLOCKED`）。
+  - **ベンチ・判定器の凍結**: `forge measure` の凍結ベンチと `exit_predicate.check_commands[]` が参照する判定スクリプトの変更は、対象変更の宣言スコープ外なら Anti-Tampering（`BLOCKED`）。
 
 ### Layer 3: 非信頼データ隔離・2 層 SAST・Slopsquatting 防御（`MUST`）
 - **責務範囲（過大主張の禁止）**: Layer 3 は子プロセスへの資格情報継承と非信頼入力・依存パッケージを制御する層であり、Cloud IAM・CI と同様に単独ではローカルのライブ DB 接続や Egress を物理遮断しない。ライブ書込資格情報そのものの不在は §2.0 Pre-Flight 検査 2 で、ネットワーク到達性はコンテナ `--internal`／OS サンドボックスで担保する。
@@ -101,7 +101,7 @@
 - ブランチ・Worktree の作成と破棄、コード・テスト・`domain/domain.yaml`（`forge domain lock --overdrive` 経由）・Living Spec 案の編集
 - `forge sql verify`（Docker `--internal` 隔離コンテナ）、`forge cloud validate`（ローカル synth・PSRule・`cdk-nag`・OPA）、Read-Only IAM/RBAC での照合
 - PR の作成・更新、自 PR ブランチの `--force-with-lease` 更新、フィーチャースタックへのマージ、`autopilot-full` でのブランチ保護規則＋検証群 PASS 条件付き自動マージ
-- `forge arena` / `forge hillclimb` / `forge interrogate` の使い捨て Worktree 内の任意実験
+- `forge compare` / `forge measure` / `forge prove-findings` の使い捨て Worktree 内の任意実験
 
 ### 5.2 物理不可逆境界：`overdrive` でも常時停止（Hard Physical Guard）
 
@@ -128,7 +128,7 @@
 
 エージェントは失敗を「言い訳コメント」や抑制ディレクティブで隠し、根本原因を直さずにゲートを通そうとする。これを決定論＋推論の 2 層で遮断する。
 
-| 対象 | 検出（決定論: `@ast-grep/napi` 規則 / 推論: `comment-sicko`） | 診断コード | 許可経路 |
+| 対象 | 検出（決定論: `@ast-grep/napi` 規則 / 推論: `comment-auditor`） | 診断コード | 許可経路 |
 |---|---|---|---|
 | 型検査抑制 | `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`、`as any` / `as unknown as` 二重キャスト | `ALIBI_SUPPRESSION` | 理由・期限・追跡 ID 付きで `CODEOWNERS` 保護の抑制許可リストに人間 PR 登録したもののみ |
 | Lint 抑制 | `eslint-disable` / `eslint-disable-next-line` / `eslint-disable-line`、`biome-ignore`、`# noqa`、`# type: ignore` | `ALIBI_SUPPRESSION` | 同上 |

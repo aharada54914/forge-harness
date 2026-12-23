@@ -80,7 +80,7 @@ Forge Harness v6.0 は、`sdd-forge` の仕様駆動の規律と、`pstack` の�
 | ホストごとのツール名 | ホスト別に個別設定 | 対応表または生成時置換 | 設定ファイルの生成時に書き込むため、実行時の変換は不要 |
 | OS 隔離 | 本番 CLI のフックを起動 | 各ホストの実行環境に依存 | macOS Seatbelt / Linux `bwrap` / Windows 11 ProcessContainer。入れ子の子プロセスも親の制限を継承 |
 | 状態の正本 | 仕様・タスク単位の成果物 | プレイブックごとの記録 | `linkSync` で確定したエポック記録と 1 つ前の記録ハッシュの連鎖 |
-| 言い訳コメント・未承認の抑制 | 品質監査で検出 | `comment-sicko` レビュー | JS/TS・Python・Go・Rust・PowerShell・SQL の字句検査＋基点 `CODEOWNERS` に紐付く署名付き免除 |
+| 言い訳コメント・未承認の抑制 | 品質監査で検出 | `comment-auditor` レビュー | JS/TS・Python・Go・Rust・PowerShell・SQL の字句検査＋基点 `CODEOWNERS` に紐付く署名付き免除 |
 | レビューの独立性 | 実装とゲートの役割分離 | 別セッション・複数モデル | `anthropic` / `google` / `openai` の系統を判別し、実装担当との独立性を機械判定 |
 | 検証の厚み | 受入基準に沿ったテスト | 変異テストや形式検証スキル | カーネルの TLA+ 8 モデル、縮小付きプロパティテスト 68 件 |
 
@@ -95,7 +95,7 @@ Forge Harness v6.0 は、この 2 つの問題を次のループで解決しま�
 ```mermaid
 flowchart TD
     yaml["domain/domain.yaml (業務状態の正本)"]
-    sc["forge domain statechart (AG EF Terminal 到達性検証)"]
+    sc["forge domain model-check (AG EF Terminal 到達性検証)"]
     cg["forge domain codegen (純粋 Reducer と判別共用体を生成)"]
     ab["forge domain audit-boundary (I/O 混入と未定義遷移を AST 検出)"]
     adr["assumptions.yaml (Mini-ADR で仮決定し自律継続)"]
@@ -106,7 +106,7 @@ flowchart TD
     ab --> adr --> wip --> brief
 ```
 
-まず `domain/domain.yaml` に業務の状態と遷移を書き、`forge domain statechart` で `AG EF Terminal` を検査します。途中離脱を含むどの到達可能状態からでも、少なくとも 1 つの終了状態へ進む経路が残っているかを調べます。終了状態に進めない行き止まりを検出できますが、無限ループに入らないことまでは保証しません。次に `forge domain codegen` で副作用のない純粋関数（Reducer）を生成し、`forge domain audit-boundary` が TypeScript の構文木（AST）を走査して、純粋領域への DB・HTTP 呼び出しの混入や、定義ファイルにない勝手な状態変更を弾きます。
+まず `domain/domain.yaml` に業務の状態と遷移を書き、`forge domain model-check` で `AG EF Terminal` を検査します。途中離脱を含むどの到達可能状態からでも、少なくとも 1 つの終了状態へ進む経路が残っているかを調べます。終了状態に進めない行き止まりを検出できますが、無限ループに入らないことまでは保証しません。次に `forge domain codegen` で副作用のない純粋関数（Reducer）を生成し、`forge domain audit-boundary` が TypeScript の構文木（AST）を走査して、純粋領域への DB・HTTP 呼び出しの混入や、定義ファイルにない勝手な状態変更を弾きます。
 
 仕様に曖昧な点が見つかっても、取り返しがつく判断なら `assumptions.yaml`（Mini-ADR）に仮決定と代替案を記録して実装を止めずに進め、取り返しがつかない判断（データ削除や課金仕様など）だけを人間へ止めます。また、`forge-manifest.json` の `execution.maxReviewWip` で未レビューの PR 数を制限してレビュー待ちの渋滞を防ぎ、最後に `forge brief` が変更の意図・影響範囲・仮決定一覧を 1 ページにまとめた PR ガイドを出力します。
 
@@ -157,16 +157,16 @@ forge status --json
 
 パイロット検証では、「単価だけを足す案」と「単価に数量を掛ける案」を同じテストで比較し、修正案 `extend-line-price` を採用しました。自分のプロジェクトで同じ流れを回す手順は次のとおりです。`candidates.json` と `findings.json` の書式は [実験コマンド](docs/reference.md#experiments) にあります。
 
-まず仕様レビューを通してから、候補の比較（`arena`）とバグ再現の確認（`interrogate`）を実行します。下の例は Gemini が実装担当、ログイン済み Codex がレビュー担当です。`--allow-model-cli` で外部モデル CLI を使い、`--review-file` で受入テストを追加で渡します。
+まず仕様レビューを通してから、候補の比較（`compare`）とバグ再現の確認（`prove-findings`）を実行します。下の例は Gemini が実装担当、ログイン済み Codex がレビュー担当です。`--allow-model-cli` で外部モデル CLI を使い、`--review-file` で受入テストを追加で渡します。
 
 ```sh
 forge eval --phase spec --change CHG-001 --author-model gemini-4-neon-high --allow-model-cli --review-file test/order.test.ts
 forge overdrive --resume CHG-001
-forge arena "数量を含む価格計算はどちらか" --candidates candidates.json --change CHG-001
-forge interrogate --findings findings.json --change CHG-001
+forge compare "数量を含む価格計算はどちらか" --candidates candidates.json --change CHG-001
+forge prove-findings --findings findings.json --change CHG-001
 ```
 
-実装担当 AI が `IMPLEMENTING` 状態で修正を適用し、機能ブランチにコミットします。修正前にバグが再現すれば `interrogate` は終了コード `1` を返します。コミット後に `overdrive --resume` を呼ぶと、許可証（`autonomy_grant`）が古いコミットに紐付いているため `BLOCKED` になります。新しいコミットに対して次の順で検証とレビューを取り直します。
+実装担当 AI が `IMPLEMENTING` 状態で修正を適用し、機能ブランチにコミットします。修正前にバグが再現すれば `prove-findings` は終了コード `1` を返します。コミット後に `overdrive --resume` を呼ぶと、許可証（`autonomy_grant`）が古いコミットに紐付いているため `BLOCKED` になります。新しいコミットに対して次の順で検証とレビューを取り直します。
 
 ```sh
 forge overdrive --resume CHG-001
@@ -174,20 +174,20 @@ forge unblock CHG-001 --reverify
 forge gate-calibration
 forge verify --change CHG-001 --force
 forge eval --phase gate --change CHG-001 --author-model gemini-4-neon-high --allow-model-cli
-forge interrogate --findings findings.json --change CHG-001
+forge prove-findings --findings findings.json --change CHG-001
 forge reconcile --prepare --change CHG-001
 forge overdrive --resume CHG-001
 ```
 
-最後に `forge brief` で PR ガイドを作り、`forge ketchup` で判断記録と実装ログの整合性を監査し、`forge dashboard --serve` で 7 ビューを確認します。
+最後に `forge brief` で PR ガイドを作り、`forge trail-audit` で判断記録と実装ログの整合性を監査し、`forge dashboard --serve` で 7 ビューを確認します。
 
 ```sh
 forge brief CHG-001
-forge ketchup CHG-001 --transcript implementation.jsonl --reviewer-model gpt-6.2-sol
+forge trail-audit CHG-001 --transcript implementation.jsonl --reviewer-model gpt-6.2-sol
 forge dashboard --serve
 ```
 
-パイロット検証では Claude の利用上限に達した後、Gemini が実装担当、Codex Sol が仕様とゲートのレビュー担当を務めました。2 親マージを確認して `DELIVERED` に到達し、最終の `ketchup` で判断記録 10/10 行すべてが `VERIFIED` となりました。[パイロットの実行記録](reports/pilot-trial-report.json)
+パイロット検証では Claude の利用上限に達した後、Gemini が実装担当、Codex Sol が仕様とゲートのレビュー担当を務めました。2 親マージを確認して `DELIVERED` に到達し、最終の `trail-audit` で判断記録 10/10 行すべてが `VERIFIED` となりました。[パイロットの実行記録](reports/pilot-trial-report.json)
 
 <a id="overdrive"></a>
 
@@ -504,9 +504,9 @@ sequenceDiagram
 | 完了条件を固定し仕様をレビューする | `forge overdrive` / `spec-reviewer-a` | `exit-predicate.json` と `eval-spec.json` |
 | 業務モデルを固定し純粋 Reducer を生成する | `forge-domain` / `forge domain codegen`・`audit-boundary` | `domain/domain.yaml` の `lock_proof` と AST 診断 |
 | 仕様の仮決定を記録して止めずに進める | `forge adr record`・`resolve`・`reconcile` | `changes/CHG-NNN/assumptions.yaml` |
-| 複数の設計案を並べて比較する | `forge arena` | 候補ごとの合否・差分サイズ・勝者 |
-| 疑わしい挙動をテストで再現させる | `adversary-breaker` / `forge interrogate` | `run_proof` と未再現件数 |
-| 言い訳コメントや未承認の警告抑制を探す | `comment-sicko` / `forge comment-sicko --diff` | ファイル・行番号・違反理由 |
+| 複数の設計案を並べて比較する | `forge compare` | 候補ごとの合否・差分サイズ・勝者 |
+| 疑わしい挙動をテストで再現させる | `adversary-breaker` / `forge prove-findings` | `run_proof` と未再現件数 |
+| 言い訳コメントや未承認の警告抑制を探す | `comment-auditor` / `forge check-comments --diff` | ファイル・行番号・違反理由 |
 | ポインタ切れ・ADR 実行可能ルール・スタック設定を監査する | `forge doctor --hygiene` / `forge.config.json` | 検出スタック、保護設定一覧、リンク切れ診断 |
 | 編集直後の自動整形・AI アンチパターン・設定保護・完了ゲートを強制する | `forge hook pre\|post\|stop`（Plankton パターン） | 構造化 `additionalContext`、設定改ざん遮断、完了検証 |
 | 不正・境界データでバグや情報漏えいを自動探索する | `forge fuzz [--target all\|NAME\|FILE] [--save-corpus]` | 縮小済み反例と `.forge/fuzz-corpus/` 回帰コーパス |
@@ -516,7 +516,7 @@ sequenceDiagram
 | 別ベンダー AI で実装を監査する | `gate-evaluator-a` / `forge eval --phase gate` | `independence` と観点別判定 |
 | SQL の適用状態を本番・検証 DB で観測する | `forge-sql` / `forge sql observe` | `db_state` と観測時刻 |
 | Azure / AWS の実リソースと計画を照合する | `forge-cloud-azure`・`forge-cloud-aws` / `forge cloud verify` | 実リソースとの照合結果と receipt |
-| 人間レビュー用の PR ガイドと監査報告を出す | `forge brief` / `forge ketchup` / `forge dashboard` | `brief.md`、台帳監査、7 ビュー |
+| 人間レビュー用の PR ガイドと監査報告を出す | `forge brief` / `forge trail-audit` / `forge dashboard` | `brief.md`、台帳監査、7 ビュー |
 
 ## 実測ベンチマークと検証実績
 

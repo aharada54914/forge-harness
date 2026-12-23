@@ -49,7 +49,7 @@ jobs:
       - name: Verify governance findings, waivers and JSON schemas
         shell: bash
         run: |
-          node bin/forge.mjs comment-sicko --json | jq -e '.findings == []'
+          node bin/forge.mjs check-comments --json | jq -e '.findings == []'
           node .github/workflows/scripts/check-waivers.mjs
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-jsonschema

@@ -147,7 +147,7 @@ try {
     put('domain/reviews/'+role+'.json',JSON.stringify(attestation.receipt));
   }
   assert.equal(forge(['domain','review']).diagnostic.status,'PASS');
-  const statechart = forge(['domain', 'statechart', 'domain/Order.tla', '--mutations', 'domain/Order.mutations', '--name', 'order']);
+  const statechart = forge(['domain', 'model-check', 'domain/Order.tla', '--mutations', 'domain/Order.mutations', '--name', 'order']);
   assert.equal(statechart.gateCalibrationVerified, true);
   assert.equal(statechart.mutants.length, 3);
   assert.ok(statechart.mutants.every((m: {status: string}) => m.status === 'KILLED'));
@@ -252,11 +252,11 @@ try {
   const candidates = [{ id: 'keep-unit-price', checkCmd: check },
     { id: 'extend-line-price', setupCmd: 'node experiments/repair.mjs', checkCmd: check }];
   put('experiments/candidates.json', JSON.stringify(candidates, null, 2));
-  const arena = forge(['arena', 'Which implementation charges for each purchased unit?', '--candidates', 'experiments/candidates.json','--change',change]);
+  const arena = forge(['compare', 'Which implementation charges for each purchased unit?', '--candidates', 'experiments/candidates.json','--change',change]);
   assert.equal(arena.winner, 'extend-line-price');
   assert.deepEqual(arena.candidates.map((c: {passed: boolean}) => c.passed), [false, true]);
   assert.equal(readFileSync(join(root, 'src/order.ts'), 'utf8'), bug);
-  const before = forge(['interrogate','--change',change,'--findings','experiments/findings.json'],1);
+  const before = forge(['prove-findings','--change',change,'--findings','experiments/findings.json'],1);
   assert.equal(before.findings.length,1);
   assert.equal(before.findings[0].code,findings[0].code);
   assert.equal(before.findings[0].blocking,true);
@@ -289,7 +289,7 @@ try {
     assert.deepEqual(Object.values(evaluator.perspectives),Array(5).fill('PASS'));
   }
   report.gate_review = gate;
-  const after = forge(['interrogate','--change',change,'--findings','experiments/findings.json']);
+  const after = forge(['prove-findings','--change',change,'--findings','experiments/findings.json']);
   assert.equal(after.findings.length,0);
   assert.equal(after.dropped_unproven_count,2);
   report.arena = arena;
@@ -327,7 +327,7 @@ try {
     const review = reviewPilotTrail({root,scratch:home,stage,transcript:observations,implementation,
       commits:git('log','--all','--format=%H %P %s'),deliveredSource:git('show','HEAD:src/order.ts')});
     appendFileSync(transcriptFile,JSON.stringify(review)+'\n');
-    const audit = forge(['ketchup',change,'--reviewer-model',review.reviewer_model]);
+    const audit = forge(['trail-audit',change,'--reviewer-model',review.reviewer_model]);
     assert.equal(audit.audit_status,'VERIFIED',JSON.stringify(audit.attention_flags));
     assert.equal(audit.verified_rows,observations.length);
     assert.deepEqual(audit.attention_flags,[]);

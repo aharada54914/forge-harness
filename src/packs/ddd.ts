@@ -1,5 +1,5 @@
 // pack-ddd: canonical domain graph validation, autonomous / governed locking, and the
-// `forge statechart` TLA+ / Lean 4 visualizer with planted-mutation sensitivity proofs.
+// `forge domain model-check` TLA+ / Lean 4 visualizer with planted-mutation sensitivity proofs.
 import { copyFileSync, existsSync, realpathSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -371,7 +371,7 @@ const statechartFindings = (repoRoot: string, g: DomainGraph): Finding[] => {
       }
     })
     .map((sm) =>
-      f('DOMAIN_STATECHART_UNVERIFIED', `State machine "${sm.id}" lacks passing statechart + mutation evidence (.forge/evidence/statechart/${sm.id}.json).`, `Run \`forge domain statechart <spec> --mutations <file> --name ${sm.id}\`.`),
+      f('DOMAIN_STATECHART_UNVERIFIED', `State machine "${sm.id}" lacks passing statechart + mutation evidence (.forge/evidence/statechart/${sm.id}.json).`, `Run \`forge domain model-check <spec> --mutations <file> --name ${sm.id}\`.`),
     );
 };
 
