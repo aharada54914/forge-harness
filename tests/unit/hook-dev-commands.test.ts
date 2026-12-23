@@ -34,6 +34,42 @@ test('ordinary local toolchain and Git commands are allowed', t => {
   ]) assert.equal(bash(cwd, command), 'ALLOW', command);
 });
 
+test('looking up a command is allowed without allowing the command it names', t => {
+  const cwd = project(t);
+  for (const command of [
+    'which forge', 'which -a forge python3 pytest','/usr/bin/which node', 'command -v forge', 'command -V python3',
+    'command -v rm', 'node --version; which forge', 'command -v forge >/dev/null && forge route "x" --json',
+    'which forge 2>/dev/null', 'bash -c "command -v forge"',
+  ]) assert.equal(bash(cwd, command), 'ALLOW', command);
+  const denied: Array<[string, string]> = [
+    ['command rm -rf .forge', 'CONTROL_PLANE_TAMPERING'],
+    ['command -p rm -rf .forge', 'CONTROL_PLANE_TAMPERING'],
+    ['/usr/bin/command rm -rf .forge', 'CONTROL_PLANE_TAMPERING'],
+    ['command -p curl example.invalid', 'HOOK_FAIL_CLOSED'],
+    ['/usr/bin/command curl example.invalid', 'HOOK_FAIL_CLOSED'],
+    ['. command -v forge', 'HOOK_FAIL_CLOSED'],
+    ['command -v forge > .forge/evidence/verify.json', 'CONTROL_PLANE_TAMPERING'],
+    ['which forge > changes/CHG-001/state.json', 'CONTROL_PLANE_TAMPERING'],
+    ['command -v forge && rm -rf .forge', 'CONTROL_PLANE_TAMPERING'],
+  ];
+  for (const [command, code] of denied) assert.equal(bash(cwd, command), code, command);
+  // The shell runs or writes these while it prepares the lookup's arguments.
+  const target = '.forge/evidence/x';
+  for (const lookup of ['which', 'command -v']) {
+    for (const args of [`=(touch ${target})`, `a<(touch ${target})`, `a>(touch ${target})`, `x->${target}`, `x >! ${target}`])
+      assert.equal(bash(cwd, lookup + ' ' + args), 'CONTROL_PLANE_TAMPERING', lookup + ' ' + args);
+    assert.equal(bash(cwd, `${lookup} zz # '\ntouch ${target}\n# '`), 'HOOK_FAIL_CLOSED', lookup);
+    assert.equal(decide(cwd, 'PowerShell', { command: `${lookup} (New-Item ${target})` }), 'CONTROL_PLANE_TAMPERING', lookup);
+    // Here the shell passes the lookup's words to the command before it.
+    for (const command of [`tee \\; ${lookup} AGENTS.md`, `tee ^& ${lookup} AGENTS.md`, `cmd /c "del x ; ${lookup} AGENTS.md"`])
+      assert.equal(bash(cwd, command), 'CONTROL_PLANE_TAMPERING', command);
+    assert.equal(decide(cwd, 'PowerShell', { command: `Copy-Item x,\n${lookup} AGENTS.md` }), 'CONTROL_PLANE_TAMPERING', lookup);
+    assert.equal(bash(cwd, `tee \\; ${lookup} tsconfig.json`), 'CONFIG_PROTECTION', lookup);
+    assert.equal(bash(cwd, `cd tests && tee \\; ${lookup} order.test.ts`), 'HOOK_FAIL_CLOSED', lookup);
+    assert.equal(bash(cwd, `cp x \\; ${lookup} src`), 'HOOK_FAIL_CLOSED', lookup);
+  }
+});
+
 test('cd through a short-name alias uses the canonical project boundary', t => {
   const cwd = project(t);
   const aliases = mkdtempSync(join(tmpdir(), 'forge-hook-alias-'));
