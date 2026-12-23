@@ -91,7 +91,7 @@ function supervise() {
       else finish(msg);
     });
     child.on('error', fail);
-    child.once('close', fail);
+    child.once('close', () => performance.now() >= deadline ? timeout() : fail());
   } catch { fail(); }
 }
 
@@ -103,7 +103,9 @@ if (!isMainThread) {
   try {
     // A blocked evaluator never sees the disconnect, so a second thread ends it after the supervisor's deadline.
     if (process.permission?.has('worker') !== false) {
-      new Worker(new URL(import.meta.url), { workerData: Math.max(1, budget() + 250 - performance.now()) }).unref();
+      // Without NODE_OPTIONS or execArgv, so preloads made for the main thread cannot stop it.
+      new Worker(new URL(import.meta.url), { env: {}, execArgv: [],
+        workerData: Math.max(1, budget() + 250 - performance.now()) }).unref();
     }
     const verdict = await evaluate();
     // The supervisor kills this process once it has the answer, so the exit-time cache write never runs.

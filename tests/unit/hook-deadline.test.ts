@@ -182,8 +182,8 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
 
 for (const [state, body, budget] of [
   ['idle', 'return new Promise(resolve => setTimeout(resolve, 5000));', '5000'],
-  ['looping', 'while (true) {}', '450'],
-  ['stuck in a system call', "openSync('fifo', 'r');", '450'],
+  ['looping', 'while (true) {}', '1500'],
+  ['stuck in a system call', "openSync('fifo', 'r');", '1500'],
 ] as const) {
   test(`an evaluator that is ${state} ends when its supervisor is killed`, { skip: process.platform === 'win32' && body.includes('fifo') }, async t => {
     const { cwd, script } = fixture(t, `
@@ -191,10 +191,13 @@ for (const [state, body, budget] of [
       process.kill(process.ppid, 'SIGKILL');
       ${body}`);
     if (body.includes('fifo')) assert.equal(spawnSync('mkfifo', ['fifo'], { cwd }).status, 0);
-    spawnSync(process.execPath, [script, '--host', 'codex'], { cwd, input: '{}', encoding: 'utf8', timeout: 3000,
+    const result = spawnSync(process.execPath, [script, '--host', 'codex'], { cwd, input: '{}', encoding: 'utf8', timeout: 3000,
       env: { ...process.env, FORGE_HOOK_TIMEOUT_MS: budget } });
+    assert.equal(result.error, undefined);
+    assert.equal(result.stdout, '', 'the supervisor answered before it was killed');
+    if (process.platform !== 'win32') assert.equal(result.signal, 'SIGKILL');
     const pid = Number(readFileSync(join(cwd, 'pid')));
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 150; i++) {
       try { process.kill(pid, 0); } catch (error) {
         assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH');
         return;
@@ -205,6 +208,17 @@ for (const [state, body, budget] of [
     assert.fail('evaluator survived its supervisor');
   });
 }
+
+test('a preload that a thread cannot run keeps the verdict', t => {
+  const result = runFixture(t, '', { NODE_OPTIONS: '--import=data:text/javascript,process.chdir(process.cwd())' });
+  assert.deepEqual([result.status, result.stdout], [0, '{"decision":"allow"}\n']);
+});
+
+test('a stalled supervisor still reports the timeout', t => {
+  const stall = 'data:text/javascript,setTimeout(()=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1000),200)';
+  const result = runFixture(t, 'while (true) {}', { FORGE_HOOK_TIMEOUT_MS: '450' }, ['--import', stall]);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [2, timeout('codex'), 'HOOK_FAIL_CLOSED: hook_timeout\n']);
+});
 
 test('invalid IPC cannot suppress the deadline', async t => {
   const {cwd, script} = fixture(t, "process.send({unrelated:true}); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);");
