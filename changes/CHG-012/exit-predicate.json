@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Give Forge its own entry, gate, landing and language verification skills, and route each request to them",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}

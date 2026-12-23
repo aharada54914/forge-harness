@@ -133,6 +133,7 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 | --- | --- | --- |
 | `forge init [DIR]` | 対象リポジトリを初期化し 4 ホスト設定を生成。フックは全 OS で Node ランチャー | `sync`、`status` |
 | `forge doctor [--isolation-preflight] [--hygiene]` | Node・manifest、OS 隔離環境、またはポインタ・ADR・スタック設定の衛生を診断 | 環境情報、隔離時は `ok`・`issues`、`--hygiene` 時は `stacks`・`findings` |
+| `forge route "<request>" --workflow NAME [--path FILE]... [--json]` | エージェントが選んだ手順を依頼文（16 KiB まで）、変更パス（256 件まで）、台帳と照合する。書き込みやコマンド実行は行わない | `requested_workflow`、`workflow`、`change_kind`、`skills`、`stacks`、`reasons`、`alternatives`、`question`、`next_command` |
 | `forge plan show --change ID --json` | 最新の版を読み取る | 検証計画と改訂番号 |
 | `forge plan revise --change ID --file FILE --json` | 改訂案を登録する | 改訂番号とダイジェスト |
 | `forge plan FEATURE` | 初回機能を登録（`--goal TEXT` でも指定可） | 機能変更宣言と初期台帳 |
@@ -146,6 +147,13 @@ forge eval --change CHG-001 --phase spec --print-inputs --json
 | `forge reconcile [ID] [--prepare]` | 仕様照合、統合準備証跡、hotfix の事後処理 | `--prepare` で `reconcile-prepare.json` |
 | `forge retro [--feature NAME] [--change ID]` | 2 回以上繰り返された失敗パターンを抽出 | `candidates` 一覧 |
 | `forge ship [--change ID] [--mode rebuild] [--dry-run]` | 清浄なブランチと現行コミットの承認を確認して PR を作成 | dry-run は対象ブランチ、本実行は PR URL |
+
+`forge route` は依頼文から手順を推測しません。`--workflow` に `bugfix`、`feature`、`refactor`、`deprecation`、`hotfix`、`perf`、`docs`、`land`、`resume`、`recover`、`readonly`、`stop`、`none` のいずれかを指定します。省略または不明な名前は `INVALID_INPUT` です。
+
+- `requested_workflow` は指定値、`workflow` は判定結果です。`readonly`、`stop`、`none` は常に指定を維持し、スキルを返しません。
+- 同じゲートで連続して 2 回以上失敗した変更があれば、前提を検証する `recover` を優先します。`resume` と `recover` は依頼文の `CHG-NNN` で対象を絞れます。対象が 1 件に定まらないときは `NEEDS_SCOPE`（終了コード 2）と候補 ID を返します。
+- 共有ブランチへのマージ、本番デプロイ、本番 DB への書き込み、本番ストレージの削除、クラウドへの適用を検出すると `STOP`（終了コード 2）を返します。補助的な判定で、すべての言い回しは検出できません。操作前にエージェントが依頼内容を確認してください。
+- `next_command` の二重引用符内の大文字は実行前に置き換えます。`perf` は `refactor`、`docs` は `spec-amendment` として起票します。`docs` に文書以外のパスを渡すと、そのパスに合う検証スキルも返します。
 
 `plan`・`change`・`hotfix start` は共通で `--goal TEXT`、`--kind KIND`、`--risk-tier TIER`、`--change ID`、`--check CMD`、`--severity LEVEL`、`--commander NAME`、`--diagnosis-ref REF`、`--defect-layer LAYER` を受け取ります（初回コミットが必要）。
 
@@ -258,15 +266,27 @@ Node.js の `--permission` を使う場合は、判定用の子プロセスを�
 
 判定のタイムアウトには、ホストへの最終応答の書き込みは含まれません。ホストが標準出力を読み取らずパイプが満杯になると、書き込みが止まることがあります。
 
-## 3. 同梱の 5 スキルと 10 の分離エージェント役割
+## 3. 同梱の 14 スキルと 10 の分離エージェント役割
 
-### 5 つの同梱スキル
+### 14 の同梱スキル
 
 スキルは AI ホストへ作業手順を渡すガイドです。スキル自体に特別な OS 権限は付かず、実際の操作権限は呼び出すコマンドと役割に従います。
 
+最初に使うのは `forge-mode` です。依頼を読んで作業の型を選び、`forge route` が返したスキルだけを開きます。
+各スキルの詳しい資料は `references/` にあり、`forge manifest sync` がスキル本体と一緒に各ホストへ配ります。
+
 | スキルと正本 | 使う場面 | 確認する証跡 |
 | --- | --- | --- |
+| [forge-mode](../skills/forge-mode/SKILL.md) | すべての依頼の入口。作業の型と使うスキルを選ぶ | `forge route` の JSON |
 | [forge-workflow](../skills/forge-workflow/SKILL.md) | 目標登録、Overdrive、実験、Mini-ADR、PR ガイド、出荷、翌朝の監査 | 変更台帳、検証 receipt、判断行 |
+| [forge-gate](../skills/forge-gate/SKILL.md) | 求める動作を失敗するチェックに変え、欠陥を植えて検出力を確かめる | 修正前の失敗、`.mutations` の検出結果 |
+| [forge-land](../skills/forge-land/SKILL.md) | PR を開く、CI やレビュー指摘を直す。マージの前で止まる | `forge ship --dry-run`、PR の状態 |
+| [forge-verify-typescript](../skills/forge-verify-typescript/SKILL.md) | TypeScript / JavaScript の変更を検証する | 実行件数、検出した欠陥、未検証の範囲 |
+| [forge-verify-web](../skills/forge-verify-web/SKILL.md) | 画面の動作、アクセシビリティ、見た目、競合を検証する | 状態ごとの結果、画像、手動確認の記録 |
+| [forge-verify-python](../skills/forge-verify-python/SKILL.md) | 型、テスト、プロパティ、並行処理を検証する | 収集件数、スキップの理由、乱数の種 |
+| [forge-verify-go](../skills/forge-verify-go/SKILL.md) | 競合検出、ファジング、ビルドタグを含めて検証する | キャッシュなしの結果、`execs`、タグの一覧 |
+| [forge-verify-rust](../skills/forge-verify-rust/SKILL.md) | feature、doctest、`unsafe`、並行処理を検証する | 実行件数、Miri や loom の上限 |
+| [forge-verify-scripts](../skills/forge-verify-scripts/SKILL.md) | シェル、PowerShell、GitHub Actions を検証する | 対象シェルごとの結果、未実行の対象 |
 | [forge-domain](../skills/forge-domain/SKILL.md) | 業務モデル定義、状態機械検証、純粋 Reducer 生成、AST 境界監査 | `domain/domain.yaml` の `lock_proof` と AST 診断 |
 | [forge-sql](../skills/forge-sql/SKILL.md) | マイグレーション互換性チェック、隔離 DB 検証、稼働 DB 観測 | SQL 契約、検証試行、観測結果 |
 | [forge-cloud-azure](../skills/forge-cloud-azure/SKILL.md) | Azure / Bicep の計画、署名チェーン、適用、実リソース照合 | intent、preview、apply、observation receipt |

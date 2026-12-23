@@ -81,6 +81,11 @@ interface ConfigFile {
   hygiene?: { maxPointerDocLines?: number; pointerDocs?: string[] };
 }
 
+export function detectStacks(files: string[]): StackId[] {
+  return Object.values(STACK_PACKS).filter(pack =>
+    pack.detectFiles.some(pattern => files.some(file => matchesGlob(file.toLowerCase(), pattern.toLowerCase())))).map(pack => pack.id);
+}
+
 export function loadProjectStackConfig(root: string, harnessRoot: string) {
   const file = safeRepoOutputPath(root, 'forge.config.json');
   if (!file) throw new ForgeError('INVALID_CONFIG', 2, 'forge.config.json must be a project file');
@@ -97,8 +102,7 @@ export function loadProjectStackConfig(root: string, harnessRoot: string) {
   }
   const detect = (): StackId[] => {
     const files = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isFile());
-    return Object.values(STACK_PACKS).filter(pack =>
-      pack.detectFiles.some(pattern => files.some(file => matchesGlob(file.name, pattern)))).map(pack => pack.id);
+    return detectStacks(files.map(file => file.name));
   };
   return { ...config, stacks: config.stacks ?? detect(), configSource: configured ? 'forge.config.json' : 'auto-detected',
     adrRulesDir: config.adrRulesDir ?? 'docs/adr', protectedConfigs: config.protectedConfigs ?? [] };

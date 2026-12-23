@@ -28,7 +28,16 @@ This is the only always-loaded rule file. Skills load on demand; references load
 ## Skills
 | Skill | Pack | Use for |
 |---|---|---|
+| `forge-mode` | `forge-core` | entry: route a request to its workflow and skills |
 | `forge-workflow` | `forge-core` | plan, change, overdrive, arena, interrogate, hillclimb, ablate, retro, ketchup, dashboard |
+| `forge-gate` | `forge-core` | turn required behaviour into a failing check and calibrate it with planted mutants |
+| `forge-land` | `forge-core` | open or repair a Forge pull request and stop before the merge |
+| `forge-verify-typescript` | `forge-core` | verify TypeScript and JavaScript changes |
+| `forge-verify-web` | `forge-core` | verify web UI changes |
+| `forge-verify-python` | `forge-core` | verify Python changes |
+| `forge-verify-go` | `forge-core` | verify Go changes |
+| `forge-verify-rust` | `forge-core` | verify Rust changes |
+| `forge-verify-scripts` | `forge-core` | verify shell scripts and CI workflows |
 | `forge-domain` | `pack-ddd` | domain.yaml validation, review, lock, TLA+/Lean statecharts |
 | `forge-sql` | `pack-sql` | SQL contract, destructive DDL rules, planted mutants, handoff |
 | `forge-cloud-azure` | `pack-cloud` | Bicep/AVM, cloud receipts, OIDC 4-job workflow |

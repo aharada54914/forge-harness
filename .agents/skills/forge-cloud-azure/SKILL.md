@@ -13,6 +13,7 @@ metadata:
 Vendor toolkits are the brain and eyes; Forge is the spine. Discovery may use the official
 Azure Skills and `@azure/mcp server start --read-only` (Reader role, isolated
 `AZURE_CONFIG_DIR`). Local deployment commands are always denied.
+Open `references/verification.md` before you choose tests for a Bicep change, use a snapshot or judge a what-if result.
 
 ## Declare intent
 `infra/<provider>/<unit>/cloud-intent.yaml` (or `infra/cloud-intent.yaml`):

@@ -12,6 +12,7 @@ metadata:
 
 Local agents touch only digest-pinned, synthetic-data sandbox containers. Production and
 shared databases are an irreversible boundary: stop at `forge sql handoff`.
+Open `references/verification.md` before you test a migration, lock, constraint, rerun or row-level security policy, or trust a green result.
 
 ## Contract first
 1. Keep `db/sql-contract.yaml` (schema `forge-sql-contract/v1`) beside the migrations.
