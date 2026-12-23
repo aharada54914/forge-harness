@@ -254,7 +254,7 @@ SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-cont
 
 ### PreToolUse フックの実行条件
 
-Node.js の `--permission` を使う場合は、判定用の子プロセスを起動するために `--allow-child-process` も指定してください。指定しないと、すべての呼び出しが `hook_fallback_error` で拒否されます。
+Node.js の `--permission` を使う場合は、判定用の子プロセスを起動するために `--allow-child-process` も指定してください。指定しないと、すべての呼び出しが `hook_fallback_error` で拒否されます。`--allow-worker` も指定すると、フックが強制終了されたときに、処理が止まったままの判定用プロセスも制限時間の経過後に終了します。
 
 判定のタイムアウトには、ホストへの最終応答の書き込みは含まれません。ホストが標準出力を読み取らずパイプが満杯になると、書き込みが止まることがあります。
 

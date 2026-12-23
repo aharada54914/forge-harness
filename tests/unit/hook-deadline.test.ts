@@ -180,23 +180,31 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
   });
 }
 
-test('an evaluator ends when its supervisor is killed', async t => {
-  const { cwd, script } = fixture(t, `
-    writeFileSync('pid', String(process.pid));
-    process.kill(process.ppid, 'SIGKILL');
-    return new Promise(resolve => setTimeout(resolve, 5000));`);
-  spawnSync(process.execPath, [script, '--host', 'codex'], { cwd, input: '{}', encoding: 'utf8', timeout: 3000 });
-  const pid = Number(readFileSync(join(cwd, 'pid')));
-  for (let i = 0; i < 50; i++) {
-    try { process.kill(pid, 0); } catch (error) {
-      assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH');
-      return;
+for (const [state, body, budget] of [
+  ['idle', 'return new Promise(resolve => setTimeout(resolve, 5000));', '5000'],
+  ['looping', 'while (true) {}', '450'],
+  ['stuck in a system call', "openSync('fifo', 'r');", '450'],
+] as const) {
+  test(`an evaluator that is ${state} ends when its supervisor is killed`, { skip: process.platform === 'win32' && body.includes('fifo') }, async t => {
+    const { cwd, script } = fixture(t, `
+      writeFileSync('pid', String(process.pid));
+      process.kill(process.ppid, 'SIGKILL');
+      ${body}`);
+    if (body.includes('fifo')) assert.equal(spawnSync('mkfifo', ['fifo'], { cwd }).status, 0);
+    spawnSync(process.execPath, [script, '--host', 'codex'], { cwd, input: '{}', encoding: 'utf8', timeout: 3000,
+      env: { ...process.env, FORGE_HOOK_TIMEOUT_MS: budget } });
+    const pid = Number(readFileSync(join(cwd, 'pid')));
+    for (let i = 0; i < 100; i++) {
+      try { process.kill(pid, 0); } catch (error) {
+        assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH');
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
     }
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-  process.kill(pid, 'SIGKILL');
-  assert.fail('evaluator survived its supervisor');
-});
+    process.kill(pid, 'SIGKILL');
+    assert.fail('evaluator survived its supervisor');
+  });
+}
 
 test('invalid IPC cannot suppress the deadline', async t => {
   const {cwd, script} = fixture(t, "process.send({unrelated:true}); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);");
