@@ -12,8 +12,8 @@ import { date, put, runFixture, schema, sha } from './fixtures.ts';
 const harness = resolve(import.meta.dirname, '../..');
 const cli = join(harness, 'bin/forge.mjs');
 function project(t: import('node:test').TestContext) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'forge-integration-')));
-  t.after(() => rmSync(root, {force: true, recursive: true}));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-integration-')));
+  t.after(() => rmSync(root, {force: true, recursive: true, maxRetries: 3}));
   return root;
 }
 function call(root: string, executable: string, args: string[], expected = 0, input?: string) {
