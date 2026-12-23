@@ -108,7 +108,7 @@ test('plain PowerShell preserves native exit codes and denies missing node', t =
   mkdirSync(join(cwd, 'modules/Planted'), {recursive:true});
   writeFileSync(join(cwd, 'modules/Planted/Planted.psm1'), 'function node { $global:LASTEXITCODE = 0 }\nExport-ModuleMember -Function node\n');
   for (const shell of shells) {
-    const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', '$env:PATH = $env:TEST_PATH; $env:PSModulePath = $env:TEST_MODULES; ' + command], {
+    const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', '$env:PATH = $env:TEST_PATH; $env:PSModulePath = $env:TEST_MODULES; ' + command], {
       cwd, encoding:'utf8', timeout:10000, env: {...process.env, TEST_PATH: cwd, TEST_MODULES: join(cwd, 'modules')},
     });
     assert.ifError(result.error);
