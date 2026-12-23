@@ -1,10 +1,11 @@
 import type { WorkflowRun } from '../contracts.ts';
+import { principlesFor, principlesForRun, type DeliveredPrinciples } from './principles.ts';
 
 type Kind = WorkflowRun['change_kind'];
 export const workflows = ['bugfix','feature','refactor','deprecation','hotfix','perf','docs','land','resume','recover','readonly','stop','none'] as const;
 type Workflow = typeof workflows[number];
 export type Stack = 'typescript' | 'web' | 'python' | 'go' | 'rust' | 'scripts';
-type Change = Pick<WorkflowRun, 'change_id' | 'change_kind' | 'consecutive_same_gate_failures' | 'last_failed_gate_id'>;
+type Change = Pick<WorkflowRun, 'change_id' | 'change_kind' | 'state' |'consecutive_same_gate_failures' | 'last_failed_gate_id'>;
 export interface RoutePath {
   path: string;
   stacks: Stack[];
@@ -28,6 +29,7 @@ export interface RouteResult {
   workflow: Workflow;
   change_kind: Kind | null;
   skills: {name: string; path: string}[];
+  principles: DeliveredPrinciples;
   stacks: Stack[];
   reasons: Reason[];
   alternatives: string[];
@@ -71,11 +73,12 @@ const skill = (name: string) => ({ name, path: `.agents/skills/${name}/SKILL.md`
 
 export function selectRoute({request, workflow: requested, paths, stacks, changes}: RouteInput): RouteResult {
   const reasons: Reason[] = [];
-  const result: RouteResult = {requested_workflow:requested, workflow:requested, change_kind:null, skills:[], stacks:[], reasons,
+  const result: RouteResult = {requested_workflow:requested, workflow:requested, change_kind:null, skills:[], principles:[], stacks:[], reasons,
     alternatives:[], question:null, next_command:null, status:'OK', exitCode:0};
   if (requested === 'readonly' || requested === 'none') return result;
   if (requested === 'stop') return {...result, status:'STOP', exitCode:2};
 
+  let resumed: Change | undefined;
   const waiting = changes.filter(c => (c.consecutive_same_gate_failures ?? 0) >= 2);
   const workflow = waiting.length ? 'recover' : requested;
   result.workflow = workflow;
@@ -91,6 +94,7 @@ export function selectRoute({request, workflow: requested, paths, stacks, change
     const [change] = matches;
     const gate = change.last_failed_gate_id?.match(/^[a-z0-9_.-]+$/i)?.[0] ?? '"GATE"';
     result.change_kind = change.change_kind;
+    if (workflow === 'resume') resumed = change;
     result.next_command = workflow === 'recover'
       ? `forge diagnose "SYMPTOM" --attack-premise --change ${change.change_id} --gate ${gate} --premise "PREMISE" --probe "PROBE"`
       : 'forge overdrive --resume ' + change.change_id;
@@ -102,6 +106,7 @@ export function selectRoute({request, workflow: requested, paths, stacks, change
       reasons:[{signal:'stop',match:stop.trim(),chose:'stop'}]};
   }
 
+  result.principles = resumed ? principlesForRun(resumed) : principlesFor(workflow);
   const touched = new Set<Stack>();
   result.skills.push(skill('forge-workflow'));
   if (workflow === 'land') {

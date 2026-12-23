@@ -16,6 +16,7 @@ import { activeHookLauncher, syncHostAdapters, installPluginToHosts } from './ho
 import { publishAtCurrentEpoch, readState, verifyCommittedProjection, withChangeLock, writeStateAtomic } from './ledger/epoch-store.ts';
 import { recordGateFailure } from './pure/transitions.ts';
 import { jcsSha256 } from './pure/jcs.ts';
+import { advancing, principlesAfter } from './overdrive/stopped-step.ts';
 import { validateAgainstSchemaFile } from './pure/schema-validator.ts';
 import { evaluatePreToolHook, runIsolationPreflight, scanAntiAlibi } from './security/hook-guard.ts';
 import { activeWaiver, isScannableSource } from './security/anti-alibi.ts';
@@ -169,11 +170,12 @@ function result(body: unknown, json: boolean): DaemonResponse {
 }
 
 function errorResult(err: unknown, json: boolean): DaemonResponse {
+  const principles = principlesAfter(err);
   const message = scrubSecrets(err instanceof Error ? err.message : String(err));
   const code = err instanceof ForgeError ? err.code : err instanceof Error && 'code' in err ? String(err.code) : 'COMMAND_FAILED';
   const exitCode = err instanceof ForgeError ? err.exitCode : 2;
-  if (json) return report({ status: exitCode === 2 ? 'BLOCKED' : 'FAIL', code, message, exitCode }, exitCode);
-  return { exitCode, stdout: '', stderr: message + '\n' };
+  if (json) return report({ status: exitCode === 2 ? 'BLOCKED' : 'FAIL', code, message, exitCode, principles }, exitCode);
+  return { exitCode, stdout: '', stderr: [message, ...(principles ?? []).map(p => `${p.name}: ${p.text}`)].join('\n') + '\n' };
 }
 
 function doctor(root: string, preflight: boolean) {
@@ -670,15 +672,17 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
         strings: ['goal', 'change', 'change-id', 'resume', 'playbook', 'kind', 'risk-tier', 'metric-target', 'merged-sha', 'target-branch', 'change-request', 'max-review-wip'] });
       const id = a.get('change') ?? a.get('change-id') ?? a.get('resume');
       if (id !== undefined) changeId(id);
-      let goal: string | undefined = a.get('goal') ?? a.pos[0];
-      if (!goal && id) goal = readState(root, id).exit_predicate?.summary;
-      if (!goal) usage('Provide an Overdrive goal or --resume CHG-NNN');
+      const goal = (a.get('goal') ?? a.pos[0]) || await advancing(root, { id }, () =>
+        (id && readState(root, id).exit_predicate?.summary) || usage('Provide an Overdrive goal or --resume CHG-NNN'));
       const checks = a.all('check');
       const { runOverdrive } = await import('./overdrive/engine.ts');
-      return send(await runOverdrive(root, HARNESS, { goal, changeId: id, changeKind: a.get('kind') as WorkflowRun['change_kind'] | undefined,
+      const changeKind = a.get('kind') as WorkflowRun['change_kind'] | undefined;
+      const changeRequest = a.get('change-request')
+        ? await advancing(root, { id, kind: changeKind ?? 'feature' }, () => object(readYamlFile(resolve(root, a.need('change-request'))))) : undefined;
+      return send(await runOverdrive(root, HARNESS, { goal, changeId: id, changeKind, changeRequest,
         riskTier: a.get('risk-tier') as RiskTier | undefined, playbook: a.get('playbook'), checkCommands: checks.length ? checks : undefined,
         metricTarget: a.get('metric-target'), crossesIrreversibleDoor: a.flag('irreversible') || a.flag('crosses-irreversible-door'),
-        targetBranch:a.get('target-branch'), mergedSha: a.get('merged-sha'), maxReviewWip: integer(a.get('max-review-wip'), '--max-review-wip', 1, 100), changeRequest: a.get('change-request') ? object(readYamlFile(resolve(root, a.need('change-request')))) : undefined }));
+        targetBranch:a.get('target-branch'), mergedSha: a.get('merged-sha'), maxReviewWip: integer(a.get('max-review-wip'), '--max-review-wip', 1, 100) }));
     }
     case 'unblock': {
       const a = argumentsFor(args, { max: 1, strings: ['change'], flags: ['reverify'] });
@@ -788,7 +792,8 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
     case 'diagnose': {
       const a = argumentsFor(args, { max: 1, strings: ['change', 'gate', 'premise', 'probe'], flags: ['attack-premise'] });
       const attackPremise = a.flag('attack-premise') ? { changeId: changeId(a.need('change')), gateId: a.need('gate'), sharedPremise: a.need('premise'), probeCommand: a.need('probe') } : undefined;
-      return send(await (await import('./overdrive/engine.ts')).runDiagnose(root, HARNESS, a.pos[0] ?? usage('Missing symptom'), { attackPremise }));
+      const { runDiagnose } = await import('./overdrive/engine.ts');
+      return send(await advancing(root, { id: attackPremise?.changeId, recovery: true }, () => runDiagnose(root, HARNESS, a.pos[0] ?? usage('Missing symptom'), { attackPremise })));
     }
     case 'prove-findings': {
       const a = argumentsFor(args, { strings: ['findings', 'change'] });
