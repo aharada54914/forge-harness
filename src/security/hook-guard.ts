@@ -491,6 +491,10 @@ const COPY_HEADS = new Set(['cp', 'copy', 'copy-item', 'cpi']);
 const OVERWRITE_HEADS = new Set(['tee', 'truncate', 'set-content', 'out-file', 'new-item', 'ni']);
 const DELETE_HEADS = new Set(['rm', 'unlink', 'rmdir', 'del', 'erase', 'rd', 'remove-item', 'ri', 'shred', 'trash']);
 const WRAPPER_HEADS = new Set(['command', '&', '.']);
+// Reports where each NAME resolves without running it. Only plain names match, because a shell can run or
+// write something while it expands any other argument.
+const COMMAND_LOOKUP =
+  /^(?:(?:(?:\/usr)?\/bin\/)?which(?: +-a)?|command +-[vV])((?: +[A-Za-z0-9_][A-Za-z0-9_.+-]*)+)(?: *[12]?> *\/dev\/null)?$/;
 const FILE_COMMANDS = new Set(['cp', 'mv', 'mkdir', 'touch', 'tee', 'truncate', 'copy', 'move', 'copy-item', 'cpi',
   'move-item', 'mi', 'rename-item', 'ren', 'rni', 'new-item', 'ni', 'set-content', 'add-content', 'out-file']);
 const DB_HEADS = new Set(['psql', 'pgcli', 'sqlcmd', 'mysql', 'mariadb', 'mysqlsh', 'invoke-sqlcmd']);
@@ -826,8 +830,12 @@ function checkStatement(statement: string, ctx: GuardContext, depth: number): Vi
   }
   const targets = [...pathTokens(statement).filter(t => !t.startsWith('-')), ...composedTargets(head, rest, ctx)];
   const mutating = !isReadOnlyStatement(head, rest, statement);
+  // Statement boundaries are approximate (an escaped separator, a PowerShell line continuation), so a lookup's
+  // names may be operands of the command before it. The path checks for written files therefore apply to them;
+  // checks that depend on an operand's position or meaning do not see them.
+  const lookup = COMMAND_LOOKUP.exec(statement)?.[1].trim().split(/ +/);
   // Hard-link ambiguity matters for files the command itself rewrites, not for toolchain arguments.
-  const fileMutation = mutating && (FILE_COMMANDS.has(head) || DELETE_HEADS.has(head));
+  const fileMutation = mutating && (lookup !== undefined || FILE_COMMANDS.has(head) || DELETE_HEADS.has(head));
   const rels = targets.map(t => normalizePath(t, ctx, fileMutation));
   if (mutating) {
     // Quoted '*' and '?' are literal text (for example a commit message), not globs.
@@ -857,6 +865,8 @@ function checkStatement(statement: string, ctx: GuardContext, depth: number): Vi
       if (violation) return violation;
     }
   }
+  // A lookup passes only when none of its names is an existing file or directory here.
+  if (lookup && !lookup.some(name => fs.lstatSync(targetPath(name, ctx), { throwIfNoEntry: false }))) return undefined;
   if (!inspectable(head, rest, words)) throw new Error('Unsupported shell command');
   const operands = (git ? git.args : rest).filter(t => !t.startsWith('-'));
   if (DELETE_HEADS.has(head) || MOVE_HEADS.has(head) || git?.sub === 'rm' || git?.sub === 'mv') {

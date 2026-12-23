@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Let the PreToolUse hook allow command lookups (which, command -v) without allowing the command they name",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}
