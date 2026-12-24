@@ -184,6 +184,15 @@ test('a script that PowerShell passes to PowerShell is checked with and without 
     `bash -c 'echo "a b"'`, `cmd /c 'echo "a b"'`, `pwsh -c 'echo "' '"b c"'`, `pwsh -c echo '"a b"'`]);
 });
 
+test('an expanded option stays refused however the shell spells the command next to it', t => {
+  const cwd = project(t);
+  const encoded = Buffer.from('ls | sort', 'utf16le').toString('base64');
+  for (const once of ['s\\ort', "'sort'", '/usr/bin/s\\ort', 'w\\hich forge', "command '-v' forge", 'comm\\and -v forge', "git '--no-pager' status", "bash -c 'sort'", `pwsh -enc ${encoded}`])
+    denies(cwd, 'Bash', [`${once}; find tests $X`, `rg $X src; ${once}`, `${once} && git log $X`, `bash -c 'tree $X'; ${once}`]);
+  denies(cwd, 'PowerShell', ["'sort'; find tests $X", 's`ort; find tests $X', "find tests $X; & 'where.exe' forge", "Get-Comm`and forge; rg $X src"]);
+  allows(cwd, 'Bash', ['ls | s\\ort; find tests -name order.test.ts', 'rg command src/*.ts', "rg 'sort' src/*.ts", 'cd src && rg total *.ts']);
+});
+
 test('an argument list is checked as the program receives it', t => {
   const cwd = project(t);
   denies(cwd, 'shell', [

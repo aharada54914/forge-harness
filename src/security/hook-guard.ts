@@ -40,8 +40,8 @@ interface GuardContext {
   blockNoVerify: boolean;
   toolCwd?: string;
   env: NodeJS.ProcessEnv;
-  /** Programs with options that write or delete must not receive an expanded word. */
-  literal?: boolean;
+  /** Shared by every statement and nested script of one tool call, in any order. Both together are refused. */
+  seen: { onceRefused: boolean; expandedOption: boolean };
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -493,8 +493,10 @@ const MOVE_HEADS = new Set(['mv', 'move', 'move-item', 'mi', 'rename-item', 'ren
 const COPY_HEADS = new Set(['cp', 'copy', 'copy-item', 'cpi']);
 // A name with a literal dollar sign is not read as a variable, so .. after it is not followed.
 const DOLLAR_PARENT = /\$.*\.\./;
-// Forms that this guard once refused outright; a command that uses one passes only with literal words.
-const LITERAL_ONLY = />&|&>|\|&|(?:^|[\s;|&])#|--no-pager|(?:^|[\n;|&])\s*(?:sort|which|where\.exe|command|get-command)\b/i;
+// Syntax and commands that this guard once refused outright. A call that uses one passes only when the programs
+// with options that write or delete receive literal words. A command is recognized after the shell has read its name.
+const ONCE_REFUSED_SYNTAX = />&|&>|\|&|(?:^|[\s;|&])#/;
+const ONCE_REFUSED_HEADS = new Set(['sort', 'which', 'where', 'command', 'get-command']);
 const OVERWRITE_HEADS = new Set(['tee', 'truncate', 'set-content', 'out-file', 'new-item', 'ni']);
 const DELETE_HEADS = new Set(['rm', 'unlink', 'rmdir', 'del', 'erase', 'rd', 'remove-item', 'ri', 'shred', 'trash']);
 const CMDLET = /^(?:[a-z]+-[a-z]+|cpi|mi|ni|ri|rni)$/;
@@ -860,6 +862,8 @@ function checkStatement(statement: ShellStatement, ctx: GuardContext, depth: num
   const words = statement.words.map(w => w.text);
   const text = words.join(' ');
   const { head, rest } = headOf(words);
+  if (ONCE_REFUSED_HEADS.has(head) || words[0].toLowerCase() === 'command' || words.includes('--no-pager')) ctx.seen.onceRefused = true;
+  if (['git', 'find', 'rg', 'tree'].includes(head) && statement.words.some(w => w.dynamic)) ctx.seen.expandedOption = true;
   if (head === 'pwsh' || head === 'powershell') {
     const flag = rest.findIndex(word => ENCODED_FLAG.test(word));
     if (flag < 0 || flag !== rest.length - 2 ||
@@ -925,8 +929,6 @@ function checkStatement(statement: ShellStatement, ctx: GuardContext, depth: num
   }
   // A lookup passes only when none of its names is an existing file or directory here.
   if (lookup && !lookup.some(name => fs.lstatSync(targetPath(name, ctx), { throwIfNoEntry: false }))) return undefined;
-  // An expanded word can become an option such as -delete.
-  if (ctx.literal && ['git', 'find', 'rg', 'tree'].includes(head) && statement.words.some(w => w.dynamic)) throw new Error('Expanded option');
   if (!inspectable(head, rest, statement.words)) throw new Error('Unsupported shell command');
   const operands = statement.words.slice(words.length - (git ? git.args : rest).length).filter(w => w.text && !w.text.startsWith('-'));
   if (DELETE_HEADS.has(head) || MOVE_HEADS.has(head) || git?.sub === 'rm' || git?.sub === 'mv') {
@@ -1043,7 +1045,7 @@ function changedDirectory(statement: ShellStatement, ctx: GuardContext): string 
 
 function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation | undefined {
   if (!command.trim() || command.length > 256 * 1024 || command.includes('\0')) throw new Error('Empty or invalid command');
-  if (LITERAL_ONLY.test(command)) ctx = { ...ctx, literal: true };
+  if (ONCE_REFUSED_SYNTAX.test(command)) ctx.seen.onceRefused = true;
   let ambiguous = false;
   if (ctx.shell === 'powershell' && command.includes('`')) {
     const spelling = powerShellSpelling(command);
@@ -1324,7 +1326,7 @@ export function evaluatePreToolHook(
     const cwd = opts.cwd ?? process.cwd();
     const reason = call.args.retirement_reason ?? call.args.reason ?? (isObject(raw) ? raw.reason : undefined);
     const config = loadProjectStackConfig(cwd, path.resolve(import.meta.dirname, '../..'));
-    const ctx: GuardContext = { cwd, shell: 'sh', protectedConfigs: [...BASE_PROTECTED_CONFIGS, ...effectiveProtectedConfigs(config)],
+    const ctx: GuardContext = { cwd, shell: 'sh', seen: { onceRefused: false, expandedOption: false }, protectedConfigs: [...BASE_PROTECTED_CONFIGS, ...effectiveProtectedConfigs(config)],
       blockNoVerify: config.plankton?.blockNoVerify !== false, reason: typeof reason === 'string' ? reason : undefined, env: opts.env ?? process.env };
     const workdir = call.args.workdir ?? call.args.cwd ?? call.args.Cwd ?? (isObject(raw) ? raw.tool_cwd ?? raw.cwd : undefined);
     if (workdir !== undefined) {
@@ -1332,6 +1334,8 @@ export function evaluatePreToolHook(
       ctx.toolCwd = fs.realpathSync.native(targetPath(workdir, ctx));
     }
     const violation = inspect(call, ctx);
+    // An expanded word can become an option such as -delete.
+    if (!violation && ctx.seen.onceRefused && ctx.seen.expandedOption) throw new Error('Expanded option');
     const host = opts.forceHost ?? call.host;
     return violation ? denyResult(host, detected, violation) : allowResult(host, detected);
   } catch {
