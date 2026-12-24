@@ -283,9 +283,37 @@ test('a name that differs only in case cannot stand in for a protected file', t 
     r.git('read-tree', r.base);
     r.git('update-index', '--add', '--cacheinfo', '100644,' + r.git('rev-parse', r.base + ':package.json') + ',' + file);
     r.git('commit', '-q', '-m', 'x');
-    const { findings } = checkDiff({ root: r.root, base: r.base, head: r.git('rev-parse', 'HEAD'), approvals: [], now: NOW });
-    assert.deepEqual(findings.map(f => f.code + ' ' + f.path), ['CONTROL_PLANE_TAMPERING ' + file]);
+    const added = r.git('rev-parse', 'HEAD');
+    const approval = { path: file, git_blob_sha: r.git('rev-parse', added + ':' + file), reason: 'x', replacement_ref: 'x', approved_by: 'dana',
+      expires_at: '2027-01-01T00:00:00Z', negative_parity_verified: true };
+    const codes = (base: string, head: string, approvals: unknown[]) =>
+      checkDiff({ root: r.root, base, head, approvals, now: NOW }).findings.map(f => f.code + ' ' + f.path);
+    const refused = ['CONTROL_PLANE_TAMPERING ' + file];
+    assert.deepEqual(codes(r.base, added, []), refused);
+    assert.deepEqual(codes(r.base, added, [approval]), []);
+    r.git('update-index', '--cacheinfo', '100644,' + r.git('rev-parse', r.base + ':.mutations') + ',' + file);
+    r.git('commit', '-q', '-m', 'x');
+    const rewritten = r.git('rev-parse', 'HEAD');
+    assert.deepEqual(codes(added, rewritten, []), refused, 'rewrite ' + file);
+    assert.deepEqual(codes(added, rewritten, [approval]), refused, 'rewrite under the first approval ' + file);
+    assert.deepEqual(codes(rewritten, r.base, []), file === '.forge/hooks/Entry.mjs' ? refused : [], 'remove ' + file);
+    const removal = { ...approval, git_blob_sha: r.git('rev-parse', rewritten + ':' + file) };
+    assert.deepEqual(codes(rewritten, r.base, [removal]), [], 'approved removal ' + file);
+    assert.deepEqual(checkDiff({ root: r.root, base: added, head: rewritten, approvals: [], now: NOW }).review, [file]);
   }
+});
+
+test('a guard file that is also a test cannot be renamed to a name that differs only in case', t => {
+  const r = repo(t);
+  r.git('config', 'core.ignorecase', 'false');
+  const [from, to] = ['.forge/hooks/a.test.mjs', '.forge/hooks/A.test.mjs'];
+  r.put(from, SUITE);
+  const base = r.commit();
+  r.git('update-index', '--force-remove', from);
+  r.git('update-index', '--add', '--cacheinfo', '100644,' + r.git('rev-parse', base + ':' + from) + ',' + to);
+  r.git('commit', '-q', '-m', 'x');
+  const { findings } = checkDiff({ root: r.root, base, head: r.git('rev-parse', 'HEAD'), approvals: [], now: NOW });
+  assert.deepEqual(findings.map(f => f.code + ' ' + f.path), ['CONTROL_PLANE_TAMPERING ' + to, 'TEST_DELETION_UNAPPROVED ' + from]);
 });
 
 test('a planted fault keeps its content', t => {

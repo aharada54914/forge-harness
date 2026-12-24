@@ -46,7 +46,7 @@ function changesBetween(root: string, base: string, head: string): Change[] {
 function sameTestPlace(from: string, to: string): boolean {
   const suffix = (file: string) => posix.basename(file).replace(/^[^.]*/, '');
   return TEST_FILE.test(from) && TEST_FILE.test(to) && posix.dirname(from) === posix.dirname(to) &&
-    suffix(from) === suffix(to) && !posix.basename(to).startsWith('.');
+    suffix(from) === suffix(to) && !posix.basename(to).startsWith('.') && !standsInForProtected(to);
 }
 
 function weakerTest(before: { path: string; text: string }, after: { path: string; text: string } | undefined): string | undefined {
@@ -137,6 +137,8 @@ const HOST_BY_FILE = new Map(Object.entries(HOOK_FILES).map(([host, file]) => [f
 const HOOK_OVERRIDES = new Set(['.claude/settings.local.json', '.codex/config.toml']);
 const isProtectedName = (path: string) => HOST_BY_FILE.has(path) || HOOK_OVERRIDES.has(path) || GUARD_FILE.test(path) ||
   path === APPROVALS || path.startsWith(APPROVALS + '/') || ['.npmrc', '.mutations', 'package.json'].includes(path);
+const fold = (path: string) => path.toUpperCase().toLowerCase();
+const standsInForProtected = (path: string) => path !== fold(path) && isProtectedName(fold(path));
 
 export function checkDiff({ root, base, head, approvals, now }: DiffRequest): { findings: DiffFinding[]; review: string[] } {
   const approved = approvalReader(approvals, now);
@@ -144,13 +146,14 @@ export function checkDiff({ root, base, head, approvals, now }: DiffRequest): { 
   const text = (v: Version) => git(root, ['cat-file', 'blob', v.sha]);
   const findings = changes.flatMap(change => {
     const finding = inspect(change, text);
-    // An approval names the content that goes away. For settings, and for a file that is new, it names the content that arrives.
-    const subject = HOOK_OVERRIDES.has(change.path) || change.path === '.npmrc' ? change.after : change.before ?? change.after;
+    // An approval names the content that goes away. Where the new content is the danger, it names the content that arrives.
+    const bindsNew = HOOK_OVERRIDES.has(change.path) || change.path === '.npmrc' || standsInForProtected(change.path);
+    const subject = bindsNew ? change.after ?? change.before : change.before ?? change.after;
     return finding && !(isFile(subject) && approved(subject)) ? [{ ...finding, path: change.path }] : [];
   });
   return {
     findings: findings.sort((a, b) => cmpCodeUnit(a.path, b.path)),
-    review: changes.map(c => c.after?.path ?? c.path).filter(path => CHECK_DEFINITION.test(path)).sort(cmpCodeUnit),
+    review: changes.map(c => c.after?.path ?? c.path).filter(path => CHECK_DEFINITION.test(fold(path))).sort(cmpCodeUnit),
   };
 }
 
@@ -158,8 +161,7 @@ function inspect({ path, before, after }: Change, text: (v: Version) => string):
   const tampering = (detail: string) => ({ code: 'CONTROL_PLANE_TAMPERING' as const, detail });
   if (after && /^changes\/(?:.+\/)?(?:\.epochs|state\.lock)(?:\/|$)/i.test(path)) return tampering('local locks and epoch journals are never committed');
   if (after && HOOK_OVERRIDES.has(path)) return tampering('these settings can override the hook registration');
-  const folded = path.toUpperCase().toLowerCase();
-  if (after && !before && path !== folded && isProtectedName(folded)) return tampering('macOS and Windows open this file in place of a protected one');
+  if (after && standsInForProtected(path)) return tampering('macOS and Windows open this file in place of a protected one');
   const kept = isFile(after) ? after : undefined;
   if (after && (path.startsWith(APPROVALS + '/') || path === APPROVALS && (!kept || refusing(() => !approvalReader(JSON.parse(text(kept)), 0)))))
     return tampering('later checks could not read this approval list');
