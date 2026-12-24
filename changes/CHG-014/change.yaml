@@ -1,0 +1,25 @@
+title: "Read hook commands the way the shell does: refuse what the reader cannot follow, allow plain 2>&1, sort and lookups"
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-014/exit-predicate.json
+    baseline_sha256: "2ab52bbbf2648d168bd546ebf7e1c7df994c42a778f54cffb935ea3406328a33"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+defect_layer: code-defect
+diagnosis_ref: "git:59ce09b26d2e4d98b34ea9f35dacc5f27add9aa7"
+schema: forge-change-request/v1
+change_id: CHG-014
+execution_mode: overdrive
+change_kind: bugfix
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-014/decisions.tsv
