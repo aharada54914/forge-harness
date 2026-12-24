@@ -842,10 +842,20 @@ function checkRedirects(statement: ShellStatement, ctx: GuardContext): Violation
 function checkStatement(statement: ShellStatement, ctx: GuardContext, depth: number): Violation | undefined {
   const nested = nestedScript(statement.words);
   if (nested) {
-    if (statement.words.some(w => w.dynamic || ctx.shell === 'powershell' && w.text.includes('"')))
+    // Windows PowerShell 5.1 drops the double quotes inside an argument, and PowerShell 7 keeps them.
+    // Between two arguments the quotes can also combine, so the script must be one word.
+    const requoted = ctx.shell === 'powershell' && statement.words.some(w => w.text.includes('"'));
+    if (statement.words.some(w => w.dynamic) || requoted && (nested.shell !== 'powershell' ||
+        !statement.words.some(w => w.text === nested.text) || /""|\\"|\\(?:\s|$)/.test(nested.text)))
       throw new Error('Nested script changed by the outer shell');
     if (depth >= MAX_DECODE_DEPTH) throw new Error('Excessive nested commands');
-    return checkRedirects(statement, ctx) ?? checkCommand(nested.text, { ...ctx, shell: nested.shell }, depth + 1);
+    const redirected = checkRedirects(statement, ctx);
+    if (redirected) return redirected;
+    for (const script of requoted ? [nested.text, nested.text.replaceAll('"', '')] : [nested.text]) {
+      const violation = checkCommand(script, { ...ctx, shell: nested.shell }, depth + 1);
+      if (violation) return violation;
+    }
+    return undefined;
   }
   const words = statement.words.map(w => w.text);
   const text = words.join(' ');

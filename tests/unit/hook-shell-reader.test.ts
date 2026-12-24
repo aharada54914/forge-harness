@@ -172,6 +172,18 @@ test('everyday commands with a list, a switch value or a joined pipe keep workin
     "'x' | Out-File tests/order.test.ts -Append:$false"]);
 });
 
+test('a script that PowerShell passes to PowerShell is checked with and without its double quotes', t => {
+  const cwd = project(t);
+  allows(cwd, 'PowerShell', [`pwsh -Command 'Write-Output "a b"'`, `powershell -NoProfile -c 'Set-Content src/a.ts "x"'`, `pwsh -c 'git log -1 "src"'`]);
+  assert.equal(decide(cwd, 'PowerShell', `powershell -Command 'S\`e\`t-C\`o\`ntent changes\\CHG-001\\state.json "{}"'`), 'CONTROL_PLANE_TAMPERING');
+  // Without the quotes these are two harmless paths.
+  assert.equal(decide(cwd, 'PowerShell', `pwsh -c 'Set-Content changes/CHG-001/a b/../state.json x'`), 'ALLOW');
+  assert.equal(decide(cwd, 'PowerShell', `pwsh -c 'Set-Content "changes/CHG-001/a b/../state.json" x'`), 'CONTROL_PLANE_TAMPERING');
+  denies(cwd, 'PowerShell', [`pwsh -c 'Write-Output "x; New-Item ${target}"'`, `pwsh -c 'Write-Output "x | tee AGENTS.md"'`, `pwsh -c 'New-Item "${target}"'`,
+    `pwsh -c 'Write-Output "a" "x > ${target}"'`, `pwsh -c 'Write-Output ""'`, `pwsh -c 'Write-Output "a\\"'`, `pwsh -c 'Write-Output "a" src\\'`,
+    `bash -c 'echo "a b"'`, `cmd /c 'echo "a b"'`, `pwsh -c 'echo "' '"b c"'`, `pwsh -c echo '"a b"'`]);
+});
+
 test('an argument list is checked as the program receives it', t => {
   const cwd = project(t);
   denies(cwd, 'shell', [
