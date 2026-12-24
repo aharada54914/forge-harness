@@ -1,0 +1,25 @@
+title: Make every command in the guides runnable by an agent under the hook
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-019/exit-predicate.json
+    baseline_sha256: "40116043b188ad2cfa649c1faefca37c2c229be02aa6b761d0e3c4d063ade0df"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+defect_layer: code-defect
+diagnosis_ref: "git:d0af5127c115cf14d6db5a8aa1e9f3031ee186fa"
+schema: forge-change-request/v1
+change_id: CHG-019
+execution_mode: overdrive
+change_kind: bugfix
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-019/decisions.tsv

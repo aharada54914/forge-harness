@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Make every command in the guides runnable by an agent under the hook",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}
