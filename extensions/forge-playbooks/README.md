@@ -4,14 +4,13 @@ Forge PlaybooksはForge Harnessと組み合わせて使える独立した開発�
 
 ## 最初の動作確認
 
-Node.js 24.24.0で動作確認しました。リポジトリのルートから`extensions/forge-playbooks`へ移動し、`npm ci --ignore-scripts`で依存パッケージを入れたあと、`npm test`と`npm run demo`で動作を確認します。Forge Harness側の依存パッケージはリポジトリのルートで別途導入します。
+Node.js 24.24.0で動作確認しました。リポジトリのルートで、Forge Harness側とForge Playbooks側の依存パッケージをそれぞれ入れたあと、`test`と`demo`で動作を確認します。
 
 ```sh
 npm ci
-cd extensions/forge-playbooks
-npm ci --ignore-scripts
-npm test
-npm run demo
+npm --prefix extensions/forge-playbooks ci --ignore-scripts
+npm --prefix extensions/forge-playbooks test
+npm --prefix extensions/forge-playbooks run demo
 ```
 
 デモは5分野のサンプルと、二つの保存先のうち片方で失敗するケースや、古い版の完了通知が遅れて届くケースなどを合成データで試します。クラウドや実機には接続しません。実際の環境でも成功すると判断するには、対象環境での検証が必要です。
@@ -19,15 +18,15 @@ npm run demo
 `qa/harness.mjs`は一時的なGitリポジトリを作り、APIにジョブを追加する例で、検証手順の更新と古い版からの変更拒否を実際のCLIで試します。試験後に一時フォルダは削除されます。隔離した環境での全検査や本番配備は行いません。
 
 ```sh
-node qa/harness.mjs ../..
+node extensions/forge-playbooks/qa/harness.mjs .
 ```
 
 ### ブラウザとHTTP API、SQLiteの連携試験
 
-リポジトリの`extensions/forge-playbooks`で`npm ci --ignore-scripts`を済ませ、`CHROME_BIN`にChromeまたはChromiumの実行ファイルのパスを指定して`node qa/live.mjs`を実行します。ローカルのHTTPサーバーと一時的なSQLiteファイルを使い、権限別の保存、8件の同時再送、列追加と再起動後の読み戻し、応答消失時の結果照会を検証します。
+依存パッケージを入れたあと、リポジトリのルートで`qa/live.mjs`にChromeまたはChromiumの実行ファイルのパスを渡して実行します。Linuxでは`which google-chrome`でパスを調べられます。ローカルのHTTPサーバーと一時的なSQLiteファイルを使い、権限別の保存、8件の同時再送、列追加と再起動後の読み戻し、応答消失時の結果照会を検証します。
 
 ```sh
-CHROME_BIN="$(command -v google-chrome)" node qa/live.mjs
+node extensions/forge-playbooks/qa/live.mjs /path/to/chrome
 ```
 
 `app`が`PASS`、`ui`が`BLOCKED`、`device`が`false`なら想定どおりです。画面幅390ピクセルのブラウザではスマートフォン実機と人によるレビューの証拠を用意できないため、判定保留が期待値になります。実際にAzureやAWSへ配備する試験は含みません。
@@ -40,8 +39,9 @@ CHROME_BIN="$(command -v google-chrome)" node qa/live.mjs
 npm pack
 ```
 
+利用先のプロジェクトのルートで実行します。
+
 ```sh
-cd /path/to/orders
 npm install --save-dev --ignore-scripts /path/to/forge-playbooks-0.1.1.tgz
 npm exec -- forge-pb inspect
 ```
@@ -50,11 +50,12 @@ npm exec -- forge-pb inspect
 
 [Forge Harness](../../README.md) · [Codex](../../.agents/plugins/marketplace.json) · [Claude Code](../../.claude-plugin/marketplace.json)
 
+ホストのCLIにプラグインを登録します。Forgeのフックは`codex`と`claude`のコマンドを拒否するため、`forge init`をしていないフォルダーで実行してください。`/path/to/forge-harness`はリポジトリの絶対パスに置き換えます。
+
 ### Codex（Bash）
 
 ```sh
-cd /path/to/forge-harness
-codex plugin marketplace add "$PWD"
+codex plugin marketplace add /path/to/forge-harness
 codex plugin add forge-playbooks@forge-extensions
 codex plugin list --marketplace forge-extensions --json
 ```
@@ -62,18 +63,17 @@ codex plugin list --marketplace forge-extensions --json
 ### Claude Code（Bash）
 
 ```sh
-cd /path/to/forge-harness
-claude plugin marketplace add "$PWD"
+claude plugin marketplace add /path/to/forge-harness
 claude plugin install forge-playbooks@forge-extensions
 claude plugin list
 ```
 
 ### CLI（Bash）
 
+利用先のプロジェクトのルートで実行します。
+
 ```sh
-cd /path/to/orders
-export PATH="$PWD/node_modules/.bin:$PATH"
-forge-pb inspect
+npm exec -- forge-pb inspect
 ```
 
 ## 分野の選択
@@ -121,12 +121,12 @@ npm exec -- forge-pb skill refresh --app orders --path api/orders.ts --write
 
 [入力例と処理の順序](qa/harness.mjs)
 
-次の各コマンドは対象プロジェクトのルートで実行します。`CHG-001`は`forge plan`が返した変更IDに、目標は登録した文面に置き換えてください。入力用のJSONはそれぞれの実行前に用意し、ローカルに導入した`forge-pb`は`npm exec -- forge-pb`と読み替えます。
+次の各コマンドは対象プロジェクトのルートで実行します。`CHG-001`は`forge plan`が返した変更IDに、目標は登録した文面に置き換えてください。入力用のJSONはそれぞれの実行前に用意します。`forge-pb`はプロジェクトに導入したものを`npm exec`で呼び出します。
 
 従来の`forge verify-skill init orders`はWebの起動確認用ひな形を作ります。プロジェクトに合わせて先に下書きを保存しておき、`--project`を付けると、Forgeがその最新版を参照する入口を`.agents`と`.claude`に作ります。既存の異なるファイルは上書きしません。
 
 ```sh
-forge-pb skill draft --app orders --write
+npm exec -- forge-pb skill draft --app orders --write
 forge verify-skill init orders --project
 ```
 
@@ -142,9 +142,9 @@ forge plan "Save orders using the API" --check "node --test"
 
 ```sh
 forge plan show --change CHG-001 --json > state.json
-forge-pb plan --input input.json > plan.json
-forge-pb revise --input proposal.json > revision.json
-forge-pb bridge --input link.json > selection.json
+npm exec -- forge-pb plan --input input.json > plan.json
+npm exec -- forge-pb revise --input proposal.json > revision.json
+npm exec -- forge-pb bridge --input link.json > selection.json
 forge plan revise --change CHG-001 --file selection.json --json
 ```
 
@@ -155,10 +155,11 @@ forge gate-calibration
 forge verify --change CHG-001
 ```
 
-取り込み時に別の変更も入ってコードが変わった場合、検証した版と取り込み後の版を照合して必要な検査を再実行します。従来のnpmプロジェクトに加えて、`package.json`を持たないプロジェクトでも、事前に定めたNode.jsやPythonの対応コマンドで試験でき、結果が空の場合は成功になりません。
+取り込み時に別の変更も入ってコードが変わった場合、検証した版と取り込み後の版を照合して必要な検査を再実行します。1行目で表示された40桁を`MERGE_SHA`の位置に入れてください。従来のnpmプロジェクトに加えて、`package.json`を持たないプロジェクトでも、事前に定めたNode.jsやPythonの対応コマンドで試験でき、結果が空の場合は成功になりません。
 
 ```sh
-forge verify --change CHG-001 --merged-sha "$(git rev-parse HEAD)"
+git rev-parse HEAD
+forge verify --change CHG-001 --merged-sha MERGE_SHA
 ```
 
 ### CLI の入力と出力

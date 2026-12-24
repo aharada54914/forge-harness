@@ -27,7 +27,7 @@ jobs:
           npm ci --ignore-scripts
           npm test
           node qa/harness.mjs ../..
-          CHROME_BIN="$(command -v google-chrome)" node qa/live.mjs
+          node qa/live.mjs "$(command -v google-chrome)"
           pack=$(npm pack --silent)
           scratch=$(mktemp -d)
           tar -xzf "$pack" -C "$scratch" --strip-components=1

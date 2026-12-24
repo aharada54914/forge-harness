@@ -1,4 +1,4 @@
-// Run with CHROME_BIN=/path/to/chrome node qa/live.mjs. Loopback and throwaway data only.
+// Run with node qa/live.mjs /path/to/chrome. Loopback and throwaway data only.
 import {strict as assert} from 'node:assert'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
@@ -66,7 +66,7 @@ try {
   const denied=await post('denied','viewer')
   const before=count()
   assert.equal(before,0)
-  browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true})
+  browser=await chromium.launch({executablePath:process.argv[2],headless:true})
   const page=await browser.newPage({viewport:{width:390,height:844}})
   page.setDefaultTimeout(8000)
   await page.goto(base)

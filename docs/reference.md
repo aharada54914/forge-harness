@@ -9,12 +9,12 @@
 
 [導入と使い方](../extensions/forge-playbooks/README.md) · [入力例と処理の順序](../extensions/forge-playbooks/qa/harness.mjs)
 
-次の各コマンドは対象プロジェクトのルートで実行します。`CHG-001`は`forge plan`が返した変更IDに、目標は登録した文面に置き換えてください。入力用のJSONはそれぞれの実行前に用意し、ローカルに導入した`forge-pb`は`npm exec -- forge-pb`と読み替えます。
+次の各コマンドは対象プロジェクトのルートで実行します。`CHG-001`は`forge plan`が返した変更IDに、目標は登録した文面に置き換えてください。入力用のJSONはそれぞれの実行前に用意します。`forge-pb`はプロジェクトに導入したものを`npm exec`で呼び出します。
 
 従来の`forge verify-skill init orders`はWebの起動確認用ひな形を作ります。プロジェクトに合わせて先に下書きを保存しておき、`--project`を付けると、Forgeがその最新版を参照する入口を`.agents`と`.claude`に作ります。既存の異なるファイルは上書きしません。
 
 ```sh
-forge-pb skill draft --app orders --write
+npm exec -- forge-pb skill draft --app orders --write
 forge verify-skill init orders --project
 ```
 
@@ -30,9 +30,9 @@ forge plan "Save orders using the API" --check "node --test"
 
 ```sh
 forge plan show --change CHG-001 --json > state.json
-forge-pb plan --input input.json > plan.json
-forge-pb revise --input proposal.json > revision.json
-forge-pb bridge --input link.json > selection.json
+npm exec -- forge-pb plan --input input.json > plan.json
+npm exec -- forge-pb revise --input proposal.json > revision.json
+npm exec -- forge-pb bridge --input link.json > selection.json
 forge plan revise --change CHG-001 --file selection.json --json
 ```
 
@@ -407,10 +407,10 @@ Node.js の `--permission` を使う場合は、判定用の子プロセスを�
 ```sh
 npm test
 node --test 'tests/properties/*.property.test.ts'
-FORGE_PBT_SEED=123 FORGE_PBT_RUNS=200 node --test tests/properties/hook-guard.property.test.ts
+node tests/properties/replay.ts --seed 123 --runs 200 tests/properties/hook-guard.property.test.ts
 ```
 
-縮小付きプロパティテストは 12 スイート・68 プロパティで構成されています。失敗時は表示された `FORGE_PBT_SEED` とプロパティ名を指定して同じ反例を再現できます。[縮小 PBT 実装](../tests/properties/shrinking-pbt.ts)・[フック PBT 例](../tests/properties/hook-guard.property.test.ts)
+縮小付きプロパティテストは 12 スイート・68 プロパティで構成されています。失敗時は、表示された `FORGE_PBT_SEED` の値を `replay.ts` の `--seed` に渡すと、同じ反例を再現できます。[縮小 PBT 実装](../tests/properties/shrinking-pbt.ts)・[フック PBT 例](../tests/properties/hook-guard.property.test.ts)
 
 ### ミュータントによるテストゲート校正
 
@@ -427,14 +427,13 @@ FORGE_PBT_SEED=123 FORGE_PBT_RUNS=200 node --test tests/properties/hook-guard.pr
 
 ```sh
 node formal/model-checker.ts
-node --test tests/formal/*.formal.test.ts
+node --test 'tests/formal/*.formal.test.ts'
 ```
 
-TypeScript チェッカーは 8 モデル合計 14,649 状態・85,238 遷移を探索し、不変条件違反・デッドロック・未探索キューが 1 件でもあれば非ゼロで終了します。TLC 2.19 で TLA+ 仕様を直接検証する場合は、`tla2tools.jar` の絶対パスを `TLA_JAR` に設定して実行します。
+TypeScript チェッカーは 8 モデル合計 14,649 状態・85,238 遷移を探索し、不変条件違反・デッドロック・未探索キューが 1 件でもあれば非ゼロで終了します。TLC 2.19 で TLA+ 仕様を直接検証する場合は、`tla2tools.jar` の絶対パスを渡して実行します。Java が必要です。全仕様に加えて、わざと壊した仕様で反例が出ることも確認します。
 
 ```sh
-cd formal
-java -cp "$TLA_JAR" tlc2.TLC -workers 1 -fp 0 -config FencedEpochProtocol.cfg FencedEpochProtocol.tla
+npm run tlc -- /path/to/tla2tools.jar
 ```
 
 | 変更した仕組み | 更新・再検証する TLA+ モデル |

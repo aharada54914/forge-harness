@@ -31,10 +31,9 @@ Forge PlaybooksはForge Harnessと組み合わせて使える独立した開発�
 
 ```sh
 npm ci
-cd extensions/forge-playbooks
-npm ci --ignore-scripts
-npm run demo
-node qa/harness.mjs ../..
+npm --prefix extensions/forge-playbooks ci --ignore-scripts
+npm --prefix extensions/forge-playbooks run demo
+node extensions/forge-playbooks/qa/harness.mjs .
 ```
 
 [導入と使い方](extensions/forge-playbooks/README.md) · [検証計画の改訂](docs/reference.md#adaptive)
@@ -122,16 +121,18 @@ flowchart TD
 
 ```sh
 npm ci
-FORGE_BIN="$PWD/bin/forge.mjs"
-forge() { node "$FORGE_BIN" "$@"; }
+npm link
 forge --version
 ```
+
+`npm link` は、このチェックアウトの `forge` を `PATH` から使えるようにします。グローバル領域に書き込めない環境では実行せず、以降の `forge` を `node /path/to/forge-harness/bin/forge.mjs` に読み替えます。
 
 **2. 初回コミット済みの対象プロジェクトを初期化し、環境を診断します。**
 テストコードとミュータント定義（`.mutations`）はプロジェクト側で用意します。すぐ試したい場合は、テストとミュータントが揃った Orders サンプルを参照してください。[Orders サンプル](examples/pilot-trial/run-pilot.ts)
 
+対象プロジェクトのルートディレクトリで実行します。
+
 ```sh
-cd /path/to/project
 forge init
 forge doctor --json
 forge doctor --isolation-preflight --json
@@ -407,37 +408,44 @@ Linux で OS サンドボックスを有効にするには、次の 3 つが必�
 
 <details><summary><strong>Windows（Windows PowerShell 5.1・PowerShell 7）</strong></summary>
 
+Forge Harness のリポジトリで依存パッケージを入れます。
+
 ```powershell
-npm.cmd ci
-$ForgeBin = (Resolve-Path .\bin\forge.mjs).Path
-function forge { & node $ForgeBin @args }
-Set-Location C:\path\to\project
-forge init
-forge doctor --json
-forge doctor --isolation-preflight --json
+cmd /c npm ci
+```
+
+対象プロジェクトのルートディレクトリで実行します。`C:\path\to\forge-harness` は Forge Harness の場所に置き換えます。
+
+```powershell
+node C:\path\to\forge-harness\bin\forge.mjs init
+node C:\path\to\forge-harness\bin\forge.mjs doctor --json
+node C:\path\to\forge-harness\bin\forge.mjs doctor --isolation-preflight --json
 ```
 
 Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保護された名前付きパイプ（named pipe）を使います。生成された PowerShell ランチャーは `exit $LASTEXITCODE` で拒否コードを親プロセスへ返します。Windows PowerShell 5.1 は PowerShell 7 と既定の文字コードが異なり、日本語環境の CP932 経由では非 ASCII 文字が化ける場合があります。
 
 Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContainer を使用します。WSL は不要です。x64 または ARM64 の Node.js を使用し、Windows Update で [Microsoft の対応ビルド](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) に更新してください。`forge doctor --isolation-preflight --json` は初期化したプロジェクト内で実行します。テストプロセスが一時領域に書けること、検証用ファイルの読み出しと作業ツリーへの書き込みが拒否されることを確認します。OS が隔離を提供できない場合、自律実行は停止します。
 
-**600文字のパスでの起動**　ローカル NTFS 上の Forge と既存のプロジェクトに、短い場所から PowerShell で次のようにアクセスできます。各変数は実際の絶対パスに置き換えます。最初のコマンドは依存パッケージのインストール前に実行できます。利用するホストだけにプラグインを導入し、診断の前に各ホストでプロジェクトの信頼とフックの有効化を確認してください。
+**600文字のパスでの起動**　ローカル NTFS 上の Forge と既存のプロジェクトに、短い場所から PowerShell で次のようにアクセスできます。最初に、Forge とプロジェクトの短いパスをそれぞれ表示します。例のパスは実際の絶対パスに置き換えます。この 2 つは依存パッケージのインストール前に実行できます。
 
 ```powershell
-$forgeRoot = 'C:\長いインストール先\forge-harness'
-$projectRoot = 'C:\長い作業先\project'
-$forge = node "$forgeRoot\bin\forge.mjs" windows-path $forgeRoot
-if ($LASTEXITCODE) { throw 'Forge path unavailable' }
-$project = node "$forge\bin\forge.mjs" windows-path $projectRoot
-if ($LASTEXITCODE) { throw 'Project path unavailable' }
-Set-Location -LiteralPath $forge
-npm.cmd ci
-if ($LASTEXITCODE) { throw 'npm ci failed' }
+node 'C:\長いインストール先\forge-harness\bin\forge.mjs' windows-path 'C:\長いインストール先\forge-harness'
+node 'C:\長いインストール先\forge-harness\bin\forge.mjs' windows-path 'C:\長い作業先\project'
+```
+
+表示された Forge の短いパスを作業フォルダーにして実行します。プラグインは利用するホストだけに導入します。
+
+```powershell
+cmd /c npm ci
 node .\bin\forge.mjs plugin install --only claude
 node .\bin\forge.mjs plugin install --only codex
-Set-Location -LiteralPath $project
-node "$forge\bin\forge.mjs" init .
-node "$forge\bin\forge.mjs" doctor --isolation-preflight --json
+```
+
+表示されたプロジェクトの短いパスを作業フォルダーにして実行します。`C:\short\forge` は Forge の短いパスに置き換えます。診断の前に、各ホストでプロジェクトの信頼とフックの有効化を確認してください。
+
+```powershell
+node 'C:\short\forge\bin\forge.mjs' init .
+node 'C:\short\forge\bin\forge.mjs' doctor --isolation-preflight --json
 ```
 
 `windows-path` は必要に応じて `%LOCALAPPDATA%\ForgeHarness\paths` にジャンクションを作ります。元の場所にファイルを残し、リンクを再利用する際は接続先を確認します。Node.js、Git、TEMP、LOCALAPPDATA は短いパスを使います。PowerShell やエディタも短縮先から起動してください。単一ファイル名の長さ、UNC、外部ツールの制限は変わりません。Git for Windows ではルート自体が長いと `git status` や `git commit` が失敗することがあります。Git 操作を含む開発には短いルートを使い、その下の長いファイル名には `git config --local core.longpaths true` を設定してください。[検証結果とスキップ24件の内訳](docs/windows-verification.md)

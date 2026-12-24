@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-: "${TLA_JAR:?Set TLA_JAR to the absolute path of the CI-pinned tla2tools.jar}"
+TLA_JAR="${1:?Pass the absolute path of the CI-pinned tla2tools.jar}"
 scratch_dir=$(mktemp -d "${TMPDIR:-/tmp}/forge-tlc.XXXXXXXX")
 trap 'rm -rf "$scratch_dir"' EXIT
 run_tlc() {

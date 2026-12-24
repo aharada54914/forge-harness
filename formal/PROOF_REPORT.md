@@ -24,7 +24,7 @@ TLC は 25,937 状態を生成し、8,464 固有状態を探索した。違反�
 [実装照合](index-receipt-observations.ts) は HEAD、作業ファイル、ステージ内容、index 形式（v2/v4）をそれぞれ 2 通りに設定し、本番の `computeWorktreeStateDigest` を 16 回呼ぶ。TLC は観測したハッシュで同じ 2 不変条件を再検査する。旧版 `cb30a7c` の観測値では `NoFalseStale` の反例を再現できる。再実行には CI が SHA-256 を固定した JAR を指定する。
 
 ```sh
-TLA_JAR=/absolute/path/to/tla2tools.jar bash formal/check-tlc.sh
+npm run tlc -- /path/to/tla2tools.jar
 ```
 
 モデルが対象とするのは、他のゲートが成立した状態での証跡比較である。Git コマンドの並行実行中に起きる全順序、実 OS のクラッシュ、ハッシュ衝突をこの照合で保証することはできない。ゲートの実動作とステージのフラグや競合は別途 CLI と実 Git のテストで検査する。
@@ -84,9 +84,9 @@ daemon のソケット所有者・peer credentials、キャッシュ失効、sch
 | INV-8 | `40fe917a29c42d8349eca9dea5047d6c382237d4f1e41a68f4a50f35664adade` |
 
 ```sh
-rtk proxy node formal/model-checker.ts
-rtk proxy node --test tests/formal/*.formal.test.ts
-rtk proxy npm test
+node formal/model-checker.ts
+node --test 'tests/formal/*.formal.test.ts'
+npm test
 ```
 
 TLC 2.19 は各仕様のディレクトリで `java -cp "$TLA_JAR" tlc2.TLC -workers 1 -fp 0 -config <model>.cfg <model>.tla` を実行した。全 8 件のログで `No error has been found` と残キュー 0 を確認した。
