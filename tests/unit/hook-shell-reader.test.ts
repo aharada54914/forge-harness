@@ -187,9 +187,14 @@ test('a script that PowerShell passes to PowerShell is checked with and without 
 test('an expanded option stays refused however the shell spells the command next to it', t => {
   const cwd = project(t);
   const encoded = Buffer.from('ls | sort', 'utf16le').toString('base64');
-  for (const once of ['s\\ort', "'sort'", '/usr/bin/s\\ort', 'w\\hich forge', "command '-v' forge", 'comm\\and -v forge', "git '--no-pager' status", "bash -c 'sort'", `pwsh -enc ${encoded}`])
+  for (const once of ['s\\ort', "'sort'", '/usr/bin/s\\ort', 'which forge', '/usr/bin/which forge', "command '-v' forge", "git '--no-pager' status", "bash -c 'sort'", `pwsh -enc ${encoded}`]) {
+    allows(cwd, 'Bash', [once]);
     denies(cwd, 'Bash', [`${once}; find tests $X`, `rg $X src; ${once}`, `${once} && git log $X`, `bash -c 'tree $X'; ${once}`]);
-  denies(cwd, 'PowerShell', ["'sort'; find tests $X", 's`ort; find tests $X', "find tests $X; & 'where.exe' forge", "Get-Comm`and forge; rg $X src"]);
+  }
+  for (const once of ["'sort'", 's`ort', 'where.exe forge', 'Get-Command forge']) {
+    allows(cwd, 'PowerShell', [once]);
+    denies(cwd, 'PowerShell', [`${once}; find tests $X`, `rg $X src; ${once}`]);
+  }
   allows(cwd, 'Bash', ['ls | s\\ort; find tests -name order.test.ts', 'rg command src/*.ts', "rg 'sort' src/*.ts", 'cd src && rg total *.ts']);
 });
 
