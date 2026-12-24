@@ -319,10 +319,15 @@ test('a guard file that is also a test cannot be renamed to a name that differs 
 test('a planted fault keeps its content', t => {
   const r = repo(t);
   const [first] = r.read('.mutations').split('\n');
-  for (const change of [{ find: 'import' }, { replace: '}{' }, { test: 'tests/unit/other.test.ts' }, { failure_marker: 'x' }]) {
-    r.put('.mutations', r.git('show', r.base + ':.mutations').replace(first, JSON.stringify({ ...JSON.parse(first), ...change })) + '\n');
+  const catalog = r.git('show', r.base + ':.mutations');
+  const { id, path, find, title } = JSON.parse(first);
+  const win32 = { id: id + '-windows', path, find, replace: '}{', title };
+  for (const change of [{ find: 'import' }, { replace: '}{' }, { test: 'tests/unit/other.test.ts' }, { failure_marker: 'x' }, { win32: null }, { win32 }]) {
+    r.put('.mutations', catalog.replace(first, () => JSON.stringify({ ...JSON.parse(first), ...change })) + '\n');
     assert.deepEqual(r.codes(), ['PLANTED_FAULT_REMOVED .mutations'], JSON.stringify(change));
   }
+  r.put('.mutations', catalog + '\n' + JSON.stringify({ ...JSON.parse(first), id: id + '-new', win32: null }) + '\n');
+  assert.deepEqual(r.codes(), [], 'a new fault may leave Windows out');
 });
 
 test('Claude Code settings keep their environment and the files that sandboxed commands may not write', t => {

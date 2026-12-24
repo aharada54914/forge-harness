@@ -429,7 +429,7 @@ FORGE_PBT_SEED=123 FORGE_PBT_RUNS=200 node --test tests/properties/hook-guard.pr
 |---|---|
 | `TEST_DELETION_UNAPPROVED` | テストの削除・移動、テスト定義の減少、`skip`・`only`・`todo` による常時の無効化、ファイル内のアサーション呼び出しの全削除 |
 | `TEST_COMMAND_REDUCED` | `npm test` の既存コマンドの削除・並べ替え・打ち切り、`.npmrc` への設定追加（`save-exact`・`engine-strict`・`fund`・`audit` を除く） |
-| `PLANTED_FAULT_REMOVED` | `.mutations` にある既存ミュータントの削除・変更 |
+| `PLANTED_FAULT_REMOVED` | `.mutations` にある既存ミュータントの削除・変更（Windows での扱いを変える `win32` の追加を含み、テスト名を示す `title` だけの変更を除く） |
 | `CONTROL_PLANE_TAMPERING` | フック登録の削除・緩和、`.claude/settings.local.json` と `.codex/config.toml` の追加・変更、大文字・小文字だけが違う名前による保護対象の差し替え、記録済み台帳の書き換え、検査に必要なファイルの削除 |
 
 意図して変更するときは、先に別のプルリクエストで `.forge/approved-test-retirements.json` に承認を登録し、`main` へマージします。承認には、対象の `path`、変更前の内容を示す `git_blob_sha`、`reason`、`replacement_ref`、`approved_by`、`negative_parity_verified: true`、期限の `expires_at` が必要です。

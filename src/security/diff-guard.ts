@@ -75,10 +75,9 @@ function testCommandReduced(before: string, after: string): boolean {
 function plantedFaultRemoved(before: string, after: string): boolean {
   const faults = (text: string): Fields[] => text.split('\n').filter(line => line.trim()).map(line => JSON.parse(line));
   const kept = new Map(faults(after).map(fault => [fault.id, fault]));
-  // The title follows the test that catches the fault, and a Windows variant may be added.
+  // The title follows the test that catches the fault. An added `win32` replaces or drops the fault on Windows, so it is a change.
   return faults(before).some(({ title: _title, ...was }) => {
     const { title: _now, ...now } = kept.get(was.id) ?? {};
-    if (!('win32' in was)) delete now.win32;
     return !isDeepStrictEqual(now, was);
   });
 }
