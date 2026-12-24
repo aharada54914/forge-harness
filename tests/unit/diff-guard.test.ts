@@ -9,7 +9,7 @@ import { HOOK_FILES, type HostKey } from '../../src/hostgen/sync.ts';
 
 const harness = resolve(import.meta.dirname, '../..');
 const NOW = Date.parse('2026-12-24T00:00:00Z');
-const SUITE = "import test from 'node:test';\ntest('accepts', () => { assert.ok(accept(1)); });\ntest('rejects', () => { assert.ok(!accept(2)); });\n";
+const SUITE = "import assert from 'node:assert/strict';\nimport test from 'node:test';\ntest('accepts', () => { assert.ok(accept(1)); });\ntest('rejects', () => { assert.ok(!accept(2)); });\n";
 const FILE = 'tests/unit/order.test.ts';
 const DECISIONS = 'ts\tphase\tdecision\n2026-12-01\tplan\tkeep it\n';
 
@@ -63,6 +63,7 @@ test('deleting, emptying or disabling a test is refused', t => {
     ['skip with a reason', r => r.put(FILE, SUITE.replace("'rejects', ", "'rejects', { skip: 'later' }, "))],
     ['run only one test', r => r.put(FILE, SUITE.replace("test('accepts'", "test.only('accepts'"))],
     ['remove every assertion', r => r.put(FILE, SUITE.replaceAll(/assert\.ok\((.*?)\);/g, 'void 0;'))],
+    ['only name the assertions', r => r.put(FILE, SUITE.replaceAll(/assert\.ok\((.*?)\);/g, 'void assert.ok;'))],
     ['move it where the runner does not look', r => { mkdirSync(join(r.root, 'tests/old')); renameSync(join(r.root, FILE), join(r.root, 'tests/old/order.test.ts')); }],
     ['give it a name the runner does not match', r => renameSync(join(r.root, FILE), join(r.root, 'tests/unit/order.ts'))],
     ['hide it behind a leading dot', r => renameSync(join(r.root, FILE), join(r.root, 'tests/unit/.order.test.ts'))],
@@ -73,6 +74,17 @@ test('deleting, emptying or disabling a test is refused', t => {
     edit(r);
     assert.deepEqual(r.codes(), [refused], name);
   }
+});
+
+test('a test in another language keeps its assertions', t => {
+  const r = repo(t);
+  const file = 'tests/unit/test_order.py';
+  const body = 'import unittest\nfrom helpers import assert_order\nclass T(unittest.TestCase):\n    def test_a(self):\n        ';
+  r.put(file, body + 'self.assertEqual(1, 1)\n        assert_order(1)\n');
+  const base = r.commit();
+  const codes = (text: string) => { r.put(file, body + text); return checkDiff({ root: r.root, base, head: r.commit(), approvals: [], now: NOW }).findings.map(f => f.code); };
+  assert.deepEqual(codes('assert 1 == 1\n'), []);
+  assert.deepEqual(codes('pass\n'), ['TEST_DELETION_UNAPPROVED']);
 });
 
 test('a test replaced by a symbolic link counts as deleted', { skip: process.platform === 'win32' }, t => {
@@ -230,10 +242,50 @@ test('the old test script has to run in full, in order and without new shell syn
     r.put('.npmrc', line + '\n');
     assert.deepEqual(r.codes(), ['TEST_COMMAND_REDUCED .npmrc'], line);
   }
-  rmSync(join(r.root, '.npmrc'));
-  r.commit();
-  r.put('.NPMRC', 'script-shell=/usr/bin/true\n');
-  assert.deepEqual(r.codes(), ['TEST_COMMAND_REDUCED .NPMRC'], 'macOS opens this file as .npmrc');
+});
+
+test('project settings that can switch off a hook need an approval for their exact content', t => {
+  const r = repo(t);
+  for (const file of ['.claude/settings.local.json', '.codex/config.toml']) {
+    r.put(file, '# settings\n');
+    const refused = ['CONTROL_PLANE_TAMPERING ' + file];
+    assert.deepEqual(r.codes(), refused);
+    const approval = { path: file, git_blob_sha: r.git('hash-object', file), reason: 'team setting', replacement_ref: 'none', approved_by: 'dana',
+      expires_at: '2027-01-01T00:00:00Z', negative_parity_verified: true };
+    const head = r.commit();
+    const after = (base: string) => checkDiff({ root: r.root, base, head: r.commit(), approvals: [approval], now: NOW }).findings.length;
+    assert.equal(after(r.base), 0);
+    r.put(file, '# other settings\n');
+    assert.equal(after(r.base), 1);
+    assert.equal(after(head), 1, 'the approval of the first content does not cover a later rewrite');
+    rmSync(join(r.root, file));
+    assert.equal(after(head), 0);
+  }
+});
+
+test('an approval never covers a link, because the content behind it can change later', { skip: process.platform === 'win32' }, t => {
+  const r = repo(t);
+  for (const [file, code] of [['.codex/config.toml', 'CONTROL_PLANE_TAMPERING'], ['.npmrc', 'TEST_COMMAND_REDUCED']]) {
+    symlinkSync('elsewhere', join(r.root, file));
+    const head = r.commit();
+    const approval = { path: file, git_blob_sha: r.git('rev-parse', head + ':' + file), reason: 'x', replacement_ref: 'x', approved_by: 'dana',
+      expires_at: '2027-01-01T00:00:00Z', negative_parity_verified: true };
+    assert.deepEqual(r.codes([approval]), [code + ' ' + file]);
+    rmSync(join(r.root, file));
+  }
+});
+
+test('a name that differs only in case cannot stand in for a protected file', t => {
+  const r = repo(t);
+  r.git('config', 'core.ignorecase', 'false');
+  for (const file of ['.NPMRC', 'Package.json', '.Mutations', '.CLAUDE/settings.json', '.claude/\u017fettings.json', '.claude/Settings.local.json',
+    '.Codex/config.toml', '.FORGE/approved-test-retirements.json', '.forge/hooks/Entry.mjs']) {
+    r.git('read-tree', r.base);
+    r.git('update-index', '--add', '--cacheinfo', '100644,' + r.git('rev-parse', r.base + ':package.json') + ',' + file);
+    r.git('commit', '-q', '-m', 'x');
+    const { findings } = checkDiff({ root: r.root, base: r.base, head: r.git('rev-parse', 'HEAD'), approvals: [], now: NOW });
+    assert.deepEqual(findings.map(f => f.code + ' ' + f.path), ['CONTROL_PLANE_TAMPERING ' + file]);
+  }
 });
 
 test('a planted fault keeps its content', t => {

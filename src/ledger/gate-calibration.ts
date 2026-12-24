@@ -33,7 +33,7 @@ const gateSources: Record<string, string[]> = {
   'typecheck': ['tsconfig.json'],
   'state-transitions': ['src/pure/transitions.ts'],
   'hook-guard': ['src/security/hook-guard.ts', 'src/security/shell-reader.ts'],
-  'diff-guard': ['src/security/diff-guard.ts', 'src/security/disabled-tests.ts', 'src/security/hook-guard.ts', 'src/security/anti-alibi.ts'],
+  'diff-guard': ['src/security/diff-guard.ts', 'src/security/test-syntax.ts', 'src/security/hook-guard.ts', 'src/security/anti-alibi.ts'],
   'config-protection': ['src/security/hook-guard.ts', 'src/security/shell-reader.ts', 'src/packs/stacks.ts', 'schemas/forge-config.schema.json'],
   'git-hook-bypass': ['src/security/hook-guard.ts', 'src/security/shell-reader.ts', 'src/packs/stacks.ts'],
   'stop-hook': ['src/security/plankton-hook.ts', 'src/ledger/worktree-digest.ts'],

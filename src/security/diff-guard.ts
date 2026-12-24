@@ -2,9 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { HOOK_FILES, type HostKey } from '../hostgen/sync.ts';
-import { executableCode } from './anti-alibi.ts';
-import { disabledTestCount } from './disabled-tests.ts';
 import { TEST_FILE, testDefinitionCount } from './hook-guard.ts';
+import { readTest } from './test-syntax.ts';
 import { cmpCodeUnit } from '../packs/support.ts';
 
 /**
@@ -50,11 +49,8 @@ function sameTestPlace(from: string, to: string): boolean {
     suffix(from) === suffix(to) && !posix.basename(to).startsWith('.');
 }
 
-const ASSERTION = /\b(?:assert|expect)\w*\b/g;
-
 function weakerTest(before: { path: string; text: string }, after: { path: string; text: string } | undefined): string | undefined {
-  const count = ({ path, text }: typeof before) => ({ tests: testDefinitionCount(path, text), disabled: disabledTestCount(path, text),
-    assertions: (executableCode(path, text).match(ASSERTION) ?? []).length });
+  const count = ({ path, text }: typeof before) => ({ tests: testDefinitionCount(path, text), ...readTest(path, text) });
   const was = count(before);
   if (!after) return was.tests || was.assertions ? 'the test file is deleted or moved out of the test run' : undefined;
   const now = count(after);
@@ -138,6 +134,9 @@ const GUARD_FILE = /^(?:\.forge\/hooks\/[^/]+|\.github\/workflows\/(?:anti-tampe
 /** These files decide what the checks do. A person has to judge their content, so the check only names them. */
 const CHECK_DEFINITION = /^(?:\.github\/|\.forge\/|\.claude\/settings|\.codex\/|\.agents\/hooks|\.mutations$|\.npmrc$|package\.json$|tsconfig[^/]*\.json$|bin\/|src\/(?:security|hostgen)\/|tests\/mutations\/)/;
 const HOST_BY_FILE = new Map(Object.entries(HOOK_FILES).map(([host, file]) => [file, host as HostKey]));
+const HOOK_OVERRIDES = new Set(['.claude/settings.local.json', '.codex/config.toml']);
+const isProtectedName = (path: string) => HOST_BY_FILE.has(path) || HOOK_OVERRIDES.has(path) || GUARD_FILE.test(path) ||
+  path === APPROVALS || path.startsWith(APPROVALS + '/') || ['.npmrc', '.mutations', 'package.json'].includes(path);
 
 export function checkDiff({ root, base, head, approvals, now }: DiffRequest): { findings: DiffFinding[]; review: string[] } {
   const approved = approvalReader(approvals, now);
@@ -145,7 +144,9 @@ export function checkDiff({ root, base, head, approvals, now }: DiffRequest): { 
   const text = (v: Version) => git(root, ['cat-file', 'blob', v.sha]);
   const findings = changes.flatMap(change => {
     const finding = inspect(change, text);
-    return finding && !(change.before && approved(change.before)) ? [{ ...finding, path: change.path }] : [];
+    // An approval names the content that goes away. For settings, and for a file that is new, it names the content that arrives.
+    const subject = HOOK_OVERRIDES.has(change.path) || change.path === '.npmrc' ? change.after : change.before ?? change.after;
+    return finding && !(isFile(subject) && approved(subject)) ? [{ ...finding, path: change.path }] : [];
   });
   return {
     findings: findings.sort((a, b) => cmpCodeUnit(a.path, b.path)),
@@ -156,11 +157,13 @@ export function checkDiff({ root, base, head, approvals, now }: DiffRequest): { 
 function inspect({ path, before, after }: Change, text: (v: Version) => string): Omit<DiffFinding, 'path'> | undefined {
   const tampering = (detail: string) => ({ code: 'CONTROL_PLANE_TAMPERING' as const, detail });
   if (after && /^changes\/(?:.+\/)?(?:\.epochs|state\.lock)(?:\/|$)/i.test(path)) return tampering('local locks and epoch journals are never committed');
-  if (after && path === '.claude/settings.local.json') return tampering('committed local settings override the hook registration');
+  if (after && HOOK_OVERRIDES.has(path)) return tampering('these settings can override the hook registration');
+  const folded = path.toUpperCase().toLowerCase();
+  if (after && !before && path !== folded && isProtectedName(folded)) return tampering('macOS and Windows open this file in place of a protected one');
   const kept = isFile(after) ? after : undefined;
   if (after && (path.startsWith(APPROVALS + '/') || path === APPROVALS && (!kept || refusing(() => !approvalReader(JSON.parse(text(kept)), 0)))))
     return tampering('later checks could not read this approval list');
-  if (/^\.npmrc$/i.test(path) && after && (!kept || !text(kept).split(/[\r\n]+/).every(line => PLAIN_NPM_SETTING.test(line))))
+  if (path === '.npmrc' && after && (!kept || !text(kept).split(/[\r\n]+/).every(line => PLAIN_NPM_SETTING.test(line))))
     return { code: 'TEST_COMMAND_REDUCED', detail: 'only plain settings that cannot change how npm runs the test script are allowed' };
   if (!isFile(before)) return undefined;
 

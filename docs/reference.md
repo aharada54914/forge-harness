@@ -427,10 +427,10 @@ FORGE_PBT_SEED=123 FORGE_PBT_RUNS=200 node --test tests/properties/hook-guard.pr
 
 | コード | 拒否する変更 |
 |---|---|
-| `TEST_DELETION_UNAPPROVED` | テストの削除・移動、テスト定義の減少、`skip`・`only`・`todo` による常時の無効化、アサーションの全削除 |
+| `TEST_DELETION_UNAPPROVED` | テストの削除・移動、テスト定義の減少、`skip`・`only`・`todo` による常時の無効化、ファイル内のアサーション呼び出しの全削除 |
 | `TEST_COMMAND_REDUCED` | `npm test` の既存コマンドの削除・並べ替え・打ち切り、`.npmrc` への設定追加（`save-exact`・`engine-strict`・`fund`・`audit` を除く） |
 | `PLANTED_FAULT_REMOVED` | `.mutations` にある既存ミュータントの削除・変更 |
-| `CONTROL_PLANE_TAMPERING` | フック登録の削除・緩和、記録済み台帳の書き換え、検査に必要なファイルの削除 |
+| `CONTROL_PLANE_TAMPERING` | フック登録の削除・緩和、`.claude/settings.local.json` と `.codex/config.toml` の追加・変更、大文字・小文字だけが違う名前による保護対象の差し替え、記録済み台帳の書き換え、検査に必要なファイルの削除 |
 
 意図して変更するときは、先に別のプルリクエストで `.forge/approved-test-retirements.json` に承認を登録し、`main` へマージします。承認には、対象の `path`、変更前の内容を示す `git_blob_sha`、`reason`、`replacement_ref`、`approved_by`、`negative_parity_verified: true`、期限の `expires_at` が必要です。
 
@@ -439,11 +439,11 @@ git rev-parse main:tests/unit/example.test.ts
 node .github/workflows/scripts/check-diff.mjs "$(git rev-parse main)" "$(git rev-parse HEAD)"
 ```
 
-1 行目は `git_blob_sha` を調べるコマンド、2 行目は同じ検査を手元で実行するコマンドです。
+1 行目は `git_blob_sha` を調べるコマンド、2 行目は同じ検査を手元で実行するコマンドです。新しいファイルと、`.claude/settings.local.json`・`.codex/config.toml`・`.npmrc` には、変更後の内容の値を使います。1 行目の `main` を変更後のブランチ名に置き換えて調べます。
 
 `main` と競合するプルリクエストは、マージ結果を読めないため失敗します。ブランチを更新してください。
 
-この検査は件数と構造を比べます。アサーションの内容が弱くなったかどうかや、`skip` の条件が実際には常に成り立つかどうかは判定できません。変数や別に宣言した関数を経由してテストを無効にする書き方も検出しません。ワークフロー、`src/security/`、`.mutations` など検査の中身を決めるファイルの変更は、警告を出すだけで拒否しません。どちらも人がレビューで確認します。
+この検査は件数と構造を比べます。アサーションとして数えるのは、名前が `assert` か `expect` で始まる呼び出しだけです。アサーションの内容が弱くなったかどうかや、`skip` の条件が実際には常に成り立つかどうかは判定できません。変数や別に宣言した関数を経由してテストを無効にする書き方も検出しません。ワークフロー、`src/security/`、`.mutations` など検査の中身を決めるファイルの変更は、警告を出すだけで拒否しません。どちらも人がレビューで確認します。
 
 ### TypeScript 有限モデル検証と TLA+ / TLC 形式証明
 

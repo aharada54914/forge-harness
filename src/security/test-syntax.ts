@@ -6,15 +6,22 @@ const load = createRequire(import.meta.url);
 const SCRIPT = /\.[cm]?[jt]sx?$/;
 const RUNNER = /^(?:test|it|describe|suite)$/;
 const SWITCH = /^(?:skip|todo|only)$/;
-const OTHER_LANGUAGES = /@(?:pytest\.mark\.|unittest\.)?skip\b|#\[ignore\b|@(?:Disabled|Ignore)\b/g;
+const ASSERTION = /^(?:assert|expect)/;
+
+/** The same counts for a language without a syntax tree here. A line that only imports an assertion does not count. */
+function countInText(code: string): { disabled: number; assertions: number } {
+  const count = (pattern: RegExp) => (code.match(pattern) ?? []).length;
+  return { disabled: count(/@(?:pytest\.mark\.|unittest\.)?skip\b|#\[ignore\b|@(?:Disabled|Ignore)\b/g),
+    assertions: count(/^(?!\s*(?:import|from|use|using|require|include)\b).*\b(?:assert|expect)/gm) };
+}
 
 /**
- * Counts the places that switch a test off, or every other test with `only`, whatever the machine. A condition such as
- * `skip: process.platform === 'win32'` is ordinary and does not count, so a condition that is always true stays unseen.
- * It reads the test call itself and does not follow a variable or a function declared elsewhere.
+ * Counts the assertion calls, and the places that switch a test off, or every other test with `only`, whatever the machine.
+ * A condition such as `skip: process.platform === 'win32'` is ordinary and does not count, so a condition that is always true
+ * stays unseen. It reads the test call itself and does not follow a variable or a function declared elsewhere.
  */
-export function disabledTestCount(file: string, text: string): number {
-  if (!SCRIPT.test(file)) return (executableCode(file, text).match(OTHER_LANGUAGES) ?? []).length;
+export function readTest(file: string, text: string): { disabled: number; assertions: number } {
+  if (!SCRIPT.test(file)) return countInText(executableCode(file, text));
   const ts: typeof TS = load('typescript');
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
   /** Names of the context that a runner passes to a test body, such as `t`. */
@@ -30,7 +37,12 @@ export function disabledTestCount(file: string, text: string): number {
   const isMember = (node: TS.Node) => ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
   const memberName = (node: TS.PropertyAccessExpression | TS.ElementAccessExpression) =>
     ts.isPropertyAccessExpression(node) ? node.name.text : literal(node.argumentExpression);
-  const fromRunner =(value: TS.Expression): boolean => {
+  const isAssertion = (callee: TS.Expression): boolean => {
+    const node = bare(callee);
+    if (ts.isIdentifier(node)) return ASSERTION.test(node.text);
+    return isMember(node) && ASSERTION.test(memberName(node) ?? '') || (isMember(node) || ts.isCallExpression(node)) && isAssertion(node.expression);
+  };
+  const fromRunner = (value: TS.Expression): boolean => {
     const node = bare(value);
     if (ts.isIdentifier(node)) return RUNNER.test(node.text) || contexts.has(node.text);
     // `t.assert` and `t.mock` take ordinary data.
@@ -54,10 +66,12 @@ export function disabledTestCount(file: string, text: string): number {
   const isBoolean = (value: TS.Expression) => bare(value).kind === ts.SyntaxKind.TrueKeyword || isNot(bare(value));
 
   let count = 0;
+  let assertions = 0;
   /** Object literals that a runner receives directly. */
   const options = new Set<TS.Node>();
   const visit = (node: TS.Node): void => {
     if (isSwitch(node)) count++;
+    if (ts.isCallExpression(node) && isAssertion(node.expression)) assertions++;
     if (ts.isCallExpression(node) && fromRunner(node.expression)) for (const argument of node.arguments) {
       options.add(bare(argument));
       const context = contextOf(argument);
@@ -75,5 +89,5 @@ export function disabledTestCount(file: string, text: string): number {
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return count;
+  return { disabled: count, assertions };
 }
