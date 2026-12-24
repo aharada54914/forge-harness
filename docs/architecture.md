@@ -198,6 +198,19 @@ flowchart TD
 - **Windows（MXC ProcessContainer）**: Windows 11 では、隔離が必要なコマンドを Microsoft MXC の ProcessContainer で実行します。WSL は不要です。OS が隔離を提供できない場合、自律実行は停止します。フックは他の OS と同じ Node ランチャーで、デーモン通信は DACL で保護された名前付きパイプで守ります。[Windows の隔離](../src/packs/windows-sandbox.ts)
 - **デーモン接続元の認証**: Unix ソケットは `FORGE_SOCKET_DIR` の所有者・パーミッション・実パスを検査したうえで、接続元の OS UID を照合します（macOS / BSD は `getpeereid`、Linux は `SO_PEERCRED`）。通常は N-API アドオン、Node の `--permission` 下では C11 ヘルパーが検証します。[検証コピー](../src/ledger/quality-evidence.ts)・[OS プロファイル](../src/packs/support.ts)・[Seatbelt broker](../src/packs/seatbelt-broker.ts)・[接続元検証](../src/daemon/peer-credentials.ts)
 
+### Claude Code のサンドボックスによる書き込み禁止
+
+`forge manifest sync` は `.claude/settings.json` の `sandbox.filesystem.denyWrite` に、AI のシェルコマンドが書き込む必要のないファイルを登録します。対象は `AGENTS.md`、生成されたホスト設定、`.forge/hooks`、`.forge/bin`、承認リストです。サンドボックスの中で動くコマンドがこれらに書き込むと、コマンドの書き方にかかわらず OS が拒否します。`.claude/settings.json` などの設定ファイルは、Claude Code 自身も保護します。
+
+Forge はサンドボックスを有効にしません。Claude Code の `/sandbox` か `sandbox.enabled` で利用者が選びます。有効にする前に、次の制限を確認してください。
+
+- **サンドボックスの外での再実行**: 既定では、Claude Code は失敗したコマンドをサンドボックスの外で再実行できます。禁止するには `sandbox.allowUnsandboxedCommands` を `false` にします。
+- **Forge の検証が動かない**: macOS では、サンドボックスの中で Forge が検証用のサンドボックスを起動できません。`forge verify` や `npm test` は、サンドボックスの外にある端末で実行します。
+- **`excludedCommands` は保護の対象外**: ここに登録したコマンドは制限なしで動き、`.claude/settings.json` も書き換えられます。設定が壊れると、以後のコマンドでサンドボックスが無効になることがあります。
+- **一部の Git 操作と Forge のコマンドが失敗する**: `forge init`、`forge manifest sync`、`forge build-fast` など、一覧のファイルを書き換える操作は、利用者がサンドボックスの外で実行します。
+- **Linux では仮のファイルが現れる**: 一覧のファイルがまだない場合、サンドボックスのコマンドが動いている間だけ、同じ名前の空ファイルが見えることがあります。残った場合は `claude doctor` で確認します。
+- **シェルコマンドだけが対象**: Edit・Write などの編集ツールは、引き続き `PreToolUse` フックが検査します。Windows ネイティブ環境では使えません。
+
 ## 5. 3 つのドメインパックと Functional Domain Factory
 
 業務の整合性を保つため、Forge Harness は DDD（業務モデル）・SQL（データベース）・Cloud（インフラ）の 3 つの専門パックを備えています。

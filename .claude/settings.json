@@ -41,5 +41,24 @@
         ]
       }
     ]
+  },
+  "sandbox": {
+    "filesystem": {
+      "denyWrite": [
+        "./AGENTS.md",
+        "./.agents",
+        "./.claude/agents",
+        "./.claude/settings.json",
+        "./.claude/skills",
+        "./.codex",
+        "./.forge/approved-test-retirements.json",
+        "./.forge/bin",
+        "./.forge/hooks",
+        "./.forge/waivers.json",
+        "./.github/agents",
+        "./.github/copilot-instructions.md",
+        "./.github/hooks"
+      ]
+    }
   }
 }

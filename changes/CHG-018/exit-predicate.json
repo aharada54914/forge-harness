@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Deny sandboxed shell commands write access to the files that only a person or manifest sync changes",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}
