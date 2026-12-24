@@ -436,10 +436,11 @@ FORGE_PBT_SEED=123 FORGE_PBT_RUNS=200 node --test tests/properties/hook-guard.pr
 
 ```sh
 git rev-parse main:tests/unit/example.test.ts
-node .github/workflows/scripts/check-diff.mjs "$(git rev-parse main)" "$(git rev-parse HEAD)"
+git rev-parse main HEAD
+node .github/workflows/scripts/check-diff.mjs MAIN_SHA HEAD_SHA
 ```
 
-1 行目は `git_blob_sha` を調べるコマンド、2 行目は同じ検査を手元で実行するコマンドです。新しいファイルと、`.claude/settings.local.json`・`.codex/config.toml`・`.npmrc` には、変更後の内容の値を使います。1 行目の `main` を変更後のブランチ名に置き換えて調べます。
+1 行目は `git_blob_sha` を調べるコマンドです。2 行目と 3 行目は、同じ検査を手元で実行するコマンドです。2 行目が表示する 2 つの SHA を、順に `MAIN_SHA` と `HEAD_SHA` の位置に入れます。新しいファイルと、`.claude/settings.local.json`・`.codex/config.toml`・`.npmrc`、保護対象と大文字・小文字だけが違う名前のファイルには、変更後の内容の値を使います。1 行目の `main` を変更後のブランチ名に置き換えて調べます。削除するときは、どのファイルでも変更前の内容の値を使います。
 
 `main` と競合するプルリクエストは、マージ結果を読めないため失敗します。ブランチを更新してください。
 
