@@ -331,8 +331,9 @@ test('Claude Code settings keep their environment and the files that sandboxed c
   const put = (extra: object) => { r.put(file, JSON.stringify({ ...JSON.parse(r.git('show', r.base + ':' + file)), ...extra })); return r.commit(); };
   const sandbox = (...denyWrite: string[]) => ({ sandbox: { filesystem: { denyWrite } } });
   const count = (base: string, head: string) => checkDiff({ root: r.root, base, head, approvals: [], now: NOW }).findings.length;
+  const plain = put({ sandbox: undefined });
   const base = put(sandbox('./AGENTS.md'));
-  assert.equal(count(r.base, base), 0);
+  assert.equal(count(plain, base), 0);
   assert.equal(count(base, put(sandbox('/etc', './AGENTS.md'))), 0);
   assert.equal(count(base, put(sandbox('/etc'))), 1);
   assert.equal(count(base, put({ ...sandbox('./AGENTS.md'), env: { PATH: './bin' } })), 1);
