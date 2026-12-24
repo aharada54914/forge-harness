@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { resolveHostCli } from '../hostgen/host-cli.ts';
 import { GUARDED_TOOLS, verifyHookRegistration } from '../hostgen/sync.ts';
 import { activeWaiver, executableCode, isScannableSource, scanAntiAlibi } from './anti-alibi.ts';
+import { argumentStatement, readShell, UnreadableCommand, type ShellDialect, type ShellStatement, type ShellWord } from './shell-reader.ts';
 export { scanAntiAlibi } from './anti-alibi.ts';
 import { BASE_PROTECTED_CONFIGS, effectiveProtectedConfigs, loadProjectStackConfig } from '../packs/stacks.ts';
 import { parseYaml } from '../packs/yaml.ts';
@@ -34,11 +35,13 @@ interface Violation {
 interface GuardContext {
   cwd: string;
   reason?: string;
-  ps?: boolean;
+  shell: ShellDialect;
   protectedConfigs: string[];
   blockNoVerify: boolean;
   toolCwd?: string;
   env: NodeJS.ProcessEnv;
+  /** Shared by every statement and nested script of one tool call, in any order. Both together are refused. */
+  seen: { onceRefused: boolean; expandedOption: boolean };
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -472,7 +475,7 @@ const READ_ONLY_HEADS = new Set([
   'diff', 'cmp', 'sha256sum', 'shasum', 'md5', 'md5sum', 'test', '[', 'echo', 'printf', 'realpath', 'readlink', 'basename',
   'dirname', 'tree', 'du', 'sed', 'awk', 'find', 'get-content', 'gc', 'type', 'select-string', 'sls', 'get-childitem',
   'gci', 'dir', 'test-path', 'get-item', 'gi', 'get-filehash', 'resolve-path', 'measure-object', 'write-output',
-  'write-host', 'pwd', 'get-location', 'true', 'false', 'forge', 'forge-fast', 'forge-hook',
+  'write-host', 'pwd', 'get-location', 'true', 'false', 'sort', 'forge', 'forge-fast', 'forge-hook',
 ]);
 const READ_ONLY_GIT = new Set(['status', 'diff', 'log', 'show', 'ls-files', 'blame', 'rev-parse', 'grep', 'cat-file', 'check-ignore']);
 // Local history operations. Their path operands are still checked; clean, reset and config are excluded
@@ -488,67 +491,39 @@ const INLINE_PROTECTED = /changes\/[^\s]*(?:state\.json|\.epochs|state\.lock|cha
 const INLINE_OBFUSCATION = /fromcharcode|\batob\(|base64|\\x[0-9a-f]{2}|\\u\{?[0-9a-f]{4}|\beval\(|\bfunction\(|newfunction|string\.raw|decodeuri|codecs\.|__import__|\bexec\(|\bcompile\(|getattr\(|chr\(/i;
 const MOVE_HEADS = new Set(['mv', 'move', 'move-item', 'mi', 'rename-item', 'ren', 'rni']);
 const COPY_HEADS = new Set(['cp', 'copy', 'copy-item', 'cpi']);
+// A name with a literal dollar sign is not read as a variable, so .. after it is not followed.
+const DOLLAR_PARENT = /\$.*\.\./;
+// Syntax and commands that this guard once refused outright. A call that uses one passes only when the programs
+// with options that write or delete receive literal words. A command is recognized after the shell has read its name.
+const ONCE_REFUSED_SYNTAX = />&|&>|\|&|(?:^|[\s;|&])#/;
+const ONCE_REFUSED_HEADS = new Set(['sort', 'which', 'where', 'command', 'get-command']);
 const OVERWRITE_HEADS = new Set(['tee', 'truncate', 'set-content', 'out-file', 'new-item', 'ni']);
 const DELETE_HEADS = new Set(['rm', 'unlink', 'rmdir', 'del', 'erase', 'rd', 'remove-item', 'ri', 'shred', 'trash']);
-const WRAPPER_HEADS = new Set(['command', '&', '.']);
-// Reports where each NAME resolves without running it. Only plain names match, because a shell can run or
-// write something while it expands any other argument.
-const COMMAND_LOOKUP =
-  /^(?:(?:(?:\/usr)?\/bin\/)?which(?: +-a)?|command +-[vV])((?: +[A-Za-z0-9_][A-Za-z0-9_.+-]*)+)(?: *[12]?> *\/dev\/null)?$/;
+const CMDLET = /^(?:[a-z]+-[a-z]+|cpi|mi|ni|ri|rni)$/;
+const VALUE_PARAMETER = /^-(?:path|literalpath|destination|name|newname|itemtype|value|erroraction)$/i;
+// A drive or provider other than a Windows drive letter: function:, alias:, temp:.
+const PROVIDER_PATH = /^(?!https?:\/\/)[\w.\\-]{2,}:\S*$/i;
+const TRANSFER_PARAMETER = /^-(?:path|literalpath|destination|newname|erroraction|confirm|force|r|recurse|passthru|verbose|whatif)$/i;
+const WRAPPER_HEADS = new Set(['command', '&']);
+const CD_HEADS = new Set(['cd', 'chdir', 'set-location', 'pushd', 'push-location']);
+// A lookup reports where each of these names resolves without running it.
+const PLAIN_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/;
+// sort options that neither write a file (-o, -T) nor start a program (--compress-program).
+const SORT_OPTION = /^(?:-[bcCdfghiMmnrRsuVz]*(?:k[\w.,]*|t\S?)?|--(?:reverse|unique|numeric-sort|version-sort|ignore-case|stable|check)?)$/;
 const FILE_COMMANDS = new Set(['cp', 'mv', 'mkdir', 'touch', 'tee', 'truncate', 'copy', 'move', 'copy-item', 'cpi',
   'move-item', 'mi', 'rename-item', 'ren', 'rni', 'new-item', 'ni', 'set-content', 'add-content', 'out-file']);
 const DB_HEADS = new Set(['psql', 'pgcli', 'sqlcmd', 'mysql', 'mariadb', 'mysqlsh', 'invoke-sqlcmd']);
-const SHELL_WRAPPER =
-  /^\s*(?:(?:ba|z|da|k)?sh\s+-(?:c|lc)|(?:powershell|pwsh)(?:\.exe)?(?:\s+-(?:NoProfile|NonInteractive|NoLogo))*\s+[-/](?:c|command)|cmd(?:\.exe)?\s+\/[ck])\s+([\s\S]+)$/i;
 
-/** Splits on shell punctuation so quoted/concatenated paths surface as individual tokens. */
-function pathTokens(statement: string): string[] {
-  const tokens = statement.match(/"[^"]*"|'[^']*'|[^\s"'\x60;|&<>(){},=]+/g) ?? [];
-  return tokens.map(t => t.replace(/^["']|["']$/g, '').replace(/^-[a-z]+:/i, '')).filter(Boolean);
+/** Every path a word may name: the word itself and the values joined to it by = or a comma. */
+function pathTokens(words: ShellWord[]): string[] {
+  return words.flatMap(w => spellings(w).flatMap(text => {
+    const whole = w.quoted && /\s/.test(text) && !text.startsWith('-');
+    return whole ? [text] : [text, ...text.split(/[=,]/)];
+  })).map(t => t.replace(/^-[a-z]+:/i, '')).filter(Boolean);
 }
 
-function shellWords(statement: string): string[] {
-  const words = statement.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? [];
-  return words.map(w => w.replace(/["']/g, '')).filter(Boolean);
-}
-
-function splitStatements(command: string): string[] {
-  const parts: string[] = [];
-  let start = 0, quote = '';
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i];
-    if (quote) {
-      if (c === quote) {
-        quote = '';
-        if (command[i + 1] && !/[\s;|&<>]/.test(command[i + 1])) throw new Error('Unsupported concatenated word');
-      }
-      continue;
-    }
-    if (c === '"' || c === "'") {
-      if (i && !/[\s;|&<>]/.test(command[i - 1])) throw new Error('Unsupported concatenated word');
-      quote = c;
-      continue;
-    }
-    if (c === '>' || c === '<') {
-      if (command[i + 1] === c) i++;
-      if (!/^[ \t]*[^\s<>&;|]/.test(command.slice(i + 1))) throw new Error('Unsupported redirection');
-      continue;
-    }
-    if (![';', '|', '&', '\n'].includes(c)) continue;
-    const statement = command.slice(start, i).trim();
-    if (!statement && c === '&' && command[i + 1] !== '&') continue; // PowerShell call operator
-    if (!statement && c !== '\n') throw new Error('Missing command');
-    if (statement) parts.push(statement);
-    if ((c === '|' || c === '&') && command[i + 1] === c) i++;
-    if ((c === '|' || c === '&') && !command.slice(i + 1).trim()) throw new Error('Missing next command');
-    start = i + 1;
-  }
-  if (quote) throw new Error('Unbalanced command quotes');
-  const tail = command.slice(start).trim();
-  if (tail) parts.push(tail);
-  if (!parts.length) throw new Error('Empty command');
-  return parts;
-}
+/** A backslash may also be a path separator, because a program can receive the command on Windows. */
+const spellings = (w: ShellWord): string[] => w.raw !== w.text ? [w.text, w.raw] : [w.text];
 
 function headOf(words: string[]): { head: string; rest: string[] } {
   let i = 0;
@@ -594,14 +569,11 @@ function isReadOnlyStatement(head: string, rest: string[], statement: string): b
   return true;
 }
 
-function redirectTargets(statement: string, overwriteOnly = false): string[] {
-  const out: string[] = [];
-  const re = /(?:^|[^<>&-])(?:[0-9*]|&)?(>>?)\|?\s*("[^"]+"|'[^']+'|[^\s;|&<>"']+)/g;
-  for (let m = re.exec(statement); m; m = re.exec(statement)) {
-    if (overwriteOnly && m[1] === '>>') continue;
-    if (!/^&[0-9]$/.test(m[2]) && m[2] !== '/dev/null' && m[2].toLowerCase() !== '$null') out.push(m[2].replace(/^["']|["']$/g, ''));
-  }
-  return out;
+/** Files the shell opens for writing. The null device discards what it receives. */
+function writtenFiles(statement: ShellStatement, ctx: GuardContext): Array<{ word: ShellWord; append: boolean }> {
+  return statement.redirects
+    .filter(r => r.op !== '<' && r.target.text !== '/dev/null' && (ctx.shell !== 'powershell' || r.target.text.toLowerCase() !== '$null'))
+    .map(r => ({ word: r.target, append: r.op === '>>' }));
 }
 
 /** Inline interpreter scripts (node -e, python -c, ...) may not name or assemble control-plane paths. */
@@ -617,6 +589,11 @@ function inlineScriptViolation(head: string, words: string[], statement: string,
     if (/writeFile|appendFile|createWriteStream|unlink|rename|truncate|\bopen\s*\([^)]*,\s*['"][wax+]/i.test(statement)) {
       for (const literal of statement.matchAll(/(['"])([^'"\n]+)\1/g)) {
         const v = protectedWrite(normalizePath(literal[2], ctx), ctx);
+        if (v) return v;
+      }
+      // The script can also take the path from its arguments.
+      for (const word of words.slice(1).filter(w => w.trim() && !/['"\n]/.test(w))) {
+        const v = protectedWrite(normalizePath(word, ctx), ctx);
         if (v) return v;
       }
     }
@@ -759,40 +736,134 @@ function composedTargets(head: string, args: string[], ctx: GuardContext): strin
     if (['-path', '-literalpath', '-destination', '-newname', '-name', '-itemtype', '-value'].includes(flag)) {
       if (!args[i + 1]) throw new Error('Missing cmdlet argument');
       named.set(flag, args[++i]);
-    } else if (!flag.startsWith('-')) positional.push(args[i]);
+    } else if (!flag.startsWith('-')) {
+      if (ctx.shell !== 'cmd' || !/^\/-?[a-z]$/.test(flag)) positional.push(args[i]);
+    } else if (flag === '-erroraction') i++;
   }
   const source = named.get('-literalpath') ?? named.get('-path') ?? positional.shift();
-  const destination = named.get('-destination') ?? named.get('-newname') ?? named.get('-name') ?? positional.pop();
+  const destination = named.get('-destination') ?? named.get('-newname') ?? named.get('-name') ?? positional.pop() ??
+    (transfer ? '.' : undefined); // Copy-Item and Move-Item write to the current directory by default.
   if (!source || !destination) return [];
   if (rename) return [path.join(path.dirname(targetPath(source, ctx)), destination)];
   if (create) return [path.join(targetPath(source, ctx), destination)];
   const dir = targetPath(destination, ctx);
-  return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? [path.join(dir, path.basename(targetPath(source, ctx)))] : [];
+  if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [dir];
+  return [source, ...positional].map(file => path.join(dir, path.basename(targetPath(file, ctx))));
+}
+
+/** Refuse operands of a file command whose role this guard would take for another one. */
+function requirePlainOperands(head: string, statement: ShellStatement, ctx: GuardContext): void {
+  const args = statement.words.slice(1);
+  if (ctx.shell === 'cmd') {
+    // cmd.exe starts a switch at any unquoted slash.
+    if (args.some(w => w.text.startsWith('/') ? !/^\/-?[a-z]$/i.test(w.text) : !w.quoted && w.text.includes('/')))
+      throw new Error('Unsupported cmd switch');
+    return;
+  }
+  if (ctx.shell !== 'powershell' && !CMDLET.test(head)) return;
+  // Which operand a list belongs to depends on the cmdlet's parameters.
+  if (statement.list && !DELETE_HEADS.has(head) && head !== 'mkdir') throw new Error('List of operands');
+  // Only a dash and a letter start a parameter. Anything else, and every quoted word, is an operand.
+  if (args.some(w => w.text.startsWith('-') && (w.quoted || !/^-[\p{L}_?]/u.test(w.text)))) throw new Error('Operand that looks like a parameter');
+  // Windows PowerShell 5.1 does not escape double quotes for a program, which then sees other arguments.
+  if (!CMDLET.test(head) && args.some(w => w.text.includes('"'))) throw new Error('Double quote in a program argument');
+  if (args.some(w => w.joined && !VALUE_PARAMETER.test(w.text) && !w.text.includes(':'))) throw new Error('Value joined to a switch');
+  if (args.some(w => !w.joined && PROVIDER_PATH.test(w.text))) throw new Error('PowerShell provider path');
+  // The value of a parameter that is not known here would be taken for the destination.
+  if (/^(?:cp|mv|copy|move|copy-item|move-item|cpi|mi|rename-item|ren|rni)$/.test(head) &&
+      args.some(w => w.text.startsWith('-') && !TRANSFER_PARAMETER.test(w.text.replace(/:.*/, '')))) throw new Error('Unsupported cmdlet parameter');
 }
 
 /** Permit commands whose effects can be checked without executing repository code. */
-function inspectable(head: string, args: string[], words: string[]): boolean {
+function inspectable(head: string, args: string[], words: ShellWord[]): boolean {
   if (head === 'git') {
-    return (READ_ONLY_GIT.has(args[0]) || LOCAL_GIT.has(args[0]) || ['push', 'rm', 'mv'].includes(args[0])) &&
+    const sub = args.find(a => a !== '--no-pager') ?? '';
+    return (READ_ONLY_GIT.has(sub) || LOCAL_GIT.has(sub) || ['push', 'rm', 'mv'].includes(sub)) &&
       !args.some(a => /^(?:--(?:exec|ext-diff|textconv|upload-pack|receive-pack|output|config|no-index|open-files-in-pager|paginate|template|git-dir|work-tree)|-O|-P$)/.test(a));
   }
   if (head === 'forge' || head === 'forge-fast' || head === 'forge-hook' || DEV_HEADS.has(head)) return true;
   if (head === 'find') return !args.some(w => /^-(?:exec|ok|fprint|fprintf|fls|delete)/i.test(w));
   if (head === 'rg') return !args.some(w => /^--(?:pre|hostname-bin|search-zip)/.test(w)) && !args.includes('-z');
   if (['awk', 'sed', 'yq', 'jq', 'less', 'more', 'ag'].includes(head)) return false;
-  if (head === 'test' || head === '[') return !words.includes('-exec');
+  if (head === 'test' || head === '[') return !args.includes('-exec');
+  // sort.exe on Windows also takes options that start with a slash.
+  if (head === 'sort') return !words.some(w => w.dynamic) && args.every(a => SORT_OPTION.test(a) || !/^[-+]|^\/[a-z+]+$/i.test(a));
+  // This option puts the destination first.
+  if ((head === 'cp' || head === 'mv') && args.some(a => /^(?:-[abdfHiLnPpRrsuvxZ]*t|--t)/.test(a))) return false;
   return READ_ONLY_HEADS.has(head) || DELETE_HEADS.has(head) || FILE_COMMANDS.has(head);
 }
 
-function checkStatement(statement: string, ctx: GuardContext, depth: number): Violation | undefined {
-  const wrapped = SHELL_WRAPPER.exec(statement);
-  if (wrapped && depth >= MAX_DECODE_DEPTH) throw new Error('Excessive nested commands');
-  if (wrapped) {
-    const ps = /^\s*(?:pwsh|powershell)(?:\.exe)?\s/i.test(statement);
-    return checkCommand(wrapped[1].replace(/^["']|["']$/g, ''), { ...ctx, ps }, depth + 1);
+/** tee reads options only before its first file on some systems. */
+function appends(head: string, rest: string[]): boolean {
+  const end = head === 'tee' ? rest.findIndex(arg => !/^-[^-]|^--./.test(arg)) : -1;
+  return /^(?:tee|out-file)$/.test(head) && rest.slice(0, end < 0 ? undefined : end).some(arg => /^-{1,2}a(?:ppend)?$/i.test(arg));
+}
+
+/** The script that a nested shell receives as an argument. */
+function nestedScript(words: ShellWord[]): { text: string; shell: ShellDialect } | undefined {
+  const [head = '', ...rest] = words.map(w => w.text);
+  if (/^(?:ba|z|da|k)?sh$/i.test(head) && /^-l?c$/i.test(rest[0] ?? '')) {
+    if (rest.length !== 2) throw new Error('Unsupported nested shell arguments');
+    return { text: rest[1], shell: 'sh' };
   }
-  const words = shellWords(statement);
+  if (/^cmd(?:\.exe)?$/i.test(head) && /^\/[ck]$/i.test(rest[0] ?? '') && rest.length > 1) {
+    // The outer shell has removed the quotes that would keep such an argument together.
+    if (rest.length > 2 && rest.some(arg => !arg || /\s/.test(arg))) throw new Error('Unsupported nested shell arguments');
+    return { text: rest.slice(1).join(' '), shell: 'cmd' };
+  }
+  if (!/^(?:powershell|pwsh)(?:\.exe)?$/i.test(head)) return undefined;
+  const flag = rest.findIndex(arg => !/^-(?:NoProfile|NonInteractive|NoLogo)$/i.test(arg));
+  if (flag < 0 || flag === rest.length - 1 || !/^[-/](?:c|command)$/i.test(rest[flag])) return undefined;
+  return { text: rest.slice(flag + 1).join(' '), shell: 'powershell' };
+}
+
+/** The names a lookup such as `which NAME` resolves; undefined when the statement can do anything else. */
+function lookupNames(statement: ShellStatement, ctx: GuardContext): string[] | undefined {
+  const words = statement.words.map(w => w.raw);
+  let first = 1;
+  if (/^(?:(?:\/usr)?\/bin\/)?which$/.test(words[0])) first = words[1] === '-a' ? 2 : 1;
+  else if (words[0] === 'command' && /^-[vV]$/.test(words[1] ?? '')) first = 2;
+  else if (ctx.shell === 'powershell' && /^get-command$/i.test(words[0])) {
+    if (/^-ErrorAction$/i.test(words.at(-2) ?? '') && /^(?:SilentlyContinue|Ignore|Stop)$/i.test(words.at(-1)!)) words.length -= 2;
+  } else if (!/^where\.exe$/i.test(words[0])) return undefined;
+  const names = words.slice(first);
+  return names.length && names.every(name => PLAIN_NAME.test(name)) && !writtenFiles(statement, ctx).length ? names : undefined;
+}
+
+function checkRedirects(statement: ShellStatement, ctx: GuardContext): Violation | undefined {
+  for (const { word, append } of writtenFiles(statement, ctx)) {
+    if (word.dynamic || DOLLAR_PARENT.test(word.text) || (ctx.shell === 'powershell' ? /[*?%[]/ : /[*?%]/).test(word.text)) throw new Error('Dynamic redirection target');
+    for (const target of spellings(word)) {
+      const rel = normalizePath(target, ctx, true);
+      const violation = protectedWrite(rel, ctx) ?? (append ? undefined : testOverwrite(target, rel, ctx));
+      if (violation) return violation;
+    }
+  }
+}
+
+function checkStatement(statement: ShellStatement, ctx: GuardContext, depth: number): Violation | undefined {
+  const nested = nestedScript(statement.words);
+  if (nested) {
+    // Windows PowerShell 5.1 drops the double quotes inside an argument, and PowerShell 7 keeps them.
+    // Between two arguments the quotes can also combine, so the script must be one word.
+    const requoted = ctx.shell === 'powershell' && statement.words.some(w => w.text.includes('"'));
+    if (statement.words.some(w => w.dynamic) || requoted && (nested.shell !== 'powershell' ||
+        !statement.words.some(w => w.text === nested.text) || /""|\\"|\\(?:\s|$)/.test(nested.text)))
+      throw new Error('Nested script changed by the outer shell');
+    if (depth >= MAX_DECODE_DEPTH) throw new Error('Excessive nested commands');
+    const redirected = checkRedirects(statement, ctx);
+    if (redirected) return redirected;
+    for (const script of requoted ? [nested.text, nested.text.replaceAll('"', '')] : [nested.text]) {
+      const violation = checkCommand(script, { ...ctx, shell: nested.shell }, depth + 1);
+      if (violation) return violation;
+    }
+    return undefined;
+  }
+  const words = statement.words.map(w => w.text);
+  const text = words.join(' ');
   const { head, rest } = headOf(words);
+  if (ONCE_REFUSED_HEADS.has(head) || words[0].toLowerCase() === 'command' || words.includes('--no-pager')) ctx.seen.onceRefused = true;
+  if (['git', 'find', 'rg', 'tree'].includes(head) && statement.words.some(w => w.dynamic)) ctx.seen.expandedOption = true;
   if (head === 'pwsh' || head === 'powershell') {
     const flag = rest.findIndex(word => ENCODED_FLAG.test(word));
     if (flag < 0 || flag !== rest.length - 2 ||
@@ -803,49 +874,40 @@ function checkStatement(statement: string, ctx: GuardContext, depth: number): Vi
       return { code: 'OBFUSCATED_COMMAND', detail: 'PowerShell script could not be decoded for inspection',
         remediation: 'Pass the command in plain text.' };
     }
-    return checkCommand(script, { ...ctx, ps: true }, depth + 1);
+    return checkRedirects(statement, ctx) ?? checkCommand(script, { ...ctx, shell: 'powershell' }, depth + 1);
   }
   if (!head || ['eval', 'iex', 'invoke-expression', 'start-process', 'saps', 'source'].includes(head))
     throw new Error('Uninspectable command invocation');
+  // These assign variables with -v, and evaluate the subscript of an array element as code.
+  if (['test', '[', 'printf'].includes(head) && rest.some(arg => /^-v|\[[^]*[$`]/.test(arg))) throw new Error('Unsupported shell variable reference');
   const git = head === 'git' ? gitSubcommand(rest) : undefined;
   if (ctx.blockNoVerify && git && bypassesHooks(git.sub, git.args)) return {
     code: 'HOOK_BYPASS_ATTEMPT', detail: 'ERROR: Git hook bypass requested. WHY: local hooks enforce repository checks',
     remediation: 'FIX: Run Git with verification enabled and resolve any reported failures.',
   };
-  const door = checkOneWayDoors(head, rest, words, statement, ctx);
-  if (door) return door;
-  const inline = inlineScriptViolation(head, words, statement, ctx);
-  if (inline) return inline;
+  const violation = checkOneWayDoors(head, rest, words, text, ctx) ?? inlineScriptViolation(head, words, text, ctx) ??
+    checkRedirects(statement, ctx);
+  if (violation) return violation;
 
-  const overwritten = new Set(redirectTargets(statement, true));
-  for (const target of redirectTargets(statement)) {
-    if (/[*?`$%~]/.test(target)) throw new Error('Dynamic redirection target');
-    const rel = normalizePath(target, ctx, true);
-    const violation = protectedWrite(rel, ctx);
-    if (violation) return violation;
-    if (overwritten.has(target)) {
-      const v = testOverwrite(target, rel, ctx);
-      if (v) return v;
-    }
-  }
-  const targets = [...pathTokens(statement).filter(t => !t.startsWith('-')), ...composedTargets(head, rest, ctx)];
-  const mutating = !isReadOnlyStatement(head, rest, statement);
-  // Statement boundaries are approximate (an escaped separator, a PowerShell line continuation), so a lookup's
-  // names may be operands of the command before it. The path checks for written files therefore apply to them;
-  // checks that depend on an operand's position or meaning do not see them.
-  const lookup = COMMAND_LOOKUP.exec(statement)?.[1].trim().split(/ +/);
+  const targets = [...pathTokens([...statement.words, ...statement.redirects.map(r => r.target)]).filter(t => !t.startsWith('-')),
+    ...composedTargets(head, rest, ctx)];
+  const mutating = !isReadOnlyStatement(head, rest, text);
+  // The tool name does not always identify the shell, so a lookup's names also pass the checks for written files.
+  const lookup = lookupNames(statement, ctx);
   // Hard-link ambiguity matters for files the command itself rewrites, not for toolchain arguments.
   const fileMutation = mutating && (lookup !== undefined || FILE_COMMANDS.has(head) || DELETE_HEADS.has(head));
   const rels = targets.map(t => normalizePath(t, ctx, fileMutation));
   if (mutating) {
-    // Quoted '*' and '?' are literal text (for example a commit message), not globs.
-    const unquoted = (statement.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map(w => w.replace(/"[^"]*"|'[^']*'/g, ''));
-    if (/(?:^|[\s"'=])(?:~|\$(?!\{?pwd\}?[/\\])|%[a-z0-9_]+%)/i.test(statement) ||
-        unquoted.slice(1).some(w => /[*?]/.test(w))) throw new Error('Dynamic command arguments');
+    if (statement.words.slice(1).some(w => w.dynamic) || fileMutation && words.some(w => DOLLAR_PARENT.test(w)) ||
+        // Cmdlets expand wildcards themselves, so quotes do not make them literal.
+        ctx.shell === 'powershell' && fileMutation && words.some(w => /[*?[]/.test(w))) throw new Error('Dynamic command arguments');
     for (const rel of rels) {
       const label = protectedReason(rel, ctx);
       if (label) return tamper(label, rel);
     }
+    if (fileMutation && !lookup) requirePlainOperands(head, statement, ctx);
+    // PowerShell passes a list, or a value joined to a parameter, to a program in a form that this reader splits.
+    if (git && ctx.shell === 'powershell' && (statement.list || statement.words.some(w => !w.text || w.joined || w.text.includes('"')))) throw new Error('Unsupported git argument');
     let configTargets: string[] = [];
     if (COPY_HEADS.has(head)) {
       const dest = rest.findIndex(arg => arg.toLowerCase() === '-destination');
@@ -867,25 +929,28 @@ function checkStatement(statement: string, ctx: GuardContext, depth: number): Vi
   }
   // A lookup passes only when none of its names is an existing file or directory here.
   if (lookup && !lookup.some(name => fs.lstatSync(targetPath(name, ctx), { throwIfNoEntry: false }))) return undefined;
-  if (!inspectable(head, rest, words)) throw new Error('Unsupported shell command');
-  const operands = (git ? git.args : rest).filter(t => !t.startsWith('-'));
+  if (!inspectable(head, rest, statement.words)) throw new Error('Unsupported shell command');
+  const operands = statement.words.slice(words.length - (git ? git.args : rest).length).filter(w => w.text && !w.text.startsWith('-'));
   if (DELETE_HEADS.has(head) || MOVE_HEADS.has(head) || git?.sub === 'rm' || git?.sub === 'mv') {
-    const sources = DELETE_HEADS.has(head) || git?.sub === 'rm' ? operands : operands.slice(0, -1);
-    for (const target of sources) {
+    const sources = DELETE_HEADS.has(head) || git?.sub === 'rm' || rest.some(arg => /^-(?:destination|newname)$/i.test(arg)) ? operands : operands.slice(0, -1);
+    for (const target of sources.flatMap(spellings)) {
       const nested = inspectDirectory(target, ctx);
       if (nested) return nested;
       const rel = normalizePath(target, ctx);
       if (TEST_FILE.test(rel) && fs.existsSync(targetPath(target, ctx)) && !testDeletionApproved(rel, ctx)) return testDeletion(rel);
     }
   }
+  // A copy of the whole project puts protected files under a new name.
+  if (COPY_HEADS.has(head) && operands.slice(0, -1).flatMap(spellings).some(source =>
+    !/^\.\.(?:[\\/]|$)/.test(path.relative(targetPath(source, ctx), fs.realpathSync.native(ctx.cwd))))) throw new Error('Copy of the whole project');
   // Commands that replace an existing file's bytes cannot show what remains, so a test file needs approval.
   const replaced: string[] = [];
   if (MOVE_HEADS.has(head) || COPY_HEADS.has(head) || git?.sub === 'mv') {
-    replaced.push(...operands.slice(-1), ...composedTargets(head, rest, ctx));
-  } else if (OVERWRITE_HEADS.has(head) && !rest.some(w => /^-{1,2}a(?:ppend)?$/i.test(w))) {
-    replaced.push(...operands);
+    replaced.push(...operands.slice(-1).flatMap(spellings), ...composedTargets(head, rest, ctx));
+  } else if (OVERWRITE_HEADS.has(head) && !appends(head, rest)) {
+    replaced.push(...operands.flatMap(spellings));
   } else if (git && ['checkout', 'restore'].includes(git.sub)) {
-    replaced.push(...operands);
+    replaced.push(...operands.flatMap(spellings));
   }
   for (const target of replaced) {
     const v = testOverwrite(target, normalizePath(target, ctx), ctx);
@@ -910,7 +975,8 @@ function powerShellSpelling(command: string): { text: string; ambiguous: boolean
     const c = command[i];
     if (c === '`' && quote !== "'") {
       const next = command[++i];
-      if (!next || !/[a-z]/i.test(next)) throw new Error('Unsupported PowerShell escape');
+      // An escape turns a parameter into an operand.
+      if (!next || !/[a-z]/i.test(next) || !quote && /(?:^|[\s,;|&])-\S*$/.test(text)) throw new Error('Unsupported PowerShell escape');
       if (/[abefnrtuv]/.test(next)) ambiguous = true;
       text += next;
     } else {
@@ -931,77 +997,119 @@ const OBFUSCATION: readonly RegExp[] = [
   /\beval\s+["'`]?\$\(\s*echo\b[^)]*\|\s*base64\s+(?:-d|-D|--decode)/i,
 ];
 
+/** Text that is refused wherever it appears in a command. */
+function screenText(command: string, ctx: GuardContext): Violation | undefined {
+  if (OBFUSCATION.some((re) => re.test(command))) return {
+    code: 'OBFUSCATED_COMMAND',
+    detail: 'dynamic evaluation of encoded or assembled script text',
+    remediation: 'Run the intended command directly so the guard can inspect it.',
+  };
+  if (LIVE_SECRET_REF.test(command)) return {
+    code: 'IRREVERSIBLE_BOUNDARY_PAUSE',
+    detail: 'command references a live database/cloud credential variable',
+    remediation: 'Use isolated container credentials; live credentials must not be read or echoed.',
+  };
+  return /^\*\*\* (?:Add|Update|Delete) File: /m.test(command) ? checkPatch(command, ctx) : undefined;
+}
+
+/** An unreadable command is always denied. Naming a protected file in it makes the reason more specific. */
+function unreadableViolation(command: string, ctx: GuardContext): Violation | undefined {
+  for (const token of command.match(/"[^"]*"|'[^']*'|[^\s"'\x60;|&<>(){},=]+/g) ?? []) {
+    const name = token.replace(/^["']|["']$/g, '');
+    if (!name.trim() || name.startsWith('-')) continue;
+    const violation = protectedWrite(normalizePath(name, ctx), ctx);
+    if (violation) return { ...violation, detail: 'ERROR: unsupported shell syntax near ' + name + '. WHY: the guard cannot tell whether the command writes it' };
+  }
+}
+
+/** POSIX shells match the name exactly, and /usr/bin/cd, which CD finds on a case-insensitive disk, changes nothing. */
+function changesDirectory({ words: [head] }: ShellStatement, ctx: GuardContext): boolean {
+  return head !== undefined && CD_HEADS.has(ctx.shell === 'sh' ? head.text : head.text.toLowerCase());
+}
+
+/** The directory that a leading `cd DIR &&` selects for the statements after it. */
+function changedDirectory(statement: ShellStatement, ctx: GuardContext): string {
+  const word = statement.words[1];
+  if (statement.words.length !== 2 || statement.redirects.length || !word.text || word.dynamic || /^[-+]/.test(word.text) ||
+      ctx.shell === 'powershell' && /[*?[]/.test(word.text))
+    throw new Error('Unsupported directory change');
+  // Git Bash removes the backslashes of an unquoted Windows path, and the directory must not exist under that name.
+  const windows = process.platform === 'win32' && /^[a-z]:\\/i.test(word.raw) && word.raw !== word.text;
+  if (windows && fs.existsSync(path.resolve(ctx.toolCwd ?? ctx.cwd, word.text))) throw new Error('Ambiguous working directory');
+  const dir = fs.realpathSync.native(targetPath(windows ? word.raw : word.text, ctx));
+  const rel = path.relative(fs.realpathSync.native(ctx.cwd), dir);
+  if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('Working directory outside project');
+  if (!fs.statSync(dir).isDirectory()) throw new Error('Invalid working directory');
+  return dir;
+}
+
 function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation | undefined {
   if (!command.trim() || command.length > 256 * 1024 || command.includes('\0')) throw new Error('Empty or invalid command');
-  const psWrapper = /^(?:pwsh|powershell)(?:\.exe)?(?:\s+-(?:NoProfile|NonInteractive|NoLogo))*\s+-(?:command|c)\s+'([^']*)'$/i.exec(command.trim());
-  if (psWrapper) {
-    if (depth >= MAX_DECODE_DEPTH) throw new Error('Excessive nested commands');
-    return checkCommand(psWrapper[1], { ...ctx, ps: true }, depth + 1);
-  }
+  if (ONCE_REFUSED_SYNTAX.test(command)) ctx.seen.onceRefused = true;
   let ambiguous = false;
-  if (ctx.ps && command.includes('`')) {
+  if (ctx.shell === 'powershell' && command.includes('`')) {
     const spelling = powerShellSpelling(command);
     command = spelling.text;
     ambiguous = spelling.ambiguous;
   }
-  // Braces in quoted arguments are data in both shells (no brace expansion inside quotes). Keep all
-  // expansion syntax ($, backticks, process substitution) visible.
-  const syntax = command.replace(/"[^"$`]*"|'[^']*'/g, literal => literal.replace(/[{}]/g, ''));
-  if (/\$\(|\$\{|[{}]|(?:^|\s)[<>]\(|\\\r?\n/.test(syntax) || (!ctx.ps && command.includes('`')))
-    throw new Error('Uninspectable shell expansion');
-  if (/^(?:[^"']|"(?:\\.|[^"\\])*"|'[^']*')*$/.test(command) === false)
-    throw new Error('Unbalanced command quotes');
-  // A leading `cd DIR &&` scopes the rest of the command (it runs only if the change succeeded), so
-  // relative paths resolve from DIR. A `;` separator would run the rest from the original directory.
-  const leadingCd = /^\s*(?:cd|chdir|set-location|pushd|push-location)\s+("[^"$`]+"|'[^']+'|(?!~)[^\s;&|"'$`%*?]+)\s*&&\s*(\S[\s\S]*)$/i.exec(command);
-  if (leadingCd) {
-    if (depth >= MAX_DECODE_DEPTH) throw new Error('Excessive nested commands');
-    const dir = fs.realpathSync.native(targetPath(leadingCd[1].replace(/^["']|["']$/g, ''), ctx));
-    const rel = path.relative(fs.realpathSync.native(ctx.cwd), dir);
-    if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('Working directory outside project');
-    if (!fs.statSync(dir).isDirectory()) throw new Error('Invalid working directory');
-    return checkCommand(leadingCd[2], { ...ctx, toolCwd: dir }, depth + 1);
-  }
-  if (/(?:^|[;&|]\s*)(?:cd|chdir|set-location|pushd|push-location)\s+[^;&|]+[;&|]/i.test(command))
-    throw new Error('Use a structured working directory');
-  if (/(?:^|[;|&]\s*)(?:iex|invoke-expression|start-process|saps)(?=\s|$)/i.test(command) ||
-      /(?:^|[;|\s])(?:&|\.)\s+(?:\$|\(|[`"']?[^\s]*[\\/])/m.test(command)) throw new Error('Dynamic process invocation');
-  if (ctx.ps && /\$\(|@\(|\[scriptblock\]|--%|::|(?:^|[;|]\s*)\.\s+\S+/i.test(command))
-    throw new Error('Uninspectable PowerShell syntax');
   for (const variant of new Set([command, command.replace(/\^(.)/g, '$1')])) {
-    if (OBFUSCATION.some((re) => re.test(variant))) {
-      return {
-        code: 'OBFUSCATED_COMMAND',
-        detail: 'dynamic evaluation of encoded or assembled script text',
-        remediation: 'Run the intended command directly so the guard can inspect it.',
-      };
+    const screened = screenText(variant, ctx);
+    if (screened) return screened;
+    let statements: ShellStatement[];
+    try {
+      statements = readShell(variant, ctx.shell);
+      // A single-quoted backtick is plain text, but only a nested PowerShell script has a use for it.
+      if (ctx.shell === 'sh' && statements.some(s => s.words.some(w => w.text.includes('`')) && !nestedScript(s.words)))
+        throw new UnreadableCommand('backtick');
     }
-    if (LIVE_SECRET_REF.test(variant)) {
-      return {
-        code: 'IRREVERSIBLE_BOUNDARY_PAUSE',
-        detail: 'command references a live database/cloud credential variable',
-        remediation: 'Use isolated container credentials; live credentials must not be read or echoed.',
-      };
+    catch (error) {
+      const violation = error instanceof UnreadableCommand ? unreadableViolation(variant, ctx) : undefined;
+      if (violation) return violation;
+      throw error;
     }
-    if (/^\*\*\* (?:Add|Update|Delete) File: /m.test(variant)) {
-      const v = checkPatch(variant, ctx);
-      if (v) return v;
+    // A leading `cd DIR &&` scopes what follows it. Anywhere else `cd` is an unsupported command.
+    let scope = ctx;
+    const earlier: GuardContext[] = [];
+    while (statements.length > 1 && statements[0].next === '&&' && changesDirectory(statements[0], ctx)) {
+      earlier.push(scope);
+      scope = { ...scope, toolCwd: changedDirectory(statements.shift()!, scope) };
     }
-    for (const statement of splitStatements(variant)) {
-      const v = checkStatement(statement, ctx, depth);
-      if (v) return v;
+    // `cd DIR && a & b` changes the directory for the background job only. In cmd, & is an ordinary separator.
+    if (scope !== ctx && ctx.shell !== 'cmd' && statements.some(s => s.next === '&')) throw new Error('Unsupported background job');
+    let conditional = true; // `&&` and `|` keep a statement from running when the change failed
+    for (const statement of statements) {
+      for (const directory of conditional ? [scope] : [scope, ...earlier]) {
+        const v = checkStatement(statement, directory, depth);
+        if (v) return v;
+      }
+      conditional &&= statement.next === '&&' || statement.next === '|';
     }
-    const sourceTarget = redirectTargets(variant)
-      .map((t) => normalizePath(t, ctx))
+    const sourceTarget = statements.flatMap(s => writtenFiles(s, ctx))
+      .map(({ word }) => normalizePath(word.text, scope))
       .find((t) => isScannableSource(t));
     if (sourceTarget) {
-      const v = alibiViolation(sourceTarget, variant, '', ctx);
+      const v = alibiViolation(sourceTarget, variant, '', scope);
       if (v) return v;
     }
   }
   if (ambiguous) throw new Error('Ambiguous PowerShell escape');
   return undefined;
 }
+
+/** A host may pass the program and its arguments separately. Only a shell in that list parses text again. */
+function checkArguments(argv: string[], ctx: GuardContext): Violation | undefined {
+  if (argv.length > 2 && /(?:^|\/)(?:ba|z|da|k)?sh$/.test(argv[0]) && /^-[a-z]*c[a-z]*$/.test(argv[1])) {
+    if (argv.length > 3) throw new Error('Unsupported nested shell arguments');
+    return checkCommand(argv[2], { ...ctx, shell: 'sh' });
+  }
+  const text = argv.join(' ');
+  if (!text.trim() || text.length > 256 * 1024 || text.includes('\0')) throw new Error('Empty or invalid command');
+  return screenText(text, ctx) ?? checkStatement(argumentStatement(argv), { ...ctx, shell: 'sh' }, 0);
+}
+
+/** On Windows every host except Git Bash starts PowerShell for a tool that does not name its shell. */
+const toolShell = (name: string): ShellDialect =>
+  /powershell|pwsh/.test(name) || process.platform === 'win32' && !name.includes('bash') ? 'powershell' : 'sh';
 
 // ---------------------------------------------------------------------------------------------------
 // MCP inspection
@@ -1146,10 +1254,11 @@ function inspect(call: NormalizedCall, ctx: GuardContext): Violation | undefined
   }
   if (SHELL_TOOLS.has(name)) {
     const a = call.args;
-    const cmd =
-      commandText(a.command) ?? commandText(a.cmd) ?? commandText(a.CommandLine) ?? commandText(a.commandLine) ?? commandText(a.script);
-    if (cmd === undefined) throw new Error('shell tool call without a command');
-    return checkCommand(cmd, { ...ctx, ps: /powershell|pwsh/.test(name) });
+    const cmd = [a.command, a.cmd, a.CommandLine, a.commandLine, a.script].find(v => commandText(v) !== undefined);
+    const shell = { ...ctx, shell: toolShell(name) };
+    if (typeof cmd === 'string') return checkCommand(cmd, shell);
+    if (!Array.isArray(cmd)) throw new Error('shell tool call without a command');
+    return checkArguments(cmd, shell);
   }
   if (READ_ONLY_TOOLS.has(name)) return undefined;
   if (name === 'str_replace_editor' && call.args.command === 'view') return undefined;
@@ -1217,7 +1326,7 @@ export function evaluatePreToolHook(
     const cwd = opts.cwd ?? process.cwd();
     const reason = call.args.retirement_reason ?? call.args.reason ?? (isObject(raw) ? raw.reason : undefined);
     const config = loadProjectStackConfig(cwd, path.resolve(import.meta.dirname, '../..'));
-    const ctx: GuardContext = { cwd, protectedConfigs: [...BASE_PROTECTED_CONFIGS, ...effectiveProtectedConfigs(config)],
+    const ctx: GuardContext = { cwd, shell: 'sh', seen: { onceRefused: false, expandedOption: false }, protectedConfigs: [...BASE_PROTECTED_CONFIGS, ...effectiveProtectedConfigs(config)],
       blockNoVerify: config.plankton?.blockNoVerify !== false, reason: typeof reason === 'string' ? reason : undefined, env: opts.env ?? process.env };
     const workdir = call.args.workdir ?? call.args.cwd ?? call.args.Cwd ?? (isObject(raw) ? raw.tool_cwd ?? raw.cwd : undefined);
     if (workdir !== undefined) {
@@ -1225,6 +1334,8 @@ export function evaluatePreToolHook(
       ctx.toolCwd = fs.realpathSync.native(targetPath(workdir, ctx));
     }
     const violation = inspect(call, ctx);
+    // An expanded word can become an option such as -delete.
+    if (!violation && ctx.seen.onceRefused && ctx.seen.expandedOption) throw new Error('Expanded option');
     const host = opts.forceHost ?? call.host;
     return violation ? denyResult(host, detected, violation) : allowResult(host, detected);
   } catch {

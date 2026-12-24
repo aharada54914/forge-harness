@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Read hook commands the way the shell does: refuse what the reader cannot follow, allow plain 2>&1, sort and lookups",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}
