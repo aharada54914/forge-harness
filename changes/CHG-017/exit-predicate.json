@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Block pull requests that weaken tests, guard registrations or the change ledger",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}

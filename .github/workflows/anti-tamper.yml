@@ -1,0 +1,38 @@
+name: Anti-tamper
+
+# This event takes the workflow, the script and the rules from the default branch, so a pull request cannot change the check
+# that judges it. The pull request is fetched as git objects and read as data: never check out, import or run its content here.
+on: # zizmor: ignore[dangerous-triggers] read-only token, no secrets, no pull request code is executed
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  diff:
+    name: Anti-tamper diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Compare the pull request with its base
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags --quiet origin "refs/pull/${PR_NUMBER}/head"
+          node .github/workflows/scripts/check-diff.mjs "$(git rev-parse HEAD)" "$HEAD_SHA"

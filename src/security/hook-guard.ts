@@ -208,7 +208,7 @@ const PROTECTED_PATHS: ReadonlyArray<[RegExp, string]> = [
   [/^changes\/.+\/(?:change\.ya?ml|decisions\.tsv)$/, 'change ledger'],
   [/^docs\/workflow-improvements\/wfi-[^/]+\.ya?ml$/, 'workflow improvement ledger'],
 ];
-const TEST_FILE =
+export const TEST_FILE =
   /(?:(^|\/)(__tests__|tests?|e2e|spec)\/.+\.(?:[cm]?[jt]sx?|py|go|rb|java|cs|rs|kt|swift|php|sh)$)|(?:\.(test|spec)\.[cm]?[jt]sx?$)|(?:(^|\/)test_[^/]+\.py$)|(?:_test\.(go|py|rb)$)|(?:Tests?\.(java|cs|kt)$)/i;
 
 /** Resolve one component at a time. A symlink must be followed before a subsequent '..'. */
