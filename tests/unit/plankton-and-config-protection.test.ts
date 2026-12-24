@@ -217,3 +217,27 @@ test('CLI aliases dispatch each event and host registration preserves external h
     assert.equal(JSON.parse(rendered)[group][stop][1].command, 'external');
   }
 });
+
+test('sandboxed Claude Code commands cannot write the files that only a person or manifest sync changes', () => {
+  const render = (existing: string | null) => renderHookFile('claude-code', '/project', undefined, false, existing);
+  const denied = (text: string): string[] => JSON.parse(text).sandbox.filesystem.denyWrite;
+  const fresh = render(null);
+  // The hook launcher starts a binary from .forge/bin, so a command that can write it can answer for the hook.
+  for (const path of ['./AGENTS.md', './.forge/bin', './.forge/hooks', './.forge/approved-test-retirements.json', './.forge/waivers.json', './.codex', './.github/hooks'])
+    assert.ok(denied(fresh).includes(path), path);
+  // The forge CLI runs inside the same sandbox and writes the ledger, receipts and caches.
+  for (const path of denied(fresh)) assert.doesNotMatch(path, /^\.\/(?:changes|\.forge|\.claude|\.git)?\/?$/, path);
+  // Turning the sandbox on or off stays the user's choice.
+  assert.deepEqual(Object.keys(JSON.parse(fresh).sandbox), ['filesystem']);
+  const own = {sandbox: {enabled: true, network: {allowedDomains: ['example.com']}, filesystem: {allowWrite: ['/tmp/build'], denyWrite: ['/etc', './AGENTS.md']}}};
+  const merged = render(JSON.stringify(own));
+  const {filesystem, ...rest} = JSON.parse(merged).sandbox;
+  assert.deepEqual(rest, {enabled: true, network: own.sandbox.network});
+  assert.deepEqual(filesystem.allowWrite, ['/tmp/build']);
+  assert.deepEqual([...filesystem.denyWrite].sort(), [...new Set(['/etc', ...denied(fresh)])].sort());
+  assert.equal(render(merged), merged);
+  for (const empty of ['{"sandbox":null}', '{"sandbox":{"filesystem":null}}']) assert.deepEqual(JSON.parse(render(empty)), JSON.parse(fresh));
+  assert.throws(() => render('{"sandbox":{"filesystem":{"denyWrite":"/etc"}}}'));
+  for (const host of HOST_IDS.filter(h => h !== 'claude-code'))
+    assert.equal('sandbox' in JSON.parse(renderHookFile(host, '/project', undefined, false, null)), false, host);
+});

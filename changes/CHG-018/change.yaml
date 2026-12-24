@@ -1,0 +1,23 @@
+title: Deny sandboxed shell commands write access to the files that only a person or manifest sync changes
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-018/exit-predicate.json
+    baseline_sha256: "32f0c3a3f5bb8b4ae49eb36c96b1ea751278afcf6a9c3cd72c0411a59b234b5d"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-018
+execution_mode: overdrive
+change_kind: feature
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-018/decisions.tsv

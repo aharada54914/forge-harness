@@ -244,7 +244,23 @@ function mergeHooks(existing: string | null, host: HostKey, generated: JsonMap):
     }
     merged[event] = [...required, ...preserved];
   }
-  return json({ ...base, ...generated, [group]: merged });
+  return json({ ...base, ...generated, ...(host === 'claude-code' ? { sandbox: denySandboxWrites(base.sandbox) } : {}), [group]: merged });
+}
+
+/**
+ * Files that a shell command never has to write: a person or an unsandboxed manifest sync changes them. The operating system
+ * enforces this list for every command that Claude Code sandboxes, whatever the command looks like. The list leaves out what
+ * the forge CLI itself writes (changes/, other .forge/ files), and it does not turn the sandbox on: inside it, macOS refuses
+ * the nested sandbox that forge starts for verification.
+ */
+const SANDBOX_DENY_WRITE = ['./AGENTS.md', './.agents', './.claude/agents', './.claude/settings.json', './.claude/skills', './.codex',
+  './.forge/approved-test-retirements.json', './.forge/bin', './.forge/hooks', './.forge/waivers.json', './.github/agents', './.github/copilot-instructions.md', './.github/hooks'];
+function denySandboxWrites(existing: unknown): JsonMap {
+  const sandbox = existing == null ? {} : mapping(existing);
+  const filesystem = sandbox.filesystem == null ? {} : mapping(sandbox.filesystem);
+  const own = filesystem.denyWrite ?? [];
+  if (!Array.isArray(own)) throw new Error('claude-code: sandbox.filesystem.denyWrite must be an array');
+  return { ...sandbox, filesystem: { ...filesystem, denyWrite: [...new Set([...SANDBOX_DENY_WRITE, ...own])] } };
 }
 
 /** Render a registration for its installation path, independent of the OS doing the comparison. */

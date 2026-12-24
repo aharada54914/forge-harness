@@ -358,6 +358,8 @@ forge manifest sync --check
 
 内部では `claude plugin marketplace add` と `claude plugin install` を呼び出します。プロジェクト側には `.claude/settings.json`（フック）、`.claude/agents/`（役割定義）、`.claude/skills/`（スキル）が生成されます。対象ツールが呼ばれる直前に `PreToolUse` フックが動き、許可または拒否を返します。
 
+`.claude/settings.json` には、シェルコマンドから書き込ませないファイルの一覧（`sandbox.filesystem.denyWrite`）も入ります。Claude Code のサンドボックスを有効にすると、OS がこの一覧を強制します。既定では無効です。有効にする前に、[アーキテクチャ解説の「Claude Code のサンドボックス」](docs/architecture.md)で制限を確認してください。
+
 </details>
 
 <details><summary><strong>OpenAI Codex</strong></summary>
