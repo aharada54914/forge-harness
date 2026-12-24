@@ -421,6 +421,31 @@ node tests/properties/replay.ts --seed 123 --runs 200 tests/properties/hook-guar
 3. `forge gate-calibration` を実行し、`killed == total_valid_mutants`（生き残り `SURVIVED` が 0 件）であることを確認します（対象プロジェクトは有効変異 1 件以上、ハーネス本体は 10 件以上が必要）。
 4. `forge verify --change ID --force` で校正結果がテストゲートに受理されることを確認します。依存パッケージやネイティブバイナリを更新したら再校正してください。[ミュータントカタログ](../.mutations)・[校正実装](../src/ledger/gate-calibration.ts)
 
+### プルリクエストの差分検査（Anti-tamper）
+
+`Anti-tamper` ワークフローは、`main` 向けのプルリクエストをマージした結果と現在の `main` を比べ、検証を弱める変更を拒否します。検査の規則は `main` にあるものを使い、プルリクエストの内容は Git のデータとして読むだけで実行しません。
+
+| コード | 拒否する変更 |
+|---|---|
+| `TEST_DELETION_UNAPPROVED` | テストの削除・移動、テスト定義の減少、`skip`・`only`・`todo` による常時の無効化、ファイル内のアサーション呼び出しの全削除 |
+| `TEST_COMMAND_REDUCED` | `npm test` の既存コマンドの削除・並べ替え・打ち切り、`.npmrc` への設定追加（`save-exact`・`engine-strict`・`fund`・`audit` を除く） |
+| `PLANTED_FAULT_REMOVED` | `.mutations` にある既存ミュータントの削除・変更（Windows での扱いを変える `win32` の追加を含み、テスト名を示す `title` だけの変更を除く） |
+| `CONTROL_PLANE_TAMPERING` | フック登録の削除・緩和、`.claude/settings.local.json` と `.codex/config.toml` の追加・変更、大文字・小文字だけが違う名前による保護対象の差し替え、記録済み台帳の書き換え、検査に必要なファイルの削除 |
+
+意図して変更するときは、先に別のプルリクエストで `.forge/approved-test-retirements.json` に承認を登録し、`main` へマージします。承認には、対象の `path`、変更前の内容を示す `git_blob_sha`、`reason`、`replacement_ref`、`approved_by`、`negative_parity_verified: true`、期限の `expires_at` が必要です。
+
+```sh
+git rev-parse main:tests/unit/example.test.ts
+git rev-parse main HEAD
+node .github/workflows/scripts/check-diff.mjs MAIN_SHA HEAD_SHA
+```
+
+1 行目は `git_blob_sha` を調べるコマンドです。2 行目と 3 行目は、同じ検査を手元で実行するコマンドです。2 行目が表示する 2 つの SHA を、順に `MAIN_SHA` と `HEAD_SHA` の位置に入れます。新しいファイルと、`.claude/settings.local.json`・`.codex/config.toml`・`.npmrc`、保護対象と大文字・小文字だけが違う名前のファイルには、変更後の内容の値を使います。1 行目の `main` を変更後のブランチ名に置き換えて調べます。削除するときは、どのファイルでも変更前の内容の値を使います。
+
+`main` と競合するプルリクエストは、マージ結果を読めないため失敗します。ブランチを更新してください。
+
+この検査は件数と構造を比べます。アサーションとして数えるのは、名前が `assert` か `expect` で始まる呼び出しだけです。アサーションの内容が弱くなったかどうかや、`skip` の条件が実際には常に成り立つかどうかは判定できません。変数や別に宣言した関数を経由してテストを無効にする書き方も検出しません。ワークフロー、`src/security/`、`.mutations` など検査の中身を決めるファイルの変更は、警告を出すだけで拒否しません。どちらも人がレビューで確認します。
+
 ### TypeScript 有限モデル検証と TLA+ / TLC 形式証明
 
 カーネルの重要な不変条件は、TypeScript 製の有限モデルチェッカーと独立した TLA+ 仕様（TLC 2.19）の二重で検証しています。
