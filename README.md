@@ -143,8 +143,7 @@ forge doctor --isolation-preflight --json
 未使用の変更 ID（例：`CHG-001`）を指定します。
 
 ```sh
-forge overdrive "注文合計に数量を反映する" --change CHG-001 \
-  --check "node --test test/order.test.ts"
+forge overdrive "注文合計に数量を反映する" --change CHG-001 --check "node --test test/order.test.ts"
 ```
 
 既定のリスク段階は `tier-1` です。仕様レビューがまだ提出されていないため、コマンドは `SPEC_EVALUATING` の状態で一時停止し、仕様レビューの証跡を要求します。`forge overdrive` 自体はコードの書き換えやレビュー生成を行わず、実装担当 AI とレビュー担当 AI の作業を台帳で管理します。
@@ -240,9 +239,7 @@ flowchart TD
 同じテストゲートで 2 回連続して失敗した場合、同じ前提のままパッチを当て続けても堂々巡りになります。Forge Harness は `PREMISE_ATTACK_REQUIRED` で停止し、`forge diagnose --attack-premise` で「何を前提にしていたのか」を検証用コマンド（`--probe`）で確かめることを要求します。
 
 ```sh
-forge diagnose "数量の扱いが期待と違う" --attack-premise --change CHG-001 \
-  --gate order-pricing --premise "テストは複数個の明細を読む" \
-  --probe "node --test test/order.test.ts"
+forge diagnose "数量の扱いが期待と違う" --attack-premise --change CHG-001 --gate order-pricing --premise "テストは複数個の明細を読む" --probe "node --test test/order.test.ts"
 ```
 
 `--gate` には、`changes/CHG-001/evidence/verify.json` の `failed_gate_id` を指定します。別の名前では、診断が成功しても失敗回数が残り、解除できません。前提が正しかったかどうかは、終了コードではなく `findings` の `PREMISE_HELD`（正しい）か `PREMISE_FALSIFIED`（誤り）で確認します。
