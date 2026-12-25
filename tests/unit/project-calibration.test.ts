@@ -105,6 +105,11 @@ test('verify needs the project catalog calibration and invalidates calibration w
   stale();
   forge(['gate-calibration']);
   assert.equal(verify().status,'PASS');
+  // A commit of the measured files keeps the calibration, and verify still runs again on the new commit.
+  git('add', '-A');
+  git('commit', '-qm', 'Record the measured files');
+  assert.notEqual(verifiedCalibration(root,harness),undefined);
+  assert.equal(verify().cached_test_execution, false);
 
   // A calibrated pricing test cannot vouch for a newly selected acceptance suite.
   put(root, 'tests/unrelated.test.mjs', "import test from 'node:test'; test('another gate', () => {});");

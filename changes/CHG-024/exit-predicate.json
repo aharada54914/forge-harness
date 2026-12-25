@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Let a new user finish the first change with only the README",
+    "check_commands": [
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}

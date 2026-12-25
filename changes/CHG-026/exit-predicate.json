@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Refuse a word that the shell can turn into an option of find, git, rg or tree",
+    "check_commands": [
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}

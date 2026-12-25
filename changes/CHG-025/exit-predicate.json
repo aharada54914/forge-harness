@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Keep a calibration when the measured files are committed",
+    "check_commands": [
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}

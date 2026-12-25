@@ -168,7 +168,8 @@ export async function withVerificationMetadata<T>(cwd: string, dir: string, fn: 
 
 // Keep only the current project and installation. Recheck every file and directory
 // synchronously, including directory membership and the resolution of symbolic links.
-type Fingerprint = {head:string; digest:string; dependencyDigest:string | undefined};
+/** contentDigest omits the commit and the index, so it is equal before and after a commit of the same files. */
+type Fingerprint = {head:string; digest:string; contentDigest:string; dependencyDigest:string | undefined};
 const snapshots = new Map<string,{index:string; result:Fingerprint; inputs:ObservedInputs}>();
 
 // Compared with staging an empty blob, intent-to-add has the same ls-files entry
@@ -223,7 +224,7 @@ export function worktreeFingerprint(cwd: string, includeDependencies = false) {
     const observed: ObservedInputs | undefined = includeDependencies ? new Map([[root,{stat:fs.lstatSync(root,{bigint:true})}]]) : undefined;
     scanTree(root, root, '', work, deps, false, observed);
     if (headSha === head() && index === indexHash() && (!observed || unchangedInputs(observed))) {
-      const result = {head:headSha, digest:sha256Hex([headSha,index,...work.entries.sort()].join('\n')),
+      const result = {head:headSha, contentDigest:hashRows(work), digest:sha256Hex([headSha,index,...work.entries].join('\n')),
         dependencyDigest:deps && hashRows(deps)};
       if (observed && [...observed.values()].every(({stat}) => stat.ctimeNs < cutoff)) {
         if (!snapshots.has(root) && snapshots.size >= 2) snapshots.delete(snapshots.keys().next().value!);

@@ -1,7 +1,7 @@
 // Each case reproduces a stop that a real project met while it used Forge.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { buildDashboardSnapshot } from '../../src/dashboard/render.ts';
@@ -95,9 +95,16 @@ test('the preflight asks the launching host for its hook, and every installed ho
   assert.deepEqual(bypasses({CLAUDECODE:'1'}), []);
   // The Codex plugin sets the first name inside Claude Code, and a person sets the second one.
   assert.deepEqual(bypasses({CLAUDECODE:'1', CODEX_COMPANION_SESSION_ID:'x', CODEX_HOME:'/x'}), []);
-  assert.match(bypasses({CODEX_HOME:'/x'}).join(' '), /codex:/);
   assert.match(bypasses({CODEX_SANDBOX:'1'}).join(' '), /codex:/);
+  // In a plain terminal Codex counts only when its program is there to start.
+  const bin = tempRepo(t), PATH = process.env.PATH;
+  t.after(() => { process.env.PATH = PATH; });
+  process.env.PATH = bin;
+  assert.deepEqual(bypasses({}), []);
+  chmodSync(put(bin, process.platform === 'win32' ? 'codex.exe' : 'codex', ''), 0o755);
   assert.match(bypasses({}).join(' '), /codex:/);
+  assert.match(bypasses({CODEX_HOME:'/x'}).join(' '), /codex:/);
+  process.env.PATH = PATH;
   assert.match(bypasses({CLAUDECODE:'1', CODEX_SANDBOX:'1'}).join(' '), /codex:/);
   rmSync(join(root, '.claude/settings.json'));
   assert.match(bypasses({CLAUDECODE:'1'}).join(' '), /claude-code: no PreToolUse hook configuration found/);
@@ -158,6 +165,7 @@ test('a mutant whose text moved to another file is named, and changed files with
 
   put(root, 'src/save.mjs', 'export const save = () => fetch("/");\n');
   put(root, 'src/save.test.mjs', 'export {};\n');
+  put(root, 'changes/CHG-001/change.yaml', 'status: Open\n');
   put(root, 'notes.md', 'text\n');
   appendFileSync(join(root, 'src/pricing.mjs'), 'export const zero = 0;\n');
   git(root, 'add', '-A');

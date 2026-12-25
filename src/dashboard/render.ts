@@ -107,7 +107,8 @@ function collect(root: string) {
     const due = debt?.due_at ?? null;
     if (due && !debt?.reconciled && Date.parse(due) < Date.now()) overdue++;
     const next = state === 'BLOCKED' ? `forge unblock --change ${id} --reverify`
-      : state === 'DELIVERED' || state === 'RECONCILED' ? '' : `forge trail-audit --change ${id}`;
+      : state === 'DELIVERED' || state === 'RECONCILED' ? '' : state === 'SPEC_EVALUATING' ? `forge eval --phase spec --change ${id} --print-inputs`
+      : `forge trail-audit --change ${id}`;
     items.push({
       id, title: scrubSecrets(change.title), state, kind: run.change_kind, risk_tier: run.risk_tier,
       ...(context ? { context_id: context } : {}), execution_mode: run.execution_mode,

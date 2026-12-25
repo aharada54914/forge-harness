@@ -146,8 +146,35 @@ test('what the guard refused before the shell reader stays refused', t => {
     'cp -r . changes/n', 'cp -r ../ changes/n', 'echo -delete 2>&1; find tests $_', 'echo --output=AGENTS.md; git --no-pager diff "$_"',
   ]);
   denies(cwd, 'PowerShell', ['Copy-Item -Recurse -Force . changes/n', "git push -f '' origin", "echo '-delete' -OutVariable v 2>&1; find tests $v"]);
-  allows(cwd, 'Bash', ["echo '$pwd/../tests'", 'tee -a src/a', 'cp -r src out', 'mv -f src/a src/b', 'git diff $BRANCH', 'find $DIR -name "*.ts"', 'echo a; ls $_', 'cp src/a .',
+  allows(cwd, 'Bash', ["echo '$pwd/../tests'", 'tee -a src/a', 'cp -r src out', 'mv -f src/a src/b', 'git diff "origin/$BRANCH"', 'find "./$DIR" -name "*.ts"', 'echo a; ls $_', 'cp src/a .',
     'git diff main 2>&1', 'npm test 2>&1 | tail $N', 'rg "a.*b" src 2>&1']);
+});
+
+test('a word that the shell can turn into an option of a read-only command is refused', t => {
+  const cwd = project(t);
+  const unclear = (tool: string, commands: readonly string[]) => {
+    for (const command of commands) assert.equal(decide(cwd, tool, command), 'EXPANDED_OPTION', command);
+  };
+  unclear('Bash', ['find $X', 'find tests $X', 'find tests "$X"', 'find tests -na$X', 'find ./$X', 'find "./$@"', 'find "./$a[@]"', 'find . ~', 'find . -name $X', 'find . -del*',
+    'find -- "$X"', 'git diff $X', 'git show "$SHA"', 'git diff "$X/src"', 'git diff "a$@"', 'git diff $X -- src', 'git diff --out*', 'git diff ~', 'git branch "$X"', 'command git diff $X',
+    'rg $X src', 'rg x --pr*', 'tree $X']);
+  // zsh splits these forms into words, also in quotes.
+  unclear('Bash', ['git diff "origin/$=X"', 'rg -e "$=X" src', 'find "./$=X"', 'find . -name "$=X"', 'git log -S "$=X"', 'tree -L "$=X"', 'find "./$a[(@)1,2]"']);
+  denies(cwd, 'Bash', ['tree -o AGENTS.md', 'tree -oAGENTS.md', 'tree -ao tests/a.test.ts src', 'tree -R -L 1', 'rg -iz x src']);
+  // An option without a known meaning can take the next word, so neither a second option nor -- ends the doubt.
+  unclear('Bash', ['find . -name -name "$X"', 'git log -S -- $X', 'git grep -e -- "$X"', 'rg -e -- $X', 'rg -ie -e "$X"', 'rg -ie -- "$X"', 'rg -g "$A" "$B"', 'rg -e a* -- $X']);
+  // Windows PowerShell splits a value at a quotation mark, also inside a quoted word.
+  unclear('PowerShell', ["git log -S '' -- $x", "rg -e '' -- $x", "rg -ie '' -- $x", 'git diff $x', 'git diff "$x"', 'git diff "origin/$x"', 'git log -S "$x"', 'find tests $x']);
+  // An earlier statement can create the file that the glob then turns into an option.
+  unclear('Bash', ['ls; rg x *', 'ls && git diff *']);
+  allows(cwd, 'Bash', ['find "./$DIR" -type f', 'find "$HOME/src" -name a.ts', 'find . -name "$NAME" -maxdepth 2', 'find . -name "*.$EXT"', 'find * -maxdepth 1', 'tree -L 2 -a src', "rg -e '' -- $X", 'find src/*.d',
+    'git diff "origin/$B"', 'git diff -- $F', 'git diff --stat -w -- "$F"', 'git log --oneline -5 --format=%h -- "$F"', 'git log -S "$TERM"', 'git show --end-of-options "$SHA"',
+    'git rev-parse --verify "$BRANCH"', 'git status "$DIR"', 'git grep -n -e "$P" -- src', 'git diff *', 'rg total *.ts', 'rg "a$" src', 'rg x ~/src',
+    'rg -i -- "$PATTERN" src', 'rg -n -g "*.ts" -e "$PATTERN" src']);
+  allows(cwd, 'PowerShell', ['git diff -- $x', 'rg -n -- "$p"']);
+  writeFileSync(join(cwd, '--pre=x.ts'), 'x');
+  unclear('Bash', ['rg total *.ts', 'git diff *', 'find *']);
+  allows(cwd, 'Bash', ['rg total src/*.ts', 'git diff -- *']);
 });
 
 test('a protected file named in an argument of an inline script is refused', t => {

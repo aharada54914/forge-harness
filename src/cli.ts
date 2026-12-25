@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -6,7 +6,7 @@ import { computeWorktreeStateDigest, worktreeFingerprint } from './ledger/worktr
 import { allowSingleVendorFallback, cleanHead, evaluatorIndependence, inVerificationCopy, rejectedReview, inCheckCheckout, reviewInputs, reviewerRoles, saveQualityReceipt, validPerspectiveReview } from './ledger/quality-evidence.ts';
 import { modelFamily } from './pure/model-family.ts';
 import { activePlan, effectiveChecks, revisePlan } from './ledger/adaptive-plan.ts';
-import { staleMutants, uncoveredChanges, verifiedCalibration } from './ledger/gate-calibration.ts';
+import { staleMutants, unprovenCommands, uncoveredChanges, verifiedCalibration } from './ledger/gate-calibration.ts';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { ForgeError, HOST_IDS, type HostId, type RiskTier, type WorkflowRun } from './contracts.ts';
@@ -303,11 +303,16 @@ async function verifyChange(root: string, id: string, projections: Map<string, W
   }
 }
 
-function uncalibratedDetail(root: string) {
-  let stale: string[] = [];
-  try { stale = staleMutants(root); } catch { /* The calibration command reports a missing or malformed catalog. */ }
-  return stale.length ? 'UNCALIBRATED_GATE: STALE_MUTANT ' + stale.join(', ') + '. A human updates these rows of .mutations.'
-    : 'UNCALIBRATED_GATE';
+/** Two failures in a row stop the change, so the first one names the step that is missing. */
+function uncalibratedDetail(root: string, commands: ReadonlySet<string>) {
+  if (!existsSync(join(root,'.mutations'))) return 'UNCALIBRATED_GATE: the project has no .mutations. Add a row for each check command, commit it, then run forge gate-calibration.';
+  try {
+    const stale = staleMutants(root);
+    if (stale.length) return 'UNCALIBRATED_GATE: STALE_MUTANT ' + stale.join(', ') + '. A human updates these rows of .mutations.';
+    const unproven = unprovenCommands(root, commands);
+    if (unproven.length) return 'UNCALIBRATED_GATE: no KILLED row of .mutations has a check_command equal to ' + unproven.map(command => JSON.stringify(scrubSecrets(command))).join(', ') + '.';
+  } catch (error) { return 'UNCALIBRATED_GATE: .mutations is not readable: ' + scrubSecrets(error instanceof Error ? error.message : String(error)); }
+  return 'UNCALIBRATED_GATE: run forge gate-calibration. An edit voids an earlier calibration.';
 }
 
 /** Information only, so a base commit that this clone does not have must not stop verify. */
@@ -420,7 +425,7 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
       catch (e) { if (!(e instanceof ForgeError && e.code === 'NOT_A_GIT_WORKTREE')) throw e; }
       const calibration = initial && verifiedCalibration(root,HARNESS,commands,initial);
       calibrationHash = calibration?.hash;
-      checks.push({name:'gate-calibration',exitCode:calibrationHash ? 0 : 2, detail:calibrationHash ? 'PASS' : uncalibratedDetail(root)});
+      checks.push({name:'gate-calibration',exitCode:calibrationHash ? 0 : 2, detail:calibrationHash ? 'PASS' : uncalibratedDetail(root,commands)});
       if (calibrationHash && run?.git_base_sha) {
         checks.push({name:'gate-coverage',exitCode:0,detail:gateCoverage(root, run.git_base_sha)});
       }
@@ -710,8 +715,12 @@ async function dispatch(argv: string[], root: string, json: boolean): Promise<Da
       argumentsFor(args);
       if (!existsSync(join(root,'.mutations'))) throw new ForgeError('MUTATION_CATALOG_REQUIRED',2,'Gate calibration requires the project catalog '+join(root,'.mutations'));
       const runner = join(HARNESS,'tests/mutations/run-mutations.ts');
-      const raw = execFileSync(process.execPath,[runner,'--root',root,'--write-receipt'],{cwd:HARNESS,encoding:'utf8',timeout:600000});
-      return send(JSON.parse(raw));
+      const child = spawnSync(process.execPath,[runner,'--root',root,'--write-receipt'],{cwd:HARNESS,encoding:'utf8',timeout:600000,maxBuffer:16*1024*1024});
+      if (child.status !== 0) {
+        const cause = /^AssertionError \[ERR_ASSERTION\]: ([\s\S]*?)\n    at /m.exec(child.stderr ?? '')?.[1] ?? child.error?.message ?? child.stderr;
+        throw new ForgeError('CALIBRATION_FAILED',2,scrubSecrets(cause || 'the calibration stopped').slice(0,2048));
+      }
+      return send(JSON.parse(child.stdout));
     }
     case 'overdrive': {
       const a = argumentsFor(args, { max: 1, repeated: ['check'], flags: ['irreversible', 'crosses-irreversible-door'],

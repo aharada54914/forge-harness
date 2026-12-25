@@ -140,8 +140,75 @@ forge doctor --isolation-preflight --json
 
 `forge doctor --json` の `activeHookLauncher` が、既定の `node-esm`（`forge-fast` を導入した場合は `native-c`）であることを確認します。`forge doctor --isolation-preflight --json` で `ok` が `true` で、`issues` が空なら隔離環境は正常です。OpenAI Codex を使う場合、初回に信頼確認を求められたら対象プロジェクトの `/hooks` で中身を確認して承認します。
 
-**3. 目標と完了条件（`Exit Predicate`）を登録します。**
-未使用の変更 ID（例：`CHG-001`）を指定します。
+**3. 小さな変更を 1 件、最後まで通します。**
+外部の AI は使いません。次の例は、合計に数量が入っていない注文計算を直します。自分のプロジェクトで試すときは、ファイル名とチェックを読み替えてください。
+
+まず、直す前のコードとテストを用意します。次の 3 つのファイルを作ってください。
+
+`package.json`
+
+```json
+{ "name": "orders", "private": true, "type": "module", "scripts": { "test": "node --test test/order.test.js" } }
+```
+
+`src/order.js`
+
+```js
+export const total = lines => lines.reduce((sum, line) => sum + line.price, 0);
+```
+
+`test/order.test.js`
+
+```js
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { total } from '../src/order.js';
+
+test('quantity is part of the total', () => {
+  assert.equal(total([{ price: 100, quantity: 3 }]), 300);
+});
+```
+
+コミットしてから、機能ブランチで変更を登録します。`--check` には、完了の条件になるテストのコマンドを書きます。
+
+```sh
+git add -A
+git commit -m "Add the order total and Forge"
+git switch -c fix-order-total
+forge change "注文合計に数量を反映する" --change CHG-001 --kind bugfix --check "npm test"
+npm test
+```
+
+最後の `npm test` は失敗します。直す前にテストが失敗することを、ここで確かめます。次に、コードを直し、ミュータント定義を置きます。AI エージェントは `.mutations` を書けないので、このファイルは人が作ります。
+
+`src/order.js`
+
+```js
+export const total = lines => lines.reduce((sum, line) => sum + line.price * line.quantity, 0);
+```
+
+`.mutations`
+
+```json
+{"id":"quantity-ignored","gate_id":"order-total","check_command":"npm test","path":"src/order.js","find":"line.price * line.quantity","replace":"line.price","test":"test/order.test.js","title":"quantity is part of the total","expected":"KILLED"}
+{"id":"syntax-control","gate_id":"order-total","check_command":"npm test","path":"src/order.js","find":"line.price * line.quantity","replace":"line.price * (","test":"test/order.test.js","title":"quantity is part of the total","expected":"INVALID_MUTANT"}
+```
+
+コミットしてから、テストの検出力を測り、検証します。
+
+```sh
+git add -A
+git commit -m "Multiply the price by the quantity"
+forge gate-calibration
+forge verify --change CHG-001
+```
+
+`.mutations` の 1 行目は、わざと戻すバグです。`check_command` は `--check` と同じ文字列にします。`package.json` に `test` スクリプトがあるプロジェクトでは、`npm test` の行も必要です。2 行目は構文エラーで、壊れたファイルを「バグを検出した」と数えないための対照です。
+
+`forge verify` が `"code": "VERIFIED"` を返せば完了です。ブランチを push し、PR を確認してマージします。校正のあとにファイルを変えると校正は無効になるので、`forge gate-calibration` からやり直します。同じ内容をコミットするだけなら、校正は有効なままです。
+
+**4. 自律ループで使うときは、目標と完了条件（`Exit Predicate`）を登録します。**
+未使用の変更 ID（例：`CHG-001`）を指定します。ここからは、実装担当とレビュー担当の AI が別々に必要です。
 
 ```sh
 forge overdrive "注文合計に数量を反映する" --change CHG-001 --check "node --test test/order.test.ts"
@@ -602,3 +669,7 @@ TypeScript と TLA+ の双方で検査する 8 モデルの対象は、配送と
 | [リファレンス](docs/reference.md) | 全コマンド、フラグ、役割、終了コード、JSON Schema、テスト実行手順を引く |
 | [形式検証報告](formal/PROOF_REPORT.md) | 各モデルの探索範囲、反例修正、再現コマンドを確認する |
 | [仕様の目次](docs/spec/README.md) | 設計意図、互換性マトリクス、Day 2 運用まで詳しく読む |
+
+## ライセンス
+
+[Apache License 2.0](LICENSE) で公開しています。

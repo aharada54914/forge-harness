@@ -1,0 +1,25 @@
+title: "Refuse a word that the shell can turn into an option of find, git, rg or tree"
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-026/exit-predicate.json
+    baseline_sha256: "0e76f869e08939310753e99d1f22773b0467adbfea2949cf247f415bf19f5f78"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+defect_layer: code-defect
+diagnosis_ref: "git:737c2e4e7e0aaa0500ff9bf9967de1f5884616d9"
+schema: forge-change-request/v1
+change_id: CHG-026
+execution_mode: overdrive
+change_kind: bugfix
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-026/decisions.tsv
