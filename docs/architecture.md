@@ -106,7 +106,7 @@ erDiagram
 | ハッシュ項目 | 対象となるデータ | 一致を求める理由 |
 | --- | --- | --- |
 | `worktree_digest` | 対象プロジェクトのファイル群（未ステージ・未追跡を含む） | HEAD が同じでも実際にテストしたコードが変わり得るため |
-| `dependency_digest` | 対象プロジェクトの `node_modules` 等の依存パッケージ | 依存の中身だけ書き換えた場合にも再検証させるため |
+| `dependency_digest` | 対象プロジェクトの `node_modules` 等の依存パッケージ | 依存の中身だけ書き換えた場合にも再検証させるため。Vite と Vitest のキャッシュ（`node_modules/.vite`、`node_modules/.vitest-cache`）は実行のたびに変わるので含めず、検証中のテストにも読ませない |
 | `harness_worktree_digest` | 検証を行う Forge Harness 本体のコード | 対象コードが同じでも検証ツールが変われば過去の校正は無効になるため |
 | `harness_dependency_digest` | Forge Harness 本体の依存パッケージ | 異なる字句解析器やライブラリで出した過去の判定を排除するため |
 | `harness_bin_digest` | `.forge/bin` 内のネイティブ補助バイナリ | 同じ TypeScript に別ビルドの C バイナリを混ぜた状態を弾くため |

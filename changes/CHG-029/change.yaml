@@ -1,0 +1,25 @@
+title: Complete a change whose test runner keeps a cache in node_modules
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-029/exit-predicate.json
+    baseline_sha256: "20389088b0d938faf90934f2d1b4a28bec81b4d325508c043263090cb99d6cb0"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+defect_layer: code-defect
+diagnosis_ref: "git:4f7fb00ce6d608e9d9f23c75090e38edda6f7128"
+schema: forge-change-request/v1
+change_id: CHG-029
+execution_mode: overdrive
+change_kind: bugfix
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-029/decisions.tsv

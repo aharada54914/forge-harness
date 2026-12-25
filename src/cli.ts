@@ -448,15 +448,16 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
       if (cached) {
         checks.push(...cached.rows);
       } else {
-        const runChecks = async (cwd: string, readOnlyWorktree: boolean) => {
+        const runChecks = async (cwd: string, inPlace: boolean) => {
           const checkCopy = () => {
-            if (!readOnlyWorktree && !sameInputs(cwd)) {
+            if (!inPlace && !sameInputs(cwd)) {
               throw new ForgeError('VERIFY_INCOMPLETE',2,'Verification copy differs from the fingerprinted worktree or dependencies.');
             }
           };
           for (const command of commands) {
             checkCopy();
-            const res = await runSandboxedCommand(tokenize(command),{cwd,requireOsSandbox:true,isolatedInputs:true,readOnlyWorktree});
+            // As in the calibration, a check cannot write into its inputs. A test cache would otherwise change them.
+            const res = await runSandboxedCommand(tokenize(command),{cwd,requireOsSandbox:true,isolatedInputs:true,readOnlyWorktree:true});
             checkCopy();
             const empty = /^(?:#|ℹ) tests 0\s*$/m.test(res.stdout);
             const passed = !res.exitCode && !res.timedOut && !empty && (!run?.exit_predicate?.metric_target ||
@@ -465,7 +466,7 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
               exit_code:res.exitCode,stdout_sha256:jcsSha256(res.stdout),output_sha256:jcsSha256([res.stdout,res.stderr]),...(passed ? {} : {stderr:scrubSecrets(res.stderr).slice(-2048)})}});
           }
         };
-        if (process.platform === 'darwin' && lstatSync(join(root,'.git')).isDirectory()) {
+        if (process.platform === 'darwin' && lstatSync(join(root,'.git')).isDirectory() && !fingerprint.testCache) {
           await runChecks(root, true);
         } else {
           await inVerificationCopy(root, head, cwd => runChecks(cwd, false));

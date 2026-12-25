@@ -38,12 +38,13 @@ function write(root: string, rel: string, body: string | Buffer) {
 const SEGMENTS = ['src', 'a', '.git', '.gitignore', '.github', '.DS_Store', '.DS_Store2', '.env', '.env.local', '.envrc', 'env',
   'x.env', '.forge', 'run', 'cache', 'bin', 'evidence', 'hooks', 'staged-plugins', 'changes', 'CHG-001', 'CHG-42', 'CHG-x', 'CHG-',
   'state.json', 'reviews', '.epochs', 'decisions.tsv', 'trail-audit.json', 'trail-audit-input.json', 'transcript.jsonl',
-  'state.lock', 'evidence2', 'change.yaml'];
+  'state.lock', 'evidence2', 'change.yaml', 'node_modules', '.vite', '.vitest-cache', '.cache'];
 const CHANGE_CONTROL = ['.epochs', 'state.lock', 'evidence', 'reviews', 'state.json', 'decisions.tsv', 'trail-audit.json',
   'trail-audit-input.json', 'transcript.jsonl'];
 
 function excludedOracle(segs: string[]): boolean {
   if (segs.some(s => s === '.git' || s === '.DS_Store' || s.startsWith('.env'))) return true;
+  if (segs.some((s, i) => s === 'node_modules' && ['.vite', '.vitest-cache'].includes(segs[i + 1]))) return true;
   if (segs[0] === '.forge' && ['run', 'cache', 'bin', 'staged-plugins', 'evidence'].includes(segs[1])) return true;
   return segs[0] === 'changes' && /^CHG-[0-9]+$/.test(segs[1] ?? '') && CHANGE_CONTROL.includes(segs[2]);
 }
@@ -54,6 +55,7 @@ test('P8: excludedWorktreeInput matches an independent per-segment oracle (anywh
     tuple(elements('.forge', 'changes'), elements(...SEGMENTS), array(elements(...SEGMENTS), { maxLength: 2 })).map(([a, b, rest]) => [a, b, ...rest]),
     tuple(elements('CHG-001', 'CHG-7'), elements(...CHANGE_CONTROL), array(elements(...SEGMENTS), { maxLength: 2 }))
       .map(([id, c, rest]) => ['changes', id, c, ...rest]),
+    tuple(array(elements(...SEGMENTS), { maxLength: 2 }), elements(...SEGMENTS)).map(([before, name]) => [...before, 'node_modules', name]),
   );
   const seen = new Set<boolean>();
   property(t, path, segs => {

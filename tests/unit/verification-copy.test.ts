@@ -8,7 +8,7 @@ import { worktreeFingerprint } from '../../src/ledger/worktree-digest.ts';
 import { runSandboxedCommand } from '../../src/packs/support.ts';
 import { calibrationHarness, put, tempRepo } from './fixtures.ts';
 
-test('linked worktree verification refuses an acceptance check that changes its private dependency copy', t => {
+test('linked worktree verification blocks an acceptance check that writes into its private dependency copy', t => {
   const harness = calibrationHarness(t);
   const main = tempRepo(t);
   const linked = tempRepo(t);
@@ -39,7 +39,8 @@ test('load the installed formatter', () => {
   const path = ${JSON.stringify(dep)};
   const mode = readFileSync(path, 'utf8');
   if (mode === 'rewrite') {
-    try { writeFileSync(path, 'modified in the verification copy'); } catch (e) { assert.ok(['EPERM','EACCES','EROFS','ERR_ACCESS_DENIED'].includes(e.code)); }
+    assert.throws(() => writeFileSync(path, 'modified in the verification copy'), e => ['EPERM','EACCES','EROFS','ERR_ACCESS_DENIED'].includes(e.code));
+    assert.equal(readFileSync(path, 'utf8'), 'rewrite');
   } else assert.equal(mode, 'stable');
 });
 `);
@@ -58,18 +59,64 @@ test('load the installed formatter', () => {
   assert.equal(forge(verify).status, 'PASS');
   assert.equal(forge(verify).cached_test_execution, true);
 
-  // A changed dependency first invalidates calibration. After recalibration the check writes in its private Git copy.
+  // A changed dependency first invalidates calibration. After recalibration the check tries to write in its private Git copy.
   put(linked, dep, 'rewrite');
   assert.equal(forge(verify, 2).code, 'UNCALIBRATED_GATE');
   forge(['gate-calibration']);
-  const refused = forge(verify, 2);
-  assert.equal(refused.failed_gate_id, 'verification');
-  assert.equal(refused.cached_test_execution, false);
-  const reason = refused.checks.find((c: {name: string}) => c.name === 'verification').detail;
-  assert.match(reason, /Verification copy differs/);
+  const blocked = forge(verify);
+  assert.equal(blocked.status, 'PASS');
+  assert.equal(blocked.cached_test_execution, false);
   assert.equal(readFileSync(join(linked, dep), 'utf8'), 'rewrite');
-  const persisted = JSON.parse(readFileSync(join(linked, 'changes/CHG-001/evidence/verify.json'), 'utf8'));
-  assert.equal(persisted.status, 'FAIL');
+});
+
+test('a test runner that keeps its cache in node_modules completes a change and does not void the calibration', t => {
+  const harness = calibrationHarness(t);
+  const root = tempRepo(t);
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', ...args]);
+  const forge = (args: string[], expected = 0) => {
+    const child = spawnSync(process.execPath, [join(harness, 'bin/forge.mjs'), ...args, '--json'], {cwd: root, encoding: 'utf8', timeout: 60000});
+    assert.equal(child.status, expected, child.stdout + child.stderr);
+    return JSON.parse(child.stdout);
+  };
+  const check = 'node --test test/price.test.mjs';
+  put(root, 'src/price.mjs', 'export const price = 1;');
+  put(root, '.gitignore', 'node_modules/\n.forge/run/\n.forge/cache/\n.forge/evidence/\n');
+  const mutant = {path: 'src/price.mjs', find: '= 1', gate_id: 'price', test: 'test/price.test.mjs', title: 'price'};
+  put(root, '.mutations', [
+    {...mutant, id: 'wrong-price', replace: '= 2', expected: 'KILLED', check_command: check},
+    {...mutant, id: 'syntax-control', replace: '=', expected: 'INVALID_MUTANT'},
+  ].map(m => JSON.stringify(m)).join('\n'));
+  // Like Vitest, it goes on when it cannot write its cache, and stops when an existing one cannot be read.
+  put(root, 'test/price.test.mjs', `
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import test from 'node:test';
+import { price } from '../src/price.mjs';
+for (const dir of ['node_modules/.vite', 'node_modules/.vitest-cache']) {
+  if (existsSync(dir + '/results.json')) readFileSync(dir + '/results.json');
+  try { mkdirSync(dir, {recursive: true}); writeFileSync(dir + '/results.json', String(Math.random())); } catch {}
+}
+test('price', () => assert.equal(price, 1));
+`);
+  put(root, 'node_modules/dep/index.js', 'export default 1;');
+  git('init', '-qb', 'main');
+  forge(['init', root]);
+  git('add', '-A');
+  git('commit', '-qm', 'Price');
+  git('switch', '-qc', 'change');
+  forge(['change', 'Keep the price', '--change', 'CHG-001', '--kind', 'refactor', '--check', check]);
+  forge(['gate-calibration']);
+  const verify = ['verify', '--change', 'CHG-001', '--force'];
+  assert.equal(forge(verify).code, 'VERIFIED');
+  assert.equal(existsSync(join(root, 'node_modules/.vite')), false);
+
+  // A run outside of Forge writes the cache.
+  execFileSync(process.execPath, ['--test', 'test/price.test.mjs'], {cwd: root, env: {PATH: process.env.PATH, SystemRoot: process.env.SystemRoot}});
+  assert.ok(existsSync(join(root, 'node_modules/.vitest-cache/results.json')));
+  assert.equal(worktreeFingerprint(root, true).testCache, true);
+  assert.equal(forge(verify).code, 'VERIFIED');
+  put(root, 'node_modules/dep/index.js', 'export default 2;');
+  assert.equal(forge(verify, 2).code, 'UNCALIBRATED_GATE');
 });
 
 
