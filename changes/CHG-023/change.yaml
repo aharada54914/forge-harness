@@ -1,12 +1,13 @@
 title: "CI jobs that never got a runner are rerun, and jobs that started are not"
 living_spec_refs:
   - layer: system-spec
-    path: changes/CHG-022/exit-predicate.json
+    path: changes/CHG-023/exit-predicate.json
     baseline_sha256: a9bd85766934cf734e987b54ca029065981379bf96bc5fb2ca35323c4c892d67
 blast_radius:
   affected_contexts: []
   affected_layers:
     - app
+    - tests
   breaking_change: false
   stale_artifacts: []
 compatibility:
@@ -14,9 +15,9 @@ compatibility:
   characterization_tests_required: false
 rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
 schema: forge-change-request/v1
-change_id: CHG-022
+change_id: CHG-023
 execution_mode: overdrive
 change_kind: feature
 risk_tier: tier-1
 status: Open
-decision_trail_path: changes/CHG-022/decisions.tsv
+decision_trail_path: changes/CHG-023/decisions.tsv
