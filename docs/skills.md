@@ -331,6 +331,7 @@ node tools/skill-versions.ts
 | `PREMISE_ATTACK_REQUIRED` | 同じ検査に 2 回失敗した。修正を重ねず、前提を確かめる |
 | `AUTONOMY_GRANT_STALE` | 新しいコミットができた。`forge unblock CHG-NNN --reverify` のあと検証し直す |
 | `HOOK_FAIL_CLOSED` | フックがコマンドを読み取れなかった。下の書き方に直す |
+| `EXPANDED_OPTION` | 変数がオプションに変わりうるコマンドだった。値をそのまま書くか、引用符で囲んで `--` の後ろに置く。`find` は `"$DIR/"` のように最後に `/` を付ける |
 
 フックは、読み取れない書き方のコマンドを安全のために拒否します。次のように書くと通りやすくなります。
 

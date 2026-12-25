@@ -1,7 +1,7 @@
 // Each case reproduces a stop that a real project met while it used Forge.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { buildDashboardSnapshot } from '../../src/dashboard/render.ts';
@@ -73,7 +73,7 @@ test('a change whose ledger stayed in another clone is reported and does not fai
   assert.match(ledger(clone).detail, /^NOT_RECORDED_HERE/);
   const snapshot = buildDashboardSnapshot(clone, harness);
   assert.equal(snapshot.error, null);
-  assert.deepEqual(snapshot.data!.items.map(i => [i.id, i.state, i.run_id]), [['CHG-001', 'UNKNOWN', null]]);
+  assert.deepEqual(snapshot.data!.items.map(i => [i.id, i.state, i.run_id]), [['CHG-001', 'MERGED', null]]);
 
   // A ledger that lost only a part is damage, not another clone.
   rmSync(join(origin, 'changes/CHG-001/state.json'));
@@ -86,6 +86,33 @@ test('a change whose ledger stayed in another clone is reported and does not fai
   assert.equal(ledger(clone).exitCode, 1);
 });
 
+test('the dashboard calls a change of another clone merged only when the default branch holds its declaration', t => {
+  const origin = tempRepo(t);
+  git(origin, 'init', '-qb', 'main');
+  const declare = (root: string, id: string, extra = '') => put(root, `changes/${id}/change.yaml`, `title: Price every unit\nchange_kind: ${extra ? 'hotfix' : 'feature'}\nrisk_tier: tier-1\n${extra}`);
+  declare(origin, 'CHG-001');
+  declare(origin, 'CHG-002', 'hotfix_reconciliation_debt: {reconciled: false}\n');
+  declare(origin, 'CHG-003', 'hotfix_reconciliation_debt: {reconciled: true}\n');
+  declare(origin, 'CHG-004');
+  git(origin, 'add', '-A');
+  git(origin, 'commit', '-qm', 'Merged changes');
+  const clone = join(tempRepo(t), 'clone');
+  execFileSync('git', ['clone', '-q', origin, clone]);
+  // The same number can name another change on this branch.
+  put(clone, 'changes/CHG-004/change.yaml', 'title: Another change\nchange_kind: feature\nrisk_tier: tier-1\n');
+  declare(clone, 'CHG-005');
+  git(clone, 'add', '-A');
+  git(clone, 'commit', '-qm', 'Changes of this branch');
+  declare(clone, 'CHG-006');
+  const states = () => Object.fromEntries(buildDashboardSnapshot(clone, harness).data!.items.map(i => [i.id, i.state]));
+
+  assert.deepEqual(states(), {
+    'CHG-001': 'MERGED', 'CHG-002': 'UNKNOWN', 'CHG-003': 'MERGED', 'CHG-004': 'UNKNOWN', 'CHG-005': 'UNKNOWN', 'CHG-006': 'UNKNOWN',
+  });
+  git(clone, 'remote', 'set-head', 'origin', '--delete');
+  assert.equal(states()['CHG-001'], 'UNKNOWN');
+});
+
 test('the preflight asks the launching host for its hook, and every installed host when none is named', t => {
   const root = tempRepo(t);
   git(root, 'init', '-qb', 'main');
@@ -95,9 +122,16 @@ test('the preflight asks the launching host for its hook, and every installed ho
   assert.deepEqual(bypasses({CLAUDECODE:'1'}), []);
   // The Codex plugin sets the first name inside Claude Code, and a person sets the second one.
   assert.deepEqual(bypasses({CLAUDECODE:'1', CODEX_COMPANION_SESSION_ID:'x', CODEX_HOME:'/x'}), []);
-  assert.match(bypasses({CODEX_HOME:'/x'}).join(' '), /codex:/);
   assert.match(bypasses({CODEX_SANDBOX:'1'}).join(' '), /codex:/);
+  // In a plain terminal Codex counts only when its program is there to start.
+  const bin = tempRepo(t), PATH = process.env.PATH;
+  t.after(() => { process.env.PATH = PATH; });
+  process.env.PATH = bin;
+  assert.deepEqual(bypasses({}), []);
+  chmodSync(put(bin, process.platform === 'win32' ? 'codex.exe' : 'codex', ''), 0o755);
   assert.match(bypasses({}).join(' '), /codex:/);
+  assert.match(bypasses({CODEX_HOME:'/x'}).join(' '), /codex:/);
+  process.env.PATH = PATH;
   assert.match(bypasses({CLAUDECODE:'1', CODEX_SANDBOX:'1'}).join(' '), /codex:/);
   rmSync(join(root, '.claude/settings.json'));
   assert.match(bypasses({CLAUDECODE:'1'}).join(' '), /claude-code: no PreToolUse hook configuration found/);
@@ -158,6 +192,7 @@ test('a mutant whose text moved to another file is named, and changed files with
 
   put(root, 'src/save.mjs', 'export const save = () => fetch("/");\n');
   put(root, 'src/save.test.mjs', 'export {};\n');
+  put(root, 'changes/CHG-001/change.yaml', 'status: Open\n');
   put(root, 'notes.md', 'text\n');
   appendFileSync(join(root, 'src/pricing.mjs'), 'export const zero = 0;\n');
   git(root, 'add', '-A');

@@ -21,7 +21,7 @@ const catalog = mutationCatalog(project);
 assert.equal(new Set(catalog.map(m => m.id)).size, catalog.length);
 assert.equal(new Set(catalog.map(m => JSON.stringify([m.path, m.find, m.replace]))).size, catalog.length);
 assert.ok(catalog.some(m => m.expected === 'KILLED'), 'at least one semantic mutant required');
-assert.ok(catalog.some(m => m.expected === 'INVALID_MUTANT'), 'syntax control required');
+assert.ok(catalog.some(m => m.expected === 'INVALID_MUTANT'), '.mutations needs one row with "expected":"INVALID_MUTANT", whose replace is a syntax error. It proves that a broken file does not count as a caught fault.');
 for (const m of catalog) assert.ok(calibrationPath(m.path) && calibrationPath(m.test), 'invalid mutant path for ' + m.id);
 
 const cwd = mkdtempSync(join(tmpdir(), 'forge-calibration-'));

@@ -69,6 +69,13 @@ export function acceptanceCommand(m: CalibrationMutant, selected?: string): stri
   return undefined;
 }
 
+/** The required commands for which no planted fault proves that they can fail. */
+export function unprovenCommands(root: string, required: ReadonlySet<string>): string[] {
+  const proven = new Set(mutationCatalog(root).filter(m => m.expected === 'KILLED')
+    .map(m => acceptanceCommand(m, required.has(m.gate_id) ? m.gate_id : undefined)));
+  return [...required].filter(command => !proven.has(command));
+}
+
 export function mutationCatalog(root: string): CalibrationMutant[] {
   return readFileSync(projectFile(root, '.mutations'), 'utf8').split('\n').filter(line => line.trim()).flatMap(line => {
     const row: CalibrationMutant & {win32?: Pick<CalibrationMutant,'id'|'path'|'find'|'replace'|'title'> | null} = JSON.parse(line);
@@ -94,7 +101,7 @@ export function uncoveredChanges(root: string, base: string): string[] {
   const git = (...args: string[]) => execFileSync('git', args, {cwd:root, encoding:'utf8', maxBuffer:64 * 1024 * 1024, stdio:['ignore', 'pipe', 'ignore']}).split('\0');
   const changed = new Set([...git('diff', '--name-only', '--diff-filter=d', '-z', '--relative', base), ...git('ls-files', '--others', '--exclude-standard', '-z')]);
   return [...changed].filter(file => file && isScannableSource(file) && !covered.has(file) &&
-    !/(?:^|\/)(?:tests?|__tests__|dist|build|node_modules)\/|[._-](?:test|spec)\.[^/]+$/.test(file)).sort();
+    !/(?:^|\/)(?:changes|tests?|__tests__|dist|build|node_modules)\/|[._-](?:test|spec)\.[^/]+$/.test(file)).sort();
 }
 
 function projectFile(root: string, path: string) {
@@ -172,9 +179,10 @@ export function calibrationEnvironment(root: string, harness: string, snapshot: 
   harness = realpathSync.native(harness);
   const runtime = realpathSync.native(root) === harness ? snapshot : worktreeFingerprint(harness,true);
   if (!snapshot.dependencyDigest || !runtime.dependencyDigest) throw new Error('Missing dependency fingerprint');
+  // A trial runs in a copy without Git metadata, so its result depends on the files and not on the commit.
   return {mutations_sha256:regularFileDigest(projectFile(root,'.mutations')),
-    worktree_digest:snapshot.digest, dependency_digest:snapshot.dependencyDigest,
-    harness_worktree_digest:runtime.digest, harness_dependency_digest:runtime.dependencyDigest,
+    worktree_digest:snapshot.contentDigest, dependency_digest:snapshot.dependencyDigest,
+    harness_worktree_digest:runtime.contentDigest, harness_dependency_digest:runtime.dependencyDigest,
     harness_bin_digest:nativeArtifacts(harness), node_version:process.version, platform:process.platform, arch:process.arch};
 }
 

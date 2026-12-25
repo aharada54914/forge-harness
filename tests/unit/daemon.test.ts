@@ -28,7 +28,7 @@ function assertIncomplete(receipt: {status:string; code:string; gate_calibration
   assert.equal(receipt.status, 'FAIL');
   assert.equal(receipt.code, 'UNCALIBRATED_GATE');
   assert.equal(receipt.gate_calibration_verified, false);
-  assert.equal(receipt.checks.find(c => c.name === 'gate-calibration')?.detail, 'UNCALIBRATED_GATE');
+  assert.match(String(receipt.checks.find(c => c.name === 'gate-calibration')?.detail), /^UNCALIBRATED_GATE: /);
   assert.match(String(receipt.checks.find(c => c.name === 'verification')?.detail), /VERIFY_INCOMPLETE.*Git worktree/);
 }
 

@@ -2,6 +2,7 @@ import { launchDirectory, windowsIndex } from '../hostgen/windows-path.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createHash, randomUUID } from 'node:crypto';
+import { expandedOption, OPTION_EFFECT_HEADS } from './option-words.ts';
 import { resolveHostCli } from '../hostgen/host-cli.ts';
 import { GUARDED_TOOLS, verifyHookRegistration } from '../hostgen/sync.ts';
 import { activeWaiver, executableCode, isScannableSource, scanAntiAlibi } from './anti-alibi.ts';
@@ -42,6 +43,8 @@ interface GuardContext {
   env: NodeJS.ProcessEnv;
   /** Shared by every statement and nested script of one tool call, in any order. Both together are refused. */
   seen: { onceRefused: boolean; expandedOption: boolean };
+  /** Another statement of the same command can create a file before the shell expands a glob of this one. */
+  crowded?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -569,6 +572,15 @@ function isReadOnlyStatement(head: string, rest: string[], statement: string): b
   return true;
 }
 
+/** Whether the statement at `index` starts only after `statement` ended. The parts of a pipe and a background job run at the same time. */
+function runsAfter(statements: readonly ShellStatement[], statement: ShellStatement, index: number): boolean {
+  const between = statements.slice(statements.indexOf(statement), index).map(s => s.next);
+  return between.length > 0 && !between.includes('&') && between.some(next => next !== '|');
+}
+
+/** Programs without an option that writes a file or runs a program. */
+const NEVER_WRITES: ReadonlySet<string> = new Set(['head', 'tail', 'wc', 'cat', 'grep', 'cut', 'tr', 'echo', 'printf', 'true', 'false', 'pwd', 'ls']);
+
 /** Files the shell opens for writing. The null device discards what it receives. */
 function writtenFiles(statement: ShellStatement, ctx: GuardContext): Array<{ word: ShellWord; append: boolean }> {
   return statement.redirects
@@ -783,7 +795,9 @@ function inspectable(head: string, args: string[], words: ShellWord[]): boolean 
   }
   if (head === 'forge' || head === 'forge-fast' || head === 'forge-hook' || DEV_HEADS.has(head)) return true;
   if (head === 'find') return !args.some(w => /^-(?:exec|ok|fprint|fprintf|fls|delete)/i.test(w));
-  if (head === 'rg') return !args.some(w => /^--(?:pre|hostname-bin|search-zip)/.test(w)) && !args.includes('-z');
+  if (head === 'rg') return !args.some(w => /^--(?:pre|hostname-bin|search-zip)/.test(w)) && !args.some(w => /^-[^-egtTABCmdfjMrE]*z/.test(w));
+  // -o names an output file, and -R writes one in each folder.
+  if (head === 'tree') return !args.some(w => /^-[A-Za-z]*[oR]/.test(w));
   if (['awk', 'sed', 'yq', 'jq', 'less', 'more', 'ag'].includes(head)) return false;
   if (head === 'test' || head === '[') return !args.includes('-exec');
   // sort.exe on Windows also takes options that start with a slash.
@@ -863,7 +877,16 @@ function checkStatement(statement: ShellStatement, ctx: GuardContext, depth: num
   const text = words.join(' ');
   const { head, rest } = headOf(words);
   if (ONCE_REFUSED_HEADS.has(head) || words[0].toLowerCase() === 'command' || words.includes('--no-pager')) ctx.seen.onceRefused = true;
-  if (['git', 'find', 'rg', 'tree'].includes(head) && statement.words.some(w => w.dynamic)) ctx.seen.expandedOption = true;
+  if (OPTION_EFFECT_HEADS.has(head)) {
+    if (statement.words.some(w => w.dynamic)) ctx.seen.expandedOption = true;
+    const unclear = expandedOption(statement.words.slice(statement.words.length - rest.length - 1), head,
+      { shell: ctx.shell, cwd: ctx.toolCwd ?? ctx.cwd, alone: !ctx.crowded });
+    if (unclear) return {
+      code: 'EXPANDED_OPTION', detail: `the shell can turn ${unclear.raw} into an option of ${head} that deletes, writes or runs a program`,
+      remediation: head === 'find' ? 'Write the value itself, or put a slash after a quoted folder, such as "$DIR/".'
+        : 'Write the value itself, or put a quoted word after ' + (head === 'git' ? '--, or after --end-of-options for a revision.' : '--.'),
+    };
+  }
   if (head === 'pwsh' || head === 'powershell') {
     const flag = rest.findIndex(word => ENCODED_FLAG.test(word));
     if (flag < 0 || flag !== rest.length - 2 ||
@@ -1078,8 +1101,9 @@ function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation 
     if (scope !== ctx && ctx.shell !== 'cmd' && statements.some(s => s.next === '&')) throw new Error('Unsupported background job');
     let conditional = true; // `&&` and `|` keep a statement from running when the change failed
     for (const statement of statements) {
+      const crowded = statements.some((other, i) => other !== statement && !runsAfter(statements, statement, i) && !(NEVER_WRITES.has(other.words[0]?.text) && !writtenFiles(other, ctx).length));
       for (const directory of conditional ? [scope] : [scope, ...earlier]) {
-        const v = checkStatement(statement, directory, depth);
+        const v = checkStatement(statement, crowded ? { ...directory, crowded } : directory, depth);
         if (v) return v;
       }
       conditional &&= statement.next === '&&' || statement.next === '|';
@@ -1386,6 +1410,7 @@ const NOT_A_CODEX_RUN = /^CODEX_(?:HOME$|COMPANION_)/;
 /**
  * The host that starts the run must have its hook. `forge init` writes files for every host, and the files of a
  * host that is not running start nothing. A plain terminal names no host, so every installed one must be ready.
+ * Codex keeps its trust decision in its own program: without that program it can neither answer nor start.
  */
 function activeHosts(cwd: string, env: NodeJS.ProcessEnv): Set<HostId> {
   const active = new Set<HostId>();
@@ -1394,7 +1419,13 @@ function activeHosts(cwd: string, env: NodeJS.ProcessEnv): Set<HostId> {
   if (keys.some((k) => k.startsWith('CODEX_') && !NOT_A_CODEX_RUN.test(k))) active.add('codex');
   if (keys.some((k) => k.startsWith('COPILOT_') || k.startsWith('GITHUB_COPILOT'))) active.add('copilot');
   if (keys.some((k) => k.startsWith('ANTIGRAVITY_') || k.startsWith('AGY_'))) active.add('antigravity');
-  return active.size > 0 ? active : installedHosts(cwd);
+  if (active.size > 0) return active;
+  const installed = installedHosts(cwd);
+  if (installed.has('codex')) {
+    try { if (!resolveHostCli('codex', [cwd])) installed.delete('codex'); }
+    catch { /* A search that could not finish keeps the check. */ }
+  }
+  return installed;
 }
 
 /** Ask Codex for the effective feature flag and host-owned trust decision for this project hook. */
