@@ -67,7 +67,9 @@ test('reject links on the path and ignore linked manifests', t => {
   put(target, 'go.mod', '');
   symlinkSync(target, join(root,'alias'), 'junction');
   assert.throws(() => route(root, 'fix', ['alias/x.go'], 'bugfix'), {code:'INVALID_INPUT'});
-  symlinkSync(join(target,'go.mod'), join(root,'go.mod'));
+  // A standard Windows user can create junctions but not links to files.
+  if (process.platform === 'win32') symlinkSync(target, join(root,'go.mod'), 'junction');
+  else symlinkSync(join(target,'go.mod'), join(root,'go.mod'));
   assert.deepEqual(route(root, 'fix', [], 'bugfix').stacks, []);
 });
 test('only code changes use project fallback and cap verification at three', t => {

@@ -208,9 +208,10 @@ jobs:
         run: node .github/workflows/scripts/windows-recovery.mjs
       - name: Verify the Overdrive review boundary and resume path
         run: node --test '--test-name-pattern=^Overdrive' tests/mutations/contracts.test.ts
-      - name: Run all tests and require full mutation sensitivity
+      - name: Run all tests with a standard user's link rights and require full mutation sensitivity
         shell: pwsh
         run: |
+          ./.github/workflows/scripts/windows-standard-links.ps1
           npm.cmd test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $proof = Get-Content .forge/evidence/gate-calibration.json -Raw | ConvertFrom-Json
