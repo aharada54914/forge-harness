@@ -125,7 +125,8 @@ export function hooks() {
     for(const host of hosts) for(const reason of ['fail','timeout','error','expiredWrite']) {
       const result=spawnSync(bin,[host,reason],{encoding:'utf8',timeout:2000});
       if(result.error) throw result.error;
-      const writable=reason!=='expiredWrite';
+      // Antigravity reads a denial only from exit 0, so it gets one even after the deadline. The other hosts read exit 2.
+      const writable=reason!=='expiredWrite' || host==='antigravity';
       const payload=writable?JSON.parse(result.stdout):undefined;
       const decision=payload?.decision ?? payload?.permissionDecision ?? payload?.hookSpecificOutput?.permissionDecision;
       if(result.status!==(host==='antigravity' && writable?0:2) ||

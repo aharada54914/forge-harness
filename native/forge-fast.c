@@ -34,8 +34,22 @@ static long long deadline_ns = -1;
 static long long monotonic_ns(void);
 static int remaining_ms(long long deadline);
 
+static int is_antigravity(void) { return hook_host && !strcmp(hook_host, "antigravity"); }
+
+/* Antigravity runs the tool after any other exit code than 0, so a late client still tries one write that cannot block. */
+static int stdout_sent;
 static _Noreturn void output_timeout(void) {
-  _exit(2);
+  static const char deny[] = "{\"decision\":\"deny\",\"reason\":\"hook_timeout\"}\n";
+  int code = 2;
+  if (is_antigravity()) {
+    if (stdout_sent) _exit(0);
+    int flags = fcntl(STDOUT_FILENO, F_GETFL);
+    if (flags >= 0 && !fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK)) {
+      if (write(STDOUT_FILENO, deny, sizeof deny - 1) == (ssize_t)(sizeof deny - 1)) code = 0;
+      fcntl(STDOUT_FILENO, F_SETFL, flags);
+    }
+  }
+  _exit(code);
 }
 
 static int write_all_deadline(int fd, const char *p, size_t n, long long deadline) {
@@ -53,6 +67,7 @@ static int write_all_deadline(int fd, const char *p, size_t n, long long deadlin
     if (w > 0) {
       p += w;
       n -= (size_t)w;
+      if (fd == STDOUT_FILENO) stdout_sent = 1;
       if (!n) break;
     } else if (w == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
       result = -1;
@@ -94,6 +109,14 @@ static _Noreturn void fail(void) {
   }
   if (write_all_deadline(STDERR_FILENO, WHY "\n", sizeof(WHY), deadline_ns) < 0) code = 2;
   exit(code);
+}
+
+/* Returns the exit code. A partial verdict cannot safely be followed by a second JSON document. */
+static int forward(const char *out, size_t out_n, const char *err, size_t err_n, int code) {
+  if (write_all_deadline(STDOUT_FILENO, out, out_n, deadline_ns)) return 2;
+  /* Antigravity would ignore a delivered verdict if lost diagnostics changed the exit code. */
+  if (write_all_deadline(STDERR_FILENO, err, err_n, deadline_ns) && !is_antigravity()) return 2;
+  return code;
 }
 
 /* The standalone hook emits canonical ASCII JSON. Validate its entire Antigravity
@@ -339,10 +362,7 @@ static int roundtrip(int fd, const buf_t *req, long long deadline) {
     }
   }
   /* Valid Antigravity envelopes fit PIPE_BUF: a nonblocking pipe accepts all bytes or EAGAIN. */
-  if (write_all_deadline(STDOUT_FILENO, body, out, deadline_ns) || write_all_deadline(STDERR_FILENO, body + out, err, deadline_ns)) {
-    /* A partial verdict cannot safely be followed by a second JSON document. */
-    return 2;
-  }
+  code = forward(body, out, body + out, err, (int)code);
   free(res.p);
   return (int)code;
 }
@@ -425,17 +445,15 @@ static int supervise_hook(char *script, long long deadline, long long reap_deadl
     poll(NULL, 0, wait_ms < 5 ? wait_ms : 5);
   }
   if (!ok || result != child) {
-    const int reaped = result >= 0 && kill_and_reap(child, reap_deadline);
+    if (result >= 0) kill_and_reap(child, reap_deadline);
     for (int i = 0; i < 2; i++) free(output[i].p);
-    int deny = timed_out ? fallback_deny("hook_fallback_timeout") : fallback_error();
-    return reaped ? deny : 2;
+    return timed_out ? fallback_deny("hook_fallback_timeout") : fallback_error();
   }
   int code = result == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   ok = ok && (code == 0 || code == 2);
   if (!strcmp(hook_host, "antigravity"))
     ok = ok && code == 0 && valid_antigravity(&output[0]);
-  if (ok && (write_all_deadline(STDOUT_FILENO, output[0].p, output[0].n, deadline_ns) ||
-             write_all_deadline(STDERR_FILENO, output[1].p, output[1].n, deadline_ns))) code = 2;
+  if (ok) code = forward(output[0].p, output[0].n, output[1].p, output[1].n, code);
   for (int i = 0; i < 2; i++) free(output[i].p);
   return ok ? code : fallback_error();
 }

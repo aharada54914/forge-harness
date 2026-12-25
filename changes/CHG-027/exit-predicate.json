@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "The optional native hook client denies on every host when it runs late",
+    "check_commands": [
+      "node --test tests/unit/native-timeout.test.ts"
+    ]
+  },
+  "playbook": "auto"
+}
