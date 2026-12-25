@@ -1380,6 +1380,9 @@ function installedHosts(cwd: string): Set<HostId> {
   return new Set(dirs.filter(([, dir]) => fs.existsSync(path.join(cwd, dir))).map(([host]) => host));
 }
 
+/** The user's own Codex folder, and the names that the Codex plugin sets inside another host. */
+const NOT_A_CODEX_RUN = /^CODEX_(?:HOME$|COMPANION_)/;
+
 /**
  * The host that starts the run must have its hook. `forge init` writes files for every host, and the files of a
  * host that is not running start nothing. A plain terminal names no host, so every installed one must be ready.
@@ -1388,7 +1391,7 @@ function activeHosts(cwd: string, env: NodeJS.ProcessEnv): Set<HostId> {
   const active = new Set<HostId>();
   const keys = Object.keys(env);
   if (env.CLAUDECODE === '1' || env.CLAUDE_CODE_ENTRYPOINT) active.add('claude-code');
-  if (keys.some((k) => k.startsWith('CODEX_'))) active.add('codex');
+  if (keys.some((k) => k.startsWith('CODEX_') && !NOT_A_CODEX_RUN.test(k))) active.add('codex');
   if (keys.some((k) => k.startsWith('COPILOT_') || k.startsWith('GITHUB_COPILOT'))) active.add('copilot');
   if (keys.some((k) => k.startsWith('ANTIGRAVITY_') || k.startsWith('AGY_'))) active.add('antigravity');
   return active.size > 0 ? active : installedHosts(cwd);

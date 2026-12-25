@@ -236,18 +236,29 @@ const sourceFile = isScannableSource;
 
 type WatchInput = (path: string) => void;
 
+/** The file is in HEAD, and the worktree has the same content. */
 function committed(root: string, file: string) {
-  try { execFileSync('git', ['cat-file', '-e', 'HEAD:./' + file], {cwd:root, stdio:'ignore'}); return true; }
-  catch { return false; }
+  try {
+    execFileSync('git', ['cat-file', '-e', 'HEAD:./' + file], {cwd:root, stdio:'ignore'});
+    execFileSync('git', ['diff', '--quiet', 'HEAD', '--', file], {cwd:root, stdio:'ignore'});
+    return true;
+  } catch { return false; }
+}
+
+/** Text is redacted before it becomes JSON: redaction of the JSON itself can remove a quotation mark. */
+function scrubValue(value: unknown): unknown {
+  if (typeof value === 'string') return scrubSecrets(value);
+  if (Array.isArray(value)) return value.map(scrubValue);
+  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [scrubSecrets(key), scrubValue(item)])) : value;
 }
 
 async function verifyChange(root: string, id: string, projections: Map<string, WorkflowRun>, watch?: WatchInput) {
   const name = 'ledger:' + id;
   const dir = join(root, 'changes', id);
   try {
-    for (const file of ['state.json', 'change.yaml', '.epochs']) watch?.(join(dir, file));
+    for (const file of ['state.json', 'change.yaml', '.epochs', 'decisions.tsv', 'evidence']) watch?.(join(dir, file));
     if (ledgerKeptElsewhere(root, id)) {
-      if (!committed(root, `changes/${id}/change.yaml`)) throw new Error('LEDGER_NOT_FOUND: ' + id + ' has neither a ledger nor a committed declaration');
+      if (!committed(root, `changes/${id}/change.yaml`)) throw new Error('LEDGER_NOT_FOUND: ' + id + ' has neither a ledger nor an unchanged, committed declaration');
       return { name, exitCode: 0, detail: 'NOT_RECORDED_HERE: the ledger of this change stays in the clone that ran it' };
     }
     if (watch) {
@@ -294,6 +305,15 @@ function uncalibratedDetail(root: string) {
   try { stale = staleMutants(root); } catch { /* The calibration command reports a missing or malformed catalog. */ }
   return stale.length ? 'UNCALIBRATED_GATE: STALE_MUTANT ' + stale.join(', ') + '. A human updates these rows of .mutations.'
     : 'UNCALIBRATED_GATE';
+}
+
+/** Information only, so a base commit that this clone does not have must not stop verify. */
+function gateCoverage(root: string, base: string) {
+  let uncovered: string[];
+  try { uncovered = uncoveredChanges(root, base); }
+  catch { return {uncovered:null, note:'This clone cannot compare with the first commit of the change ' + base + '.'}; }
+  return {uncovered, note:uncovered.length ? 'No planted fault touches these changed files. The calibrated gate does not show that a test would catch a defect there.'
+    : 'A planted fault touches every changed source file.'};
 }
 
 type TestRow = {name: string; gate_id: string; exitCode: number; detail: {command: string; exit_code: number; output_sha256: string}};
@@ -399,9 +419,7 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
       calibrationHash = calibration?.hash;
       checks.push({name:'gate-calibration',exitCode:calibrationHash ? 0 : 2, detail:calibrationHash ? 'PASS' : uncalibratedDetail(root)});
       if (calibrationHash && run?.git_base_sha) {
-        const uncovered = uncoveredChanges(root, run.git_base_sha);
-        checks.push({name:'gate-coverage',exitCode:0,detail:{uncovered,
-          note:uncovered.length ? 'No planted fault touches these changed files. The calibrated gate does not show that a test would catch a defect there.' : 'A planted fault touches every changed source file.'}});
+        checks.push({name:'gate-coverage',exitCode:0,detail:gateCoverage(root, run.git_base_sha)});
       }
       const {meetsMetric} = await import('./overdrive/engine.ts');
       const metricCommand = run?.exit_predicate?.check_commands.at(-1);
@@ -548,7 +566,7 @@ async function evaluateReviews(root: string, id: string, phase: string, printInp
     }
     if (!validPerspectiveReview(row,role,phase,digest)) {
       // The rejected review stays in the receipt, so the author can answer every finding at once.
-      saveQualityReceipt(root,run,name,{...base,status:'BLOCKED',exitCode:2,rejected:JSON.parse(scrubSecrets(JSON.stringify(row)))});
+      saveQualityReceipt(root,run,name,{...base,status:'BLOCKED',exitCode:2,rejected:scrubValue(row)});
       throw new ForgeError('PERSPECTIVE_INCOMPLETE',2,role+' did not pass: '+rejectedReview(row,phase)+' The complete review is in changes/'+id+'/evidence/'+name+'.json.');
     }
     evaluators.push(row);

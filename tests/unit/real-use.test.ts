@@ -35,6 +35,13 @@ test('a new clone replaces the committed files that Forge generated, and keeps e
   assert.deepEqual(syncHostAdapters(root, harness).errors ?? [], []);
   assert.deepEqual(older.map(file => readFileSync(join(root, file), 'utf8')), generated);
 
+  // Git on Windows can write the same committed text with CRLF.
+  git(root, 'checkout', '-q', '--', '.');
+  newClone();
+  writeFileSync(join(root, older[1]), readFileSync(join(root, older[1]), 'utf8').replaceAll('\n', '\r\n'));
+  assert.deepEqual(syncHostAdapters(root, harness).errors ?? [], []);
+
+  git(root, 'checkout', '-q', '--', '.');
   for (const file of older) {
     newClone();
     appendFileSync(join(root, file), '\n// not committed\n');
@@ -74,6 +81,9 @@ test('a change whose ledger stayed in another clone is reported and does not fai
   // Nor does an uncommitted declaration count as a change of another clone.
   put(clone, 'changes/CHG-002/change.yaml', readFileSync(join(clone, 'changes/CHG-001/change.yaml'), 'utf8').replaceAll('CHG-001', 'CHG-002'));
   assert.equal(forge(clone, 'verify').out.checks.find((c: {name:string}) => c.name === 'ledger:CHG-002').exitCode, 1);
+  // Nor one that was edited after the commit.
+  appendFileSync(join(clone, 'changes/CHG-001/change.yaml'), '# edited\n');
+  assert.equal(ledger(clone).exitCode, 1);
 });
 
 test('the preflight asks the launching host for its hook, and every installed host when none is named', t => {
@@ -83,6 +93,9 @@ test('the preflight asks the launching host for its hook, and every installed ho
   const bypasses = (env: NodeJS.ProcessEnv) => runIsolationPreflight(root, env).issues.filter(i => i.startsWith('HOOK_BYPASS_DETECTED'));
   // Codex confirms trust in its own user configuration, which this fixture does not have.
   assert.deepEqual(bypasses({CLAUDECODE:'1'}), []);
+  // The Codex plugin sets the first name inside Claude Code, and a person sets the second one.
+  assert.deepEqual(bypasses({CLAUDECODE:'1', CODEX_COMPANION_SESSION_ID:'x', CODEX_HOME:'/x'}), []);
+  assert.match(bypasses({CODEX_HOME:'/x'}).join(' '), /codex:/);
   assert.match(bypasses({CODEX_SANDBOX:'1'}).join(' '), /codex:/);
   assert.match(bypasses({}).join(' '), /codex:/);
   assert.match(bypasses({CLAUDECODE:'1', CODEX_SANDBOX:'1'}).join(' '), /codex:/);
@@ -109,6 +122,8 @@ test('a specification review accepts a justified N/A and a NOTE, and stops at a 
   for (const key of ['P1', 'P3']) assert.equal(passes(withPerspective(key, {status:'N/A', reason:'Not needed.'})), false, key);
   assert.equal(passes(review({findings:[{perspective:'P3', severity:'BLOCKER', message:'No test.'}]})), false);
   assert.equal(passes(review({findings:[{perspective:'P3', message:'No severity.'}]})), false);
+  for (const findings of [{perspective:'P3', severity:'BLOCKER', message:'No test.'}, 'BLOCKER: no test', [null]]) assert.equal(passes(review({findings})), false);
+  assert.ok(passes(review({findings:null})));
   const gate = review({perspectives:Object.fromEntries(['G1','G2','G3','G4','G5'].map(g => [g, g === 'G2' ? {status:'N/A', reason:'None.'} : 'PASS']))});
   assert.equal(passes(gate, 'gate'), false);
 });
@@ -118,6 +133,7 @@ test('a rejected review names each failed perspective and every blocking finding
     {perspective:'P3', severity:'BLOCKER', message:'No keyboard check.'},
     {perspective:'P5', severity:'BLOCKER', message:'Consent is missing.'},
     {perspective:'P2', severity:'NOTE', message:'Rename it.'}]}), 'spec');
+  assert.match(rejectedReview(review({verdict:'FAIL', findings:'No test at all.'}), 'spec'), /No test at all\./);
   for (const part of ['P3', 'No keyboard check.', 'Consent is missing.']) assert.ok(text.includes(part), text);
   assert.ok(!text.includes('Rename it.'));
   assert.match(reviewContract('spec').join('\n'), /P2, P4, P5, P6 may be N\/A/);
@@ -146,6 +162,11 @@ test('a mutant whose text moved to another file is named, and changed files with
   git(root, 'add', '-A');
   git(root, 'commit', '-qm', 'Save the order');
   assert.deepEqual(uncoveredChanges(root, base), ['src/save.mjs']);
+
+  put(root, 'src/draft.mjs', 'export {};\n');
+  put(root, 'src/save.mjs', 'export const save = () => fetch("/orders");\n');
+  assert.deepEqual(uncoveredChanges(root, base), ['src/draft.mjs', 'src/save.mjs']);
+  assert.throws(() => uncoveredChanges(root, 'f'.repeat(40)));
 
   put(root, 'src/pricing.mjs', "export { price } from './rules.mjs';\n");
   assert.deepEqual(staleMutants(root), ['units (src/pricing.mjs)', 'syntax (src/pricing.mjs)']);

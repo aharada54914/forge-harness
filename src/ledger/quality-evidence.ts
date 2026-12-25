@@ -60,7 +60,8 @@ function assessed(row: Fields, key: string): Fields {
   const value = (row.perspectives as Fields | undefined)?.[key];
   return value && typeof value === 'object' ? value as Fields : {status:value};
 }
-const findings = (row: Fields) => Array.isArray(row.findings) ? row.findings as Fields[] : [];
+// A finding outside a list is still a finding.
+const findings = (row: Fields): Fields[] => [row.findings ?? []].flat() as Fields[];
 /** Only a finding that names itself a NOTE is advice. Any other severity stops the change. */
 const blockers = (row: Fields) => findings(row).filter(f => f?.severity !== 'NOTE');
 
@@ -70,7 +71,7 @@ export function rejectedReview(row: Fields, phase: string): string {
     const {status, reason} = assessed(row, key);
     return status !== 'PASS' && !(status === 'N/A' && OPTIONAL_PERSPECTIVES.has(key) && reason);
   });
-  const stops = blockers(row).map(f => `[${String(f?.perspective)}] ${String(f?.message)}`);
+  const stops = blockers(row).map(f => typeof f?.message === 'string' ? `[${String(f.perspective)}] ${f.message}` : JSON.stringify(f));
   return scrubSecrets([`verdict ${String(row.verdict)}`, ...(failed.length ? ['not passed: ' + failed.join(', ')] : []),
     ...(stops.length ? stops : [String(row.rationale ?? '')])].join('; ')).slice(0, 2000);
 }

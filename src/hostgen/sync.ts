@@ -746,7 +746,9 @@ function targetFile(target: string, rel: string): string {
 function replaceable(target: string, rel: string, current: string | null): boolean {
   if (current === null || !current.includes(GENERATED_NOTE) && !/^\.(?:claude|agents)\/skills\/forge-/.test(rel)) return false;
   const committed = spawnSync('git', ['show', 'HEAD:./' + rel], {cwd:target, encoding:'utf8', maxBuffer:16 * 1024 * 1024});
-  return committed.status === 0 && committed.stdout === current;
+  // Git on Windows can check a file out with CRLF.
+  const text = (value: string) => value.replaceAll('\r\n', '\n');
+  return committed.status === 0 && text(committed.stdout) === text(current);
 }
 
 const saveState = (target: string, key: string, plan: Plan): void => {
