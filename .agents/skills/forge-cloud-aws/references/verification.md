@@ -1,5 +1,7 @@
 # CDK verification (read 2026-12-23)
 
+Version cells updated 2026-12-25; the behaviour notes keep the read date of this file.
+
 Open this when you write or judge tests for a CDK change, or read a change set. The agent never deploys and never uses cloud
 credentials to verify. Facts come from official documents and the `aws-cdk-lib` source, not from a local run. Recheck versions older than six months.
 
@@ -75,7 +77,7 @@ Stop and hand over to the human for a Remove, a replacement of a stateful resour
 | cdk-nag | 3.1.0, 2026-11-20 | needs aws-cdk-lib 2.257 or later |
 | cfn-lint | 1.64.0, 2026-12-17 | needs Python 3.11 or later |
 | cfn-guard | 3.4.0, 2026-11-24 | the exit code for a run with only `SKIP` is not confirmed; read the summary |
-| checkov | 3.4.15, 2026-12-13 | needs Python 3.10 or later |
+| checkov | 3.4.17, 2026-12-24 | needs Python 3.10 or later |
 
 ## Sources
 - https://docs.aws.amazon.com/cdk/v2/guide/testing.html and `policy-validation-synthesis.html`

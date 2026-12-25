@@ -1,11 +1,13 @@
 # Rust tools (versions read 2026-12-23)
 
+Version cells updated 2026-12-25; the behaviour notes keep the read date of this file.
+
 Recheck every version older than six months before you rely on it. The project's pinned version wins over this
 table. "Measured" means run with cargo 1.94.1 on macOS on that date. Everything else comes from official documents.
 
 | Tool | Version, date | Minimum Rust | Finds | Misses |
 |---|---|---|---|---|
-| Rust stable | 1.100.1 | | | |
+| Rust stable | 1.101.0 | | | |
 | cargo-nextest | 0.9.154, 2026-12-14 | 1.91 | failing tests, faster, one process per test | doctests |
 | proptest | 1.12.0, 2026-10-10 | 1.88 | property violations, with shrinking | inputs the strategy never builds |
 | quickcheck | 1.1.0, 2026-02-10 | 1.85 | property violations | same |
@@ -15,7 +17,7 @@ table. "Measured" means run with cargo 1.94.1 on macOS on that date. Everything 
 | loom | 0.7.3, 2026-11-08 | 1.73 | ordering bugs in small models | load buffering, `SeqCst` subtleties, code beyond the bounds |
 | shuttle | 0.9.12, 2026-12-11 | | concurrency bugs in larger models | any schedule it did not sample |
 | Miri | nightly component | nightly | undefined behaviour and races on executed paths | paths not run, FFI, networking |
-| Kani | 0.68.0, 2026-09-16 | own toolchain | panics, overflow, some undefined behaviour within bounds | concurrency, inline assembly, inputs past the bound |
+| Kani | 0.69.0, 2026-12-22 | own toolchain | panics, overflow, some undefined behaviour within bounds | concurrency, inline assembly, inputs past the bound |
 | cargo-llvm-cov | 0.9.4, 2026-12-06 | 1.87 | lines never run | whether anything is asserted |
 | cargo-semver-checks | 0.52.0, 2026-12-02 | 1.93 | many API breaks | type changes in fields and parameters, behaviour |
 | cargo-hack | 0.6.48, 2026-12-09 | 1.85 | feature sets that do not compile | behaviour |

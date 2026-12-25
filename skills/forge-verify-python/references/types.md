@@ -1,5 +1,7 @@
 # Python type checkers
 
+Version cells updated 2026-12-25; the behaviour notes keep the read date of this file.
+
 Versions and behaviour were read on 2026-12-23 from PyPI and the linked official documentation. Recheck any row when that date is more than six months old, and prefer the version in the project's lockfile.
 
 Use the checker that the project already runs. Two checkers report different errors on the same code, and an ignore comment for one does not always satisfy another. Do not switch or add one without the human.
@@ -8,7 +10,7 @@ Use the checker that the project already runs. Two checkers report different err
 |---|---|---|---|---|
 | mypy | 2.5.0 (2026-12-16) | `RUN mypy` with configured `files`, or `RUN mypy src tests` | 0 clean, 1 errors, 2 fatal or usage | "no issues found in N source files". A folder without Python files is an error |
 | pyright | 1.1.414 (2026-09-10) | `RUN pyright --warnings` | 0 clean, 1 errors, 2 fatal, 3 configuration, 4 usage | `--outputjson`, then `summary.filesAnalyzed` |
-| basedpyright | 1.40.2 (2026-10-04) | `RUN basedpyright` | Not confirmed here; read its documentation | As pyright, from which it is forked |
+| basedpyright | 1.40.3 (2026-12-23) | `RUN basedpyright` | Not confirmed here; read its documentation | As pyright, from which it is forked |
 | ty | 1.5.0 (2026-12-17), stable since 1.0 on 2026-12-01 | `RUN ty check` | 0 clean, 1 errors or warnings, 2 usage or configuration, 101 internal, 130 interrupted | Plant an error; an empty selection only warns |
 | pyrefly | 1.5.3 (2026-12-08) | `RUN pyrefly check` | Non-zero on errors | Plant an error |
 

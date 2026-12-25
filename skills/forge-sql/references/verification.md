@@ -1,5 +1,7 @@
 # SQL verification (read 2026-12-23)
 
+Version cells updated 2026-12-25; the behaviour notes keep the read date of this file.
+
 Open this when you choose the tests for a migration, a constraint, a row-level security policy or a long-running DDL.
 Everything runs in the digest-pinned sandbox from `SKILL.md`. Engine facts come from official documents, not from a
 local run. Recheck every version older than six months.
@@ -127,7 +129,7 @@ the exact manual step. Record what the migration history table says. A row marke
 ## Tools
 | Tool | Version, date | Note |
 |---|---|---|
-| squawk | v2.76.0, 2026-12-22 | PostgreSQL only; pass `--pg-version`, and `--assume-in-transaction` when the tool wraps files |
+| squawk | v2.77.0, 2026-12-24 | PostgreSQL only; pass `--pg-version`, and `--assume-in-transaction` when the tool wraps files |
 | sqlfluff | 4.6.1, 2026-12-17 | exit 0 clean, 1 findings, 2 error; style and parse errors, not lock safety |
 | Flyway | 13.15.0, 2026-12-16 | the open source edition has fewer features than the Redgate editions |
 | pgTAP | v1.3.4, 2025-10-04 | over a year old; recheck |
