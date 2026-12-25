@@ -1,0 +1,11 @@
+{
+  "exit_predicate": {
+    "summary": "Keep the tool versions in the skill references current with the official registries",
+    "check_commands": [
+      "npm run typecheck",
+      "npm test",
+      "node ./bin/forge.mjs manifest sync --check"
+    ]
+  },
+  "playbook": "auto"
+}

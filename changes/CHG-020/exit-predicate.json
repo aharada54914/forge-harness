@@ -1,10 +1,8 @@
 {
   "exit_predicate": {
-    "summary": "Keep the tool versions in the skill references current with the official registries",
+    "summary": "Generated cloud workflows and skills do not depend on vendor plugins or moving action tags",
     "check_commands": [
-      "npm run typecheck",
-      "npm test",
-      "node ./bin/forge.mjs manifest sync --check"
+      "node --test"
     ]
   },
   "playbook": "auto"

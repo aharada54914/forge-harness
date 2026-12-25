@@ -1,6 +1,6 @@
 ---
 name: forge-cloud-aws
-description: AWS infrastructure via CDK with Forge governance — Agent Toolkit for AWS and read-only MCP for discovery, local forge cloud plan/validate producing schema-valid cloud receipts, OIDC trust-policy linting, and the 4-job CI workflow where apply executes the exact previewed ChangeSet (never cdk deploy).
+description: AWS infrastructure via CDK with Forge governance — discovery from the bundled reference and official documentation, local forge cloud plan/validate producing schema-valid cloud receipts, OIDC trust-policy linting, and the 4-job CI workflow where apply executes the exact previewed ChangeSet (never cdk deploy).
 license: Apache-2.0
 compatibility: Node.js >= 24.22.3; aws-cdk in the stack for local synth; CloudFormation ChangeSets in CI
 metadata:
@@ -10,9 +10,11 @@ metadata:
 
 # forge-cloud-aws
 
-Discovery may use the Agent Toolkit for AWS and the managed MCP proxy with `--read-only`
-(or local `READ_OPERATIONS_ONLY=true` with `AWS_PROFILE=forge-ro`). Script execution tools
-and any local provisioning are denied.
+Find the facts in this order: `references/verification.md`, the official documentation that it links, then
+the output of the project's own `cdk`. For live state, read the change set from the preview job.
+Vendor plugins and MCP servers are optional. No step needs one, and its answer is a hint, never evidence.
+The guard refuses MCP tool names that it does not recognize as read-only. Continue without the tool.
+Script execution tools and any local provisioning are denied.
 Open `references/verification.md` before you write or judge CDK assertions, policy checks or a change set.
 
 ## Declare intent
