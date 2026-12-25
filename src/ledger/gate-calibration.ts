@@ -91,7 +91,7 @@ export function staleMutants(root: string, catalog = mutationCatalog(root)): str
 /** Changed source files that no planted fault touches. A calibrated command says nothing about them. */
 export function uncoveredChanges(root: string, base: string): string[] {
   const covered = new Set(mutationCatalog(root).filter(m => m.expected === 'KILLED').flatMap(m => [m.path, m.test]));
-  const git = (...args: string[]) => execFileSync('git', args, {cwd:root, encoding:'utf8', stdio:['ignore', 'pipe', 'ignore']}).split('\0');
+  const git = (...args: string[]) => execFileSync('git', args, {cwd:root, encoding:'utf8', maxBuffer:64 * 1024 * 1024, stdio:['ignore', 'pipe', 'ignore']}).split('\0');
   const changed = new Set([...git('diff', '--name-only', '--diff-filter=d', '-z', '--relative', base), ...git('ls-files', '--others', '--exclude-standard', '-z')]);
   return [...changed].filter(file => file && isScannableSource(file) && !covered.has(file) &&
     !/(?:^|\/)(?:tests?|__tests__|dist|build|node_modules)\/|[._-](?:test|spec)\.[^/]+$/.test(file)).sort();

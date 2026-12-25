@@ -122,7 +122,8 @@ test('a specification review accepts a justified N/A and a NOTE, and stops at a 
   for (const key of ['P1', 'P3']) assert.equal(passes(withPerspective(key, {status:'N/A', reason:'Not needed.'})), false, key);
   assert.equal(passes(review({findings:[{perspective:'P3', severity:'BLOCKER', message:'No test.'}]})), false);
   assert.equal(passes(review({findings:[{perspective:'P3', message:'No severity.'}]})), false);
-  for (const findings of [{perspective:'P3', severity:'BLOCKER', message:'No test.'}, 'BLOCKER: no test', [null]]) assert.equal(passes(review({findings})), false);
+  for (const findings of [{perspective:'P3', severity:'BLOCKER', message:'No test.'}, 'BLOCKER: no test', [null],
+    {severity:'NOTE', items:[{perspective:'P3', severity:'BLOCKER', message:'No test.'}]}]) assert.equal(passes(review({findings})), false);
   assert.ok(passes(review({findings:null})));
   const gate = review({perspectives:Object.fromEntries(['G1','G2','G3','G4','G5'].map(g => [g, g === 'G2' ? {status:'N/A', reason:'None.'} : 'PASS']))});
   assert.equal(passes(gate, 'gate'), false);

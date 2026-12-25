@@ -249,7 +249,10 @@ function committed(root: string, file: string) {
 function scrubValue(value: unknown): unknown {
   if (typeof value === 'string') return scrubSecrets(value);
   if (Array.isArray(value)) return value.map(scrubValue);
-  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [scrubSecrets(key), scrubValue(item)])) : value;
+  if (!value || typeof value !== 'object') return value;
+  // A field such as "password" is secret because of its name, whatever its value looks like.
+  const named = (key: string) => scrubSecrets(key + '="placeholder"') !== scrubSecrets(key) + '="placeholder"';
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [scrubSecrets(key), named(key) ? '[REDACTED]' : scrubValue(item)]));
 }
 
 async function verifyChange(root: string, id: string, projections: Map<string, WorkflowRun>, watch?: WatchInput) {
@@ -311,7 +314,7 @@ function uncalibratedDetail(root: string) {
 function gateCoverage(root: string, base: string) {
   let uncovered: string[];
   try { uncovered = uncoveredChanges(root, base); }
-  catch { return {uncovered:null, note:'This clone cannot compare with the first commit of the change ' + base + '.'}; }
+  catch { return {uncovered:null, note:'The files changed since ' + base + ' could not be listed. A shallow clone, for example, does not have that commit.'}; }
   return {uncovered, note:uncovered.length ? 'No planted fault touches these changed files. The calibrated gate does not show that a test would catch a defect there.'
     : 'A planted fault touches every changed source file.'};
 }

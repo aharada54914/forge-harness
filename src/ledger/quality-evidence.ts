@@ -63,7 +63,10 @@ function assessed(row: Fields, key: string): Fields {
 // A finding outside a list is still a finding.
 const findings = (row: Fields): Fields[] => [row.findings ?? []].flat() as Fields[];
 /** Only a finding that names itself a NOTE is advice. Any other severity stops the change. */
-const blockers = (row: Fields) => findings(row).filter(f => f?.severity !== 'NOTE');
+const isNote = (f: Fields): boolean => f?.severity === 'NOTE' && nestedSeverities(f).every(severity => severity === 'NOTE');
+const nestedSeverities = (value: unknown): unknown[] => !value || typeof value !== 'object' ? []
+  : Object.entries(value).flatMap(([key, item]) => [...(key === 'severity' ? [item] : []), ...nestedSeverities(item)]);
+const blockers = (row: Fields) => findings(row).filter(f => !isNote(f));
 
 /** Name what failed and every blocking finding, not only the start of the reviewer's prose. */
 export function rejectedReview(row: Fields, phase: string): string {
@@ -71,7 +74,7 @@ export function rejectedReview(row: Fields, phase: string): string {
     const {status, reason} = assessed(row, key);
     return status !== 'PASS' && !(status === 'N/A' && OPTIONAL_PERSPECTIVES.has(key) && reason);
   });
-  const stops = blockers(row).map(f => typeof f?.message === 'string' ? `[${String(f.perspective)}] ${f.message}` : JSON.stringify(f));
+  const stops = blockers(row).map(f => typeof f?.message === 'string' && f.severity !== 'NOTE' ? `[${String(f.perspective)}] ${f.message}` : JSON.stringify(f));
   return scrubSecrets([`verdict ${String(row.verdict)}`, ...(failed.length ? ['not passed: ' + failed.join(', ')] : []),
     ...(stops.length ? stops : [String(row.rationale ?? '')])].join('; ')).slice(0, 2000);
 }

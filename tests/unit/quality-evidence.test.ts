@@ -158,7 +158,8 @@ test('CLI evaluation is write-denied, current, complete and independent of the a
       author_model_family: process.env.FORGE_AUTHOR_MODEL_FAMILY};
     console.log(JSON.stringify({
       role, verdict: 'PASS', ...identity,
-      ...(mode === 'quoted' && {findings: [{perspective: 'P5', severity: 'BLOCKER', message: 'The example holds password="hunter2-value" in the design.'}]}),
+      ...(mode === 'quoted' && {findings: [{perspective: 'P5', severity: 'BLOCKER', message: 'The example holds password="hunter2-value" in the design.',
+        password: 'hunter2-field', nested: {api_key: ['hunter2-list']}}]}),
       review_inputs_sha256: mode === 'stale' ? 'stale' : process.env.FORGE_REVIEW_INPUTS_SHA256,
       perspectives: Object.fromEntries(assessed.map(key => [key, 'PASS'])),
     }));
@@ -187,6 +188,7 @@ test('CLI evaluation is write-denied, current, complete and independent of the a
     assert.equal(receipt.status, 'BLOCKED');
     if (mode === 'quoted') {
       assert.match(receipt.rejected.findings[0].message, /^The example holds /);
+      assert.equal(receipt.rejected.findings[0].severity, 'BLOCKER');
       assert.doesNotMatch(result.stdout + result.stderr + JSON.stringify(receipt), /hunter2/);
     }
   }
