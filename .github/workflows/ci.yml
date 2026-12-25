@@ -34,7 +34,7 @@ jobs:
           npm exec -- tsc --noEmit -p tests/properties/tsconfig.json
       - name: Verify committed adapters and launchers before installation
         run: node .github/workflows/scripts/check-generated.mjs
-      - run: node --test .github/workflows/scripts/check-generated.test.mjs .github/workflows/scripts/windows-review-spec.test.mjs
+      - run: node --test .github/workflows/scripts/check-generated.test.mjs .github/workflows/scripts/rerun-unassigned.test.mjs .github/workflows/scripts/windows-review-spec.test.mjs
       - name: Install native hooks without rewriting committed adapters
         shell: bash
         run: |

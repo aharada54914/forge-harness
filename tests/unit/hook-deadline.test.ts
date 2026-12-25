@@ -68,7 +68,8 @@ test('a blocked evaluator cannot publish a partial verdict or prevent a host-spe
   const { cwd, script } = fixture(t, `process.stdout.write('{"decision":"allow"}\\n'); while (true) {}`);
   for (const host of hosts) {
     rmSync(join(cwd, 'entered'), { force: true });
-    await stalled(script, cwd, host);
+    // The evaluator must start inside the budget, and on a slow Windows machine two Node processes can need more than 450 ms.
+    await stalled(script, cwd, host, '1500');
     assert.equal(readFileSync(join(cwd, 'entered'), 'utf8'), 'yes');
   }
 });
