@@ -50,5 +50,5 @@ BLOCKED: digest mismatch, missing inputs, or tooling unavailable.
 
 Return exactly one JSON object (the parent persists it to changes/CHG-NNN/reviews/gate-evaluator-a.json):
 {"role": "gate-evaluator-a", "verdict": "PASS|FAIL|BLOCKED", "digest_before": "<hex>", "digest_after": "<hex>",
- "perspectives": {"G1": "...", "G3": "...", "G5": "..."}, "findings": [{"id", "perspective", "command", "exit_code", "message"}]}
+ "perspectives": {"G1": "...", "G3": "...", "G5": "..."}, "findings": [{"id", "perspective", "severity": "BLOCKER|NOTE", "command", "exit_code", "message"}]}
 Never report PASS from reading alone when a command can prove it.

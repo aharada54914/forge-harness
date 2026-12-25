@@ -158,6 +158,8 @@ test('CLI evaluation is write-denied, current, complete and independent of the a
       author_model_family: process.env.FORGE_AUTHOR_MODEL_FAMILY};
     console.log(JSON.stringify({
       role, verdict: 'PASS', ...identity,
+      ...(mode === 'quoted' && {findings: [{perspective: 'P5', severity: 'BLOCKER', message: 'The example holds password="hunter2-value" in the design.',
+        password: 'hunter2-field', nested: {api_key: ['hunter2-list']}}]}),
       review_inputs_sha256: mode === 'stale' ? 'stale' : process.env.FORGE_REVIEW_INPUTS_SHA256,
       perspectives: Object.fromEntries(assessed.map(key => [key, 'PASS'])),
     }));
@@ -176,13 +178,19 @@ test('CLI evaluation is write-denied, current, complete and independent of the a
   const missing = evaluate('pass');
   assert.equal(missing.status, 2);
   assert.match(missing.stdout + missing.stderr, /--author-model/);
-  for (const [mode, expected] of [['mutate', 'EVALUATOR_MUTATED_WORKTREE'], ['project-write','EVALUATOR_MUTATED_WORKTREE'], ['stale', 'PERSPECTIVE_INCOMPLETE'], ['half', 'PERSPECTIVE_INCOMPLETE'],
+  for (const [mode, expected] of [['mutate', 'EVALUATOR_MUTATED_WORKTREE'], ['project-write','EVALUATOR_MUTATED_WORKTREE'], ['stale', 'PERSPECTIVE_INCOMPLETE'], ['half', 'PERSPECTIVE_INCOMPLETE'], ['quoted', 'PERSPECTIVE_INCOMPLETE'],
     ['anonymous', 'EVALUATOR_IDENTITY_REQUIRED'], ['same', 'EVALUATOR_NOT_INDEPENDENT']]) {
     const result = evaluate(mode, ...author);
     assert.equal(result.status, 2, result.stdout + result.stderr);
     assert.equal(JSON.parse(result.stdout).code, expected, mode);
     assert.deepEqual(readFileSync(join(root, 'review.mjs')), original);
-    assert.equal(JSON.parse(readFileSync(join(root, 'changes/CHG-001/evidence/eval-spec.json'), 'utf8')).status, 'BLOCKED');
+    const receipt = JSON.parse(readFileSync(join(root, 'changes/CHG-001/evidence/eval-spec.json'), 'utf8'));
+    assert.equal(receipt.status, 'BLOCKED');
+    if (mode === 'quoted') {
+      assert.match(receipt.rejected.findings[0].message, /^The example holds /);
+      assert.equal(receipt.rejected.findings[0].severity, 'BLOCKER');
+      assert.doesNotMatch(result.stdout + result.stderr + JSON.stringify(receipt), /hunter2/);
+    }
   }
   const signReview = reviewSigner(t,root);
   const issue = (mode: string) => {

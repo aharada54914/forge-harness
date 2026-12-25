@@ -52,13 +52,41 @@ export function reviewerRoles(run: WorkflowRun, phase: string) {
   return phase === 'visual' ? [stem] : run.risk_tier === 'tier-2' ? [stem+'-a',stem+'-b'] : [stem+'-a'];
 }
 
+// A change without a domain model or a migration has nothing to judge there. Requirements, tests and every gate always apply.
+export const OPTIONAL_PERSPECTIVES: ReadonlySet<string> = new Set(['P2', 'P4', 'P5', 'P6']);
+const perspectiveKeys = (phase: string) => Array.from({length:phase === 'spec' ? 6 : phase === 'gate' ? 5 : 0},
+  (_, i) => (phase === 'spec' ? 'P' : 'G') + (i + 1));
+function assessed(row: Fields, key: string): Fields {
+  const value = (row.perspectives as Fields | undefined)?.[key];
+  return value && typeof value === 'object' ? value as Fields : {status:value};
+}
+// A finding outside a list is still a finding.
+const findings = (row: Fields): Fields[] => [row.findings ?? []].flat() as Fields[];
+/** Only a finding that names itself a NOTE is advice. Any other severity stops the change. */
+const isNote = (f: Fields): boolean => f?.severity === 'NOTE' && nestedSeverities(f).every(severity => severity === 'NOTE');
+const nestedSeverities = (value: unknown): unknown[] => !value || typeof value !== 'object' ? []
+  : Object.entries(value).flatMap(([key, item]) => [...(key === 'severity' ? [item] : []), ...nestedSeverities(item)]);
+const blockers = (row: Fields) => findings(row).filter(f => !isNote(f));
+
+/** Name what failed and every blocking finding, not only the start of the reviewer's prose. */
+export function rejectedReview(row: Fields, phase: string): string {
+  const failed = perspectiveKeys(phase).filter(key => {
+    const {status, reason} = assessed(row, key);
+    return status !== 'PASS' && !(status === 'N/A' && OPTIONAL_PERSPECTIVES.has(key) && reason);
+  });
+  const stops = blockers(row).map(f => typeof f?.message === 'string' && f.severity !== 'NOTE' ? `[${String(f.perspective)}] ${f.message}` : JSON.stringify(f));
+  return scrubSecrets([`verdict ${String(row.verdict)}`, ...(failed.length ? ['not passed: ' + failed.join(', ')] : []),
+    ...(stops.length ? stops : [String(row.rationale ?? '')])].join('; ')).slice(0, 2000);
+}
+
 export function validPerspectiveReview(row: Fields, role: string, phase: string, digest: string) {
   if (row.role !== role || row.review_inputs_sha256 !== digest || row.verdict !== 'PASS' ||
       typeof row.digest_before !== 'string' || !/^[a-f0-9]{64}$/.test(row.digest_before) || row.digest_before !== row.digest_after) return false;
-  const perspective = row.perspectives as Fields | undefined;
-  const count = phase === 'spec' ? 6 : phase === 'gate' ? 5 : 0;
-  return Array.from({length:count}, (_, i) => (phase === 'spec' ? 'P' : 'G')+(i+1)).every(key =>
-    perspective?.[key] === 'PASS' || (perspective?.[key] as Fields | undefined)?.status === 'PASS');
+  if (blockers(row).length) return false;
+  return perspectiveKeys(phase).every(key => {
+    const {status, reason} = assessed(row, key);
+    return status === 'PASS' || status === 'N/A' && OPTIONAL_PERSPECTIVES.has(key) && typeof reason === 'string' && reason.trim() !== '';
+  });
 }
 
 export function allowSingleVendorFallback(root: string) {

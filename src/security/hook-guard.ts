@@ -1370,21 +1370,31 @@ function hostHookFiles(cwd: string): Record<HostId, string[]> {
   };
 }
 
-function activeHosts(cwd: string, env: NodeJS.ProcessEnv): Set<HostId> {
-  const active = new Set<HostId>();
-  const keys = Object.keys(env);
-  if (env.CLAUDECODE === '1' || env.CLAUDE_CODE_ENTRYPOINT) active.add('claude-code');
-  if (keys.some((k) => k.startsWith('CODEX_'))) active.add('codex');
-  if (keys.some((k) => k.startsWith('COPILOT_') || k.startsWith('GITHUB_COPILOT'))) active.add('copilot');
-  if (keys.some((k) => k.startsWith('ANTIGRAVITY_') || k.startsWith('AGY_'))) active.add('antigravity');
+function installedHosts(cwd: string): Set<HostId> {
   const dirs: Array<[HostId, string]> = [
     ['claude-code', '.claude'],
     ['codex', '.codex'],
     ['copilot', '.github/hooks'],
     ['antigravity', '.agents'],
   ];
-  for (const [host, dir] of dirs) if (fs.existsSync(path.join(cwd, dir))) active.add(host);
-  return active;
+  return new Set(dirs.filter(([, dir]) => fs.existsSync(path.join(cwd, dir))).map(([host]) => host));
+}
+
+/** The user's own Codex folder, and the names that the Codex plugin sets inside another host. */
+const NOT_A_CODEX_RUN = /^CODEX_(?:HOME$|COMPANION_)/;
+
+/**
+ * The host that starts the run must have its hook. `forge init` writes files for every host, and the files of a
+ * host that is not running start nothing. A plain terminal names no host, so every installed one must be ready.
+ */
+function activeHosts(cwd: string, env: NodeJS.ProcessEnv): Set<HostId> {
+  const active = new Set<HostId>();
+  const keys = Object.keys(env);
+  if (env.CLAUDECODE === '1' || env.CLAUDE_CODE_ENTRYPOINT) active.add('claude-code');
+  if (keys.some((k) => k.startsWith('CODEX_') && !NOT_A_CODEX_RUN.test(k))) active.add('codex');
+  if (keys.some((k) => k.startsWith('COPILOT_') || k.startsWith('GITHUB_COPILOT'))) active.add('copilot');
+  if (keys.some((k) => k.startsWith('ANTIGRAVITY_') || k.startsWith('AGY_'))) active.add('antigravity');
+  return active.size > 0 ? active : installedHosts(cwd);
 }
 
 /** Ask Codex for the effective feature flag and host-owned trust decision for this project hook. */
@@ -1651,7 +1661,8 @@ export function runIsolationPreflight(
   }
   try { inspectEnvironmentFiles(cwd,issues); }
   catch { issues.push('ISOLATION_CHECK_INCOMPLETE: cannot enumerate worktree environment files'); }
-  if (autonomous || active.has('antigravity') || active.has('copilot')) {
+  const kernelHosts = new Set([...active, ...installedHosts(cwd)]);
+  if (autonomous || kernelHosts.has('antigravity') || kernelHosts.has('copilot')) {
     try { if (!kernelBoundaryAvailable(cwd, env)) throw new Error(); }
     catch (error) {
       const detail = process.platform === 'win32' && error instanceof Error ? error.message : '';

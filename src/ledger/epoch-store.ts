@@ -431,6 +431,13 @@ export function readState(repoRoot: string, changeId: string): WorkflowRun {
 }
 
 /** Read-only verification also checks that consumers see the committed projection. */
+/** Git carries the declaration of a change, never its ledger. In another clone the ledger is absent as a whole. */
+export function ledgerKeptElsewhere(repoRoot: string, changeId: string): boolean {
+  const dir = path.join(repoRoot, 'changes', changeId);
+  return fs.existsSync(path.join(dir, 'change.yaml')) &&
+    ['.epochs', 'state.json', 'decisions.tsv', 'evidence'].every(name => !fs.existsSync(path.join(dir, name)));
+}
+
 export function verifyCommittedProjection(repoRoot: string, changeId: string): WorkflowRun {
   const paths = ledgerPaths(repoRoot, changeId);
   const commit = requireCommit(paths, loadLedger(paths).latest);

@@ -8,6 +8,7 @@ import { clip, scrubSecrets } from '../packs/support.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
 import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { readDecisionRows } from '../ledger/worktree-digest.ts';
+import { ledgerKeptElsewhere } from '../ledger/epoch-store.ts';
 
 type Surface = 'loopback' | 'static' | 'mcp-app';
 export interface RenderOptions { surface?: Surface; nonce?: string; hostOrigin?: string }
@@ -26,14 +27,14 @@ interface Audit {
   audited_at: string;
 }
 interface Change {
-  title: string;
+  title: string; change_kind: WorkflowRun['change_kind']; risk_tier: string;
   blast_radius?: { affected_contexts?: string[] };
   hotfix_reconciliation_debt?: { due_at?: string; reconciled: boolean };
   hotfix_reconciliation?: { due_at?: string; reconciled: boolean };
 }
 interface Item {
   id: string; title: string; kind: WorkflowRun['change_kind']; state: string;
-  risk_tier: string; execution_mode: string; run_id: string; autonomy_grant_active: boolean;
+  risk_tier: string; execution_mode?: string; run_id: string | null; autonomy_grant_active: boolean;
   approval_verified: boolean; trail_audit_status: AuditStatus; next_command: string;
   context_id?: string; reconciliation_due_at: string | null;
 }
@@ -91,6 +92,14 @@ function collect(root: string) {
     // readState can repair an orphaned epoch. The read-only dashboard reads the published projection.
     const run = doc<WorkflowRun>(`${dir}/state.json`);
     const change = doc<Change>(`${dir}/change.yaml`);
+    if (!run && change && ledgerKeptElsewhere(root, id)) {
+      items.push({
+        id, title: scrubSecrets(change.title), state: 'UNKNOWN', kind: change.change_kind, risk_tier: change.risk_tier,
+        run_id: null, approval_verified: false, autonomy_grant_active: false,
+        trail_audit_status: 'UNAUDITED', next_command: '', reconciliation_due_at: null,
+      });
+      continue;
+    }
     if (!run || !change || run.change_id !== id) throw new Error(`Incomplete change: ${id}`);
     const state = run.state === 'INIT' ? 'UNKNOWN' : run.state;
     const context = change.blast_radius?.affected_contexts?.[0];

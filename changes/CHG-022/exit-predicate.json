@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Fix what stopped a real project from using Forge: clones in another place, the launching-host check, calibration time and the spec review verdict",
+    "check_commands": [
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}

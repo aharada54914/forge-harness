@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { regularFileDigest, worktreeFingerprint } from './worktree-digest.ts';
 import { jcsSha256, sha256Hex } from '../pure/jcs.ts';
+import { isScannableSource } from '../security/anti-alibi.ts';
 
 export interface CalibrationMutant {
   id: string;
@@ -76,6 +78,23 @@ export function mutationCatalog(root: string): CalibrationMutant[] {
     const {id, path, find, replace, title} = row.win32;
     return [{...row, id, path, find, replace, title}];
   });
+}
+
+/** A refactoring that moves code leaves the text of a mutant behind. Name each one, because it stops every change. */
+export function staleMutants(root: string, catalog = mutationCatalog(root)): string[] {
+  return catalog.filter(m => {
+    try { return readFileSync(projectFile(root, m.path), 'utf8').split(m.find).length !== 2; }
+    catch { return true; }
+  }).map(m => m.id + ' (' + m.path + ')');
+}
+
+/** Changed source files that no planted fault touches. A calibrated command says nothing about them. */
+export function uncoveredChanges(root: string, base: string): string[] {
+  const covered = new Set(mutationCatalog(root).filter(m => m.expected === 'KILLED').flatMap(m => [m.path, m.test]));
+  const git = (...args: string[]) => execFileSync('git', args, {cwd:root, encoding:'utf8', maxBuffer:64 * 1024 * 1024, stdio:['ignore', 'pipe', 'ignore']}).split('\0');
+  const changed = new Set([...git('diff', '--name-only', '--diff-filter=d', '-z', '--relative', base), ...git('ls-files', '--others', '--exclude-standard', '-z')]);
+  return [...changed].filter(file => file && isScannableSource(file) && !covered.has(file) &&
+    !/(?:^|\/)(?:tests?|__tests__|dist|build|node_modules)\/|[._-](?:test|spec)\.[^/]+$/.test(file)).sort();
 }
 
 function projectFile(root: string, path: string) {

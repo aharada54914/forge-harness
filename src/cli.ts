@@ -3,17 +3,17 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { computeWorktreeStateDigest, worktreeFingerprint } from './ledger/worktree-digest.ts';
-import { allowSingleVendorFallback, cleanHead, evaluatorIndependence, inVerificationCopy, inCheckCheckout, reviewInputs, reviewerRoles, saveQualityReceipt, validPerspectiveReview } from './ledger/quality-evidence.ts';
+import { allowSingleVendorFallback, cleanHead, evaluatorIndependence, inVerificationCopy, rejectedReview, inCheckCheckout, reviewInputs, reviewerRoles, saveQualityReceipt, validPerspectiveReview } from './ledger/quality-evidence.ts';
 import { modelFamily } from './pure/model-family.ts';
 import { activePlan, effectiveChecks, revisePlan } from './ledger/adaptive-plan.ts';
-import { verifiedCalibration } from './ledger/gate-calibration.ts';
+import { staleMutants, uncoveredChanges, verifiedCalibration } from './ledger/gate-calibration.ts';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { ForgeError, HOST_IDS, type HostId, type RiskTier, type WorkflowRun } from './contracts.ts';
 import { buildNativeFastClient, ensureDaemonRunning, MAX_FRAME_BYTES, queryDaemonOrFallback, runKernelBatch, type DaemonRequest, type DaemonResponse } from './daemon/kernel-daemon.ts';
 import { DaemonCheckCache } from './daemon/check-cache.ts';
 import { activeHookLauncher, syncHostAdapters, installPluginToHosts } from './hostgen/sync.ts';
-import { publishAtCurrentEpoch, readState, verifyCommittedProjection, withChangeLock, writeStateAtomic } from './ledger/epoch-store.ts';
+import { ledgerKeptElsewhere, publishAtCurrentEpoch, readState, verifyCommittedProjection, withChangeLock, writeStateAtomic } from './ledger/epoch-store.ts';
 import { recordGateFailure } from './pure/transitions.ts';
 import { jcsSha256 } from './pure/jcs.ts';
 import { advancing, principlesAfter } from './overdrive/stopped-step.ts';
@@ -236,11 +236,34 @@ const sourceFile = isScannableSource;
 
 type WatchInput = (path: string) => void;
 
+/** The file is in HEAD, and the worktree has the same content. */
+function committed(root: string, file: string) {
+  try {
+    execFileSync('git', ['cat-file', '-e', 'HEAD:./' + file], {cwd:root, stdio:'ignore'});
+    execFileSync('git', ['diff', '--quiet', 'HEAD', '--', file], {cwd:root, stdio:'ignore'});
+    return true;
+  } catch { return false; }
+}
+
+/** Text is redacted before it becomes JSON: redaction of the JSON itself can remove a quotation mark. */
+function scrubValue(value: unknown): unknown {
+  if (typeof value === 'string') return scrubSecrets(value);
+  if (Array.isArray(value)) return value.map(scrubValue);
+  if (!value || typeof value !== 'object') return value;
+  // A field such as "password" is secret because of its name, whatever its value looks like.
+  const named = (key: string) => scrubSecrets(key + '="placeholder"') !== scrubSecrets(key) + '="placeholder"';
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [scrubSecrets(key), named(key) ? '[REDACTED]' : scrubValue(item)]));
+}
+
 async function verifyChange(root: string, id: string, projections: Map<string, WorkflowRun>, watch?: WatchInput) {
   const name = 'ledger:' + id;
   const dir = join(root, 'changes', id);
   try {
-    for (const file of ['state.json', 'change.yaml', '.epochs']) watch?.(join(dir, file));
+    for (const file of ['state.json', 'change.yaml', '.epochs', 'decisions.tsv', 'evidence']) watch?.(join(dir, file));
+    if (ledgerKeptElsewhere(root, id)) {
+      if (!committed(root, `changes/${id}/change.yaml`)) throw new Error('LEDGER_NOT_FOUND: ' + id + ' has neither a ledger nor an unchanged, committed declaration');
+      return { name, exitCode: 0, detail: 'NOT_RECORDED_HERE: the ledger of this change stays in the clone that ran it' };
+    }
     if (watch) {
       for (const file of readdirSync(join(dir, '.epochs'))) {
         if (/^epoch-\d+\.json$/.test(file)) watch(join(dir, '.epochs', file));
@@ -278,6 +301,22 @@ async function verifyChange(root: string, id: string, projections: Map<string, W
   } catch (error) {
     return { name, exitCode: 1, detail: scrubSecrets(String(error)) };
   }
+}
+
+function uncalibratedDetail(root: string) {
+  let stale: string[] = [];
+  try { stale = staleMutants(root); } catch { /* The calibration command reports a missing or malformed catalog. */ }
+  return stale.length ? 'UNCALIBRATED_GATE: STALE_MUTANT ' + stale.join(', ') + '. A human updates these rows of .mutations.'
+    : 'UNCALIBRATED_GATE';
+}
+
+/** Information only, so a base commit that this clone does not have must not stop verify. */
+function gateCoverage(root: string, base: string) {
+  let uncovered: string[];
+  try { uncovered = uncoveredChanges(root, base); }
+  catch { return {uncovered:null, note:'The files changed since ' + base + ' could not be listed. A shallow clone, for example, does not have that commit.'}; }
+  return {uncovered, note:uncovered.length ? 'No planted fault touches these changed files. The calibrated gate does not show that a test would catch a defect there.'
+    : 'A planted fault touches every changed source file.'};
 }
 
 type TestRow = {name: string; gate_id: string; exitCode: number; detail: {command: string; exit_code: number; output_sha256: string}};
@@ -381,7 +420,10 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
       catch (e) { if (!(e instanceof ForgeError && e.code === 'NOT_A_GIT_WORKTREE')) throw e; }
       const calibration = initial && verifiedCalibration(root,HARNESS,commands,initial);
       calibrationHash = calibration?.hash;
-      checks.push({name:'gate-calibration',exitCode:calibrationHash ? 0 : 2, detail:calibrationHash ? 'PASS' : 'UNCALIBRATED_GATE'});
+      checks.push({name:'gate-calibration',exitCode:calibrationHash ? 0 : 2, detail:calibrationHash ? 'PASS' : uncalibratedDetail(root)});
+      if (calibrationHash && run?.git_base_sha) {
+        checks.push({name:'gate-coverage',exitCode:0,detail:gateCoverage(root, run.git_base_sha)});
+      }
       const {meetsMetric} = await import('./overdrive/engine.ts');
       const metricCommand = run?.exit_predicate?.check_commands.at(-1);
       if (!initial?.dependencyDigest || initial.head === 'UNBORN') throw new ForgeError('VERIFY_INCOMPLETE',2,'Verification requires a Git worktree with a committed HEAD.');
@@ -525,7 +567,11 @@ async function evaluateReviews(root: string, id: string, phase: string, printInp
       signers.add(signed.signer);
       row = signed.payload;
     }
-    if (!validPerspectiveReview(row,role,phase,digest)) throw new ForgeError('PERSPECTIVE_INCOMPLETE',2,role+' did not pass every required perspective for these inputs. '+scrubSecrets(String(row.rationale ?? '')).slice(0,1000));
+    if (!validPerspectiveReview(row,role,phase,digest)) {
+      // The rejected review stays in the receipt, so the author can answer every finding at once.
+      saveQualityReceipt(root,run,name,{...base,status:'BLOCKED',exitCode:2,rejected:scrubValue(row)});
+      throw new ForgeError('PERSPECTIVE_INCOMPLETE',2,role+' did not pass: '+rejectedReview(row,phase)+' The complete review is in changes/'+id+'/evidence/'+name+'.json.');
+    }
     evaluators.push(row);
   }
   if (digest !== reviewInputs(root,run,phase).digest || worktree !== computeWorktreeStateDigest(root)) throw new ForgeError('REVIEW_INPUTS_CHANGED',2,phase);
