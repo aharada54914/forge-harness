@@ -160,19 +160,22 @@ test('a word that the shell can turn into an option of a read-only command is re
     'rg $X src', 'rg x --pr*', 'tree $X']);
   // zsh splits these forms into words, also in quotes.
   unclear('Bash', ['git diff "origin/$=X"', 'rg -e "$=X" src', 'find "./$=X"', 'find . -name "$=X"', 'git log -S "$=X"', 'tree -L "$=X"', 'find "./$a[(@)1,2]"',
-    'find "./$*[@]"', 'git diff "origin/$*[@]"', 'rg -e "$*[@]" src', 'rg "--glob=$*[@]" x src', 'git log "--since=$=X"', 'git log "--output=$X"']);
+    'find "./$*[@]"', 'git diff "origin/$*[@]"', 'rg -e "$*[@]" src', 'rg "--glob=$*[@]" x src', 'git log "--since=$=X"', 'git log "--output=$X"', 'git log "--format=$F"', 'rg --engine missing* -- $X']);
   denies(cwd, 'Bash', ['tree -o AGENTS.md', 'tree -oAGENTS.md', 'tree -ao tests/a.test.ts src', 'tree -R -L 1', 'rg -iz x src', 'rg -.z x src']);
   // An option without a known meaning can take the next word, so neither a second option nor -- ends the doubt.
   unclear('Bash', ['find . -name -name "$X"', 'git log -S -- $X', 'git grep -e -- "$X"', 'rg -e -- $X', 'rg -ie -- $X', 'rg -ye -e "$X"', 'rg -ye -- "$X"', 'rg -g "$A" "$B"', 'rg -e a* -- $X']);
   // Windows PowerShell splits a value at a quotation mark, also inside a quoted word.
   unclear('PowerShell', ["git log -S '' -- $x", "rg -e '' -- $x", "rg -ye '' -- $x", 'git diff $x', 'git diff "$x"', 'git diff "origin/$x"', 'git log -S "$x"', 'find tests $x']);
   // Another statement can create the file that the glob then turns into an option, also from the right side of a pipe.
-  unclear('Bash', ['mkdir a; rg x *', 'npm test && git diff *', 'rg x * | echo a > out.txt', 'rg x * & echo a > out.txt', 'rg x * | cat > out.txt', "bash -c 'rg x *' | echo a > out.txt"]);
+  unclear('Bash', ['mkdir a; rg x *', 'npm test && git diff *', 'rg x * | echo a > out.txt', 'rg x * & echo a > out.txt', 'rg x * | cat > out.txt', "bash -c 'rg x *' | echo a > out.txt",
+    'rg x * && true & echo a > out.txt', 'rg x * | head | echo a > out.txt', 'rg x * || true & mkdir a']);
+  allows(cwd, 'Bash', ['rg total *.ts && git status', 'rg total *.ts; git log -1', 'git diff *.ts || git status', 'rg total *.ts\nmkdir a', 'rg total *.ts | head -5 && mkdir a']);
   allows(cwd, 'Bash', ['rg total *.ts | head -5', 'cat a.txt | rg total *.ts', 'rg total *.ts 2>/dev/null | wc -l', 'ls; rg total *.ts', 'rg total *.ts || true', 'rg total *.ts; echo done']);
   allows(cwd, 'Bash', ['find "./$DIR" -type f', 'find "$HOME/src" -name a.ts', 'find . -name "$NAME" -maxdepth 2', 'find . -name "*.$EXT"', 'find * -maxdepth 1', 'tree -L 2 -a src', "rg -e '' -- $X", 'find src/*.d',
     'git diff "origin/$B"', 'git diff -- $F', 'git diff --stat -w -- "$F"', 'git log --oneline -5 --format=%h -- "$F"', 'git log -S "$TERM"', 'git show --end-of-options "$SHA"',
     'git rev-parse --verify "$BRANCH"', 'git status "$DIR"', 'git grep -n -e "$P" -- src', 'git diff *', 'rg total *.ts', 'rg "a$" src', 'rg x ~/src',
     'git diff -U3 -- "$FILE"', 'rg -ie "$PATTERN" src', 'rg "--glob=$GLOB" total src', 'git log "--since=$DAY" --oneline', 'rg -tz x src',
+    'rg -C2 -e "$PATTERN" src', 'rg -A3 -- "$PATTERN" src', 'git log -n5 -- "$FILE"', 'git log "--format=%h" -- "$FILE"',
     'rg -i -- "$PATTERN" src', 'rg -n -g "*.ts" -e "$PATTERN" src']);
   allows(cwd, 'PowerShell', ['git diff -- $x', 'rg -n -- "$p"']);
   writeFileSync(join(cwd, '-notes.md'), 'x');

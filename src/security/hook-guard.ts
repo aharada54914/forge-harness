@@ -572,6 +572,12 @@ function isReadOnlyStatement(head: string, rest: string[], statement: string): b
   return true;
 }
 
+/** Whether the statement at `index` starts only after `statement` ended. The parts of a pipe and a background job run at the same time. */
+function runsAfter(statements: readonly ShellStatement[], statement: ShellStatement, index: number): boolean {
+  const between = statements.slice(statements.indexOf(statement), index).map(s => s.next);
+  return between.length > 0 && !between.includes('&') && between.some(next => next !== '|');
+}
+
 /** Programs without an option that writes a file or runs a program. */
 const NEVER_WRITES: ReadonlySet<string> = new Set(['head', 'tail', 'wc', 'cat', 'grep', 'cut', 'tr', 'echo', 'printf', 'true', 'false', 'pwd', 'ls']);
 
@@ -1095,8 +1101,7 @@ function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation 
     if (scope !== ctx && ctx.shell !== 'cmd' && statements.some(s => s.next === '&')) throw new Error('Unsupported background job');
     let conditional = true; // `&&` and `|` keep a statement from running when the change failed
     for (const statement of statements) {
-      // The statements of a pipe or a background job run at the same time, so the order does not matter.
-      const crowded = statements.some(other => other !== statement && !(NEVER_WRITES.has(other.words[0]?.text) && !writtenFiles(other, ctx).length));
+      const crowded = statements.some((other, i) => other !== statement && !runsAfter(statements, statement, i) && !(NEVER_WRITES.has(other.words[0]?.text) && !writtenFiles(other, ctx).length));
       for (const directory of conditional ? [scope] : [scope, ...earlier]) {
         const v = checkStatement(statement, crowded ? { ...directory, crowded } : directory, depth);
         if (v) return v;

@@ -16,13 +16,13 @@ const FIND: Grammar = {
   value: /^-(?:i?(?:name|path|wholename|lname|regex)|[ac]?newer|x?type|maxdepth|mindepth|[acm](?:time|min)|size|perm|user|group|uid|gid|fstype|samefile|inum|links|regextype)$/,
 };
 const RG: Grammar = {
-  flag: /^(?:-[abcFHhIiLlNnoPpqSsUuVvwx0.]+|--(?:hidden|files|no-ignore|multiline|json|ignore-case|fixed-strings|files-with-matches|line-number|word-regexp|count|stats|no-heading|vimgrep|smart-case))$/,
+  flag: /^(?:-[abcFHhIiLlNnoPpqSsUuVvwx0.]+|-[ABCm]\d+|--(?:hidden|files|no-ignore|multiline|json|ignore-case|fixed-strings|files-with-matches|line-number|word-regexp|count|stats|no-heading|vimgrep|smart-case))$/,
   value: /^(?:-[abcFHhIiLlNnoPpqSsUuVvwx0.]*[egtTABCmdfjMrE]|--(?:regexp|glob|iglob|type|type-not|max-count|max-depth|file|replace|sort|sortr|context))$/,
   attached: /^--(?:regexp|glob|iglob|type|type-not|max-count|max-depth|replace|context)=/,
 };
 const TREE: Grammar = { flag: /^-[adfhpsCD]+$/, value: /^-[LIP]$/ };
-const GIT_FLAG = /^(?:-[pwqszia]|-U?\d+|--(?:stat|cached|staged|name-only|name-status|numstat|shortstat|summary|oneline|check|follow|graph|decorate|reverse|merges|no-merges|patch|no-patch|quiet|no-color|first-parent|all|no-ext-diff|word-diff))$/;
-const GIT_ATTACHED = /^--(?:author|committer|since|until|after|before|grep|max-count|format|pretty|date|diff-filter)=/;
+const GIT_FLAG = /^(?:-[pwqszia]|-[Un]?\d+|--(?:stat|cached|staged|name-only|name-status|numstat|shortstat|summary|oneline|check|follow|graph|decorate|reverse|merges|no-merges|patch|no-patch|quiet|no-color|first-parent|all|no-ext-diff|word-diff))$/;
+const GIT_ATTACHED = /^--(?:author|committer|since|until|after|before|grep|max-count|date|diff-filter)=/;
 const GIT: Readonly<Record<string, Grammar>> = {
   grep: { flag: /^-[nilFEwIchHqvoaP]+$/, value: /^-[efABCm]$/ },
   log: { flag: GIT_FLAG, value: /^-[SGn]$/, attached: GIT_ATTACHED },
@@ -78,7 +78,8 @@ export function expandedOption(words: readonly ShellWord[], head: string, place:
     if (certain && head !== 'find' && (text === '--' || head === 'git' && text === '--end-of-options')) return undefined;
     if (attached?.test(text) && staysOneWord(words[i], place.shell)) continue;
     if (canBecomeOption(words[i], head, place)) return words[i];
-    if (!text.startsWith('-')) { certain = true; continue; }
+    // An unquoted glob can vanish, and then it does not end the doubt.
+    if (!text.startsWith('-')) { certain ||= !dynamic || words[i].quoted; continue; }
     if (certain && value.test(text)) {
       const next = words[++i];
       if (!next) return undefined;
