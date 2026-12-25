@@ -114,6 +114,16 @@ const json = async (url: string) => await (await get(url)).json() as Record<stri
 const git = (args: string[], cwd?: string) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 120_000, maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
 
+/** Day of an annotated tag, or of the commit under a plain tag. Git holds no publication date, so a release can be a few days later. */
+export function tagDate(url: string, tag: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'skill-versions-'));
+  try {
+    git(['init', '--quiet', '--bare'], dir);
+    git(['fetch', '--quiet', '--depth=1', '--filter=tree:0', url, `refs/tags/${tag}:refs/tags/${tag}`], dir);
+    return day(git(['for-each-ref', '--format=%(creatordate:short)', `refs/tags/${tag}`], dir));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
 const READERS: Record<Kind, (name: string) => Promise<Release>> = {
   async npm(name) {
     const doc = await json(`https://registry.npmjs.org/${name.replace('/', '%2f')}`);
@@ -141,12 +151,7 @@ const READERS: Record<Kind, (name: string) => Promise<Release>> = {
     const url = `https://github.com/${name}`;
     const newest = newestTag(git(['ls-remote', '--tags', '--refs', url]).split('\n').map(line => line.split('refs/tags/')[1] ?? ''));
     if (!newest) throw new Error('no stable version tag');
-    const dir = mkdtempSync(join(tmpdir(), 'skill-versions-'));
-    try {
-      git(['init', '--quiet', '--bare'], dir);
-      git(['fetch', '--quiet', '--depth=1', '--filter=tree:0', url, `refs/tags/${newest.tag}`], dir);
-      return { version: newest.version, date: day(git(['log', '-1', '--format=%cs', 'FETCH_HEAD'], dir)) };
-    } finally { rmSync(dir, { recursive: true, force: true }); }
+    return { version: newest.version, date: tagDate(url, newest.tag) };
   },
 };
 async function release(kind: Kind, name: string): Promise<Release> {

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { SOURCES, applyChanges, newestTag, readRows, refresh } from '../../tools/skill-versions.ts';
+import { SOURCES, applyChanges, newestTag, readRows, refresh, tagDate } from '../../tools/skill-versions.ts';
 import { harness, tempRepo } from './fixtures.ts';
 
 const table = `# Tools (read 2026-12-23)
@@ -68,4 +69,15 @@ test('one unreachable source is reported and does not stop or alter the others',
   await refresh(root, '2026-12-25', true, lookup);
   assert.match(readFileSync(path, 'utf8'), /\| pyright \| 999\.0\.0 \(2026-12-24\) \|/);
   assert.deepEqual((await refresh(root, '2026-12-25', true, lookup)).changes, []);
+});
+
+test('an annotated tag gives its own date, not the date of the older commit', t => {
+  const root = tempRepo(t);
+  const git = (date: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args],
+    { cwd: root, env: { ...process.env, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date } });
+  git('2026-12-01T12:00:00Z', 'commit', '--quiet', '--no-verify', '--allow-empty', '-m', 'work');
+  git('2026-12-24T12:00:00Z', 'tag', '-a', 'v1.0.0', '-m', 'release');
+  git('2026-12-24T12:00:00Z', 'tag', 'v0.9.0');
+  assert.equal(tagDate(root, 'v1.0.0'), '2026-12-24');
+  assert.equal(tagDate(root, 'v0.9.0'), '2026-12-01');
 });
