@@ -269,6 +269,12 @@ export function renderHookFile(host: HostKey, target: string, fastBin: string | 
   return mergeHooks(existing, host, hookRegistration(host, launcher, launch(host, undefined, target, selfHosted), !selfHosted && !posixPath.isAbsolute(target)));
 }
 
+// An installed client can be older than this file. Antigravity runs the tool after any other exit code than 0.
+const runNative = (path: string): string => `const child = spawnSync(${path}, ['hook', ...args], { stdio: ['inherit', host === 'antigravity' ? 'pipe' : 'inherit', 'inherit'] });
+      if (child.error || child.status === null || host === 'antigravity' && child.status !== 0) deny('native launcher failed');
+      if (child.stdout) writeSync(1, child.stdout);
+      process.exit(child.status);`;
+
 export const entryMjs = (harnessRel: string, hookSha: string, plugin = false, native?: { path: string; sha: string }, selfLocating = false): string => {
   const locate = selfLocating
     ? plugin
@@ -281,17 +287,13 @@ export const entryMjs = (harnessRel: string, hookSha: string, plugin = false, na
     try {
       const expected = readFileSync(nativePath + '.sha', 'utf8').trim();
       if (createHash('sha256').update(readFileSync(nativePath)).digest('hex') !== expected) throw new Error('native digest mismatch');
-      const child = spawnSync(nativePath, ['hook', ...args], { stdio: 'inherit' });
-      if (child.error || child.status === null) deny('native launcher failed');
-      process.exit(child.status);
+      ${runNative('nativePath')}
     } catch { /* this checkout has no matching binary; the verified hook script still runs */ }
   }`
     : `const native = ${JSON.stringify(native ?? null)};
   if (native && process.platform !== 'win32') {
     if (createHash('sha256').update(readFileSync(native.path)).digest('hex') !== native.sha) deny('native digest mismatch');
-    const child = spawnSync(native.path, ['hook', ...args], { stdio: 'inherit' });
-    if (child.error || child.status === null) deny('native launcher failed');
-    process.exit(child.status);
+    ${runNative('native.path').replaceAll('\n  ', '\n')}
   }`;
   return `#!/usr/bin/env node
 // ${GENERATED_NOTE}

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import { nativeHarnessDefine, nativeStampMatches, writeNativeStamp } from '../../src/daemon/build-fast-client.ts';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { activeHookLauncher, renderHookFile } from '../../src/hostgen/sync.ts';
+import { activeHookLauncher, entryMjs, renderHookFile } from '../../src/hostgen/sync.ts';
 
 export const PORTABLE_HOOK_RULE =
   'Generated hooks must resolve the checkout at runtime from the hook file location or a relative path. ' +
@@ -71,6 +72,30 @@ test('doctor reports native-c only when the stamp matches the binary the hook wi
   chmodSync(bin, 0o755);
   assert.equal(nativeStampMatches(bin), false);
   assert.equal(activeHookLauncher(root), 'node-esm');
+});
+
+test('the launcher denies for Antigravity when an installed native client gives no answer', { skip: process.platform === 'win32' }, t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'forge-old-client-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['bin', '.forge/bin', '.forge/hooks']) mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(join(root, 'bin/forge-hook.mjs'), '');
+  const sha = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+  const bin = join(root, '.forge/bin/forge-fast');
+  const entry = join(root, '.forge/hooks/entry.mjs');
+  const allow = '{"decision":"allow"}\n';
+  for (const selfHosted of [true, false]) for (const [client, code, answer] of [['exit 2', 2, undefined], [`printf '{"decision":"deny"}'; exit 2`, 2, undefined],
+    [`printf '%s\\n' '{"decision":"allow"}'`, 0, allow]] as const) {
+    writeFileSync(bin, '#!/bin/sh\n' + client + '\n');
+    chmodSync(bin, 0o755);
+    writeNativeStamp(bin);
+    writeFileSync(entry, entryMjs('.', sha(join(root, 'bin/forge-hook.mjs')), false, { path: bin, sha: sha(bin) }, selfHosted));
+    const run = (host: string) => spawnSync(process.execPath, [entry, '--host', host, '--cwd', root], { cwd: root, input: '{}', encoding: 'utf8' });
+    const result = run('antigravity');
+    assert.equal(result.status, 0);
+    if (answer) assert.equal(result.stdout, answer);
+    else assert.equal(JSON.parse(result.stdout).decision, 'deny');
+    assert.equal(run('codex').status, code);
+  }
 });
 
 test('Windows hook commands guard missing node before every phase', () => {

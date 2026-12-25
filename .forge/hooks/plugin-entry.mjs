@@ -51,8 +51,9 @@ try {
     try {
       const expected = readFileSync(nativePath + '.sha', 'utf8').trim();
       if (createHash('sha256').update(readFileSync(nativePath)).digest('hex') !== expected) throw new Error('native digest mismatch');
-      const child = spawnSync(nativePath, ['hook', ...args], { stdio: 'inherit' });
-      if (child.error || child.status === null) deny('native launcher failed');
+      const child = spawnSync(nativePath, ['hook', ...args], { stdio: ['inherit', host === 'antigravity' ? 'pipe' : 'inherit', 'inherit'] });
+      if (child.error || child.status === null || host === 'antigravity' && child.status !== 0) deny('native launcher failed');
+      if (child.stdout) writeSync(1, child.stdout);
       process.exit(child.status);
     } catch { /* this checkout has no matching binary; the verified hook script still runs */ }
   }
