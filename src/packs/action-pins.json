@@ -1,0 +1,37 @@
+{
+  "actions/checkout": {
+    "version": "v7.0.1",
+    "sha": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "accepted": []
+  },
+  "actions/setup-node": {
+    "version": "v7.2.0",
+    "sha": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+    "accepted": []
+  },
+  "actions/upload-artifact": {
+    "version": "v7.0.2",
+    "sha": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "accepted": ["v4"]
+  },
+  "actions/download-artifact": {
+    "version": "v8.0.2",
+    "sha": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "accepted": ["v4"]
+  },
+  "actions/attest-build-provenance": {
+    "version": "v4.2.2",
+    "sha": "4d101475d8b20a2381f78447822ac1eab6504dd8",
+    "accepted": ["v2"]
+  },
+  "aws-actions/configure-aws-credentials": {
+    "version": "v6.3.3",
+    "sha": "789683517d297d8e6dae7a179e3ab5483a61a739",
+    "accepted": ["v4"]
+  },
+  "azure/login": {
+    "version": "v3.1.1",
+    "sha": "dd104cccd42cbd608de2c6d3d0c5822097a29b4e",
+    "accepted": ["v2"]
+  }
+}

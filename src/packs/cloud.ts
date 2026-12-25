@@ -291,7 +291,7 @@ const inspectWorkflow = (text: string, file: string, pinned?: string): Finding[]
             'workflow_call' in record(workflow.on) &&
             env === expression('inputs.environment') &&
             name === stage &&
-            canonicalizeJcs(j) === canonicalizeJcs(record(record(parseYaml(renderCloudDeliveryWorkflow())).jobs)[name]);
+            canonicalDelivery(j) === canonicalDelivery(record(record(parseYaml(renderCloudDeliveryWorkflow())).jobs)[name]);
           if (!reusable) fail(name, 'must run the provider command inside the pinned, receipt-verifying reusable workflow.');
           if (
             !reusable &&
@@ -467,13 +467,36 @@ const writeReceipt = (repoRoot: string, r: CloudReceipt, body = `${JSON.stringif
   return path;
 };
 
+// Reviewed action versions, as data. `accepted` keeps the refs of delivery workflows that users already published,
+// so a new pin does not invalidate them. Remove an entry there only when that version becomes unsafe.
+interface ActionPin { version: string; sha: string; accepted: string[] }
+const ACTION_PINS = JSON.parse(readFileSync(new URL('./action-pins.json', import.meta.url), 'utf8')) as Record<string, ActionPin>;
+const action = (name: string): string => {
+  const sha = ACTION_PINS[name]?.sha;
+  if (!sha || !/^[a-f0-9]{40}$/.test(sha)) throw new Error('Missing commit pin for ' + name + '.');
+  return name + '@' + sha;
+};
+/** Compare job definitions while reading every accepted action ref as its current pin. */
+const canonicalDelivery = (value: unknown): string => {
+  const current = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(current);
+    if (typeof v !== 'object' || v === null) return v;
+    return Object.fromEntries(Object.entries(v).map(([key, child]) => {
+      const [, name = '', ref = ''] = key === 'uses' && typeof child === 'string' ? /^([^@]+)@(.+)$/.exec(child) ?? [] : [];
+      const known = Object.hasOwn(ACTION_PINS, name) && ACTION_PINS[name].accepted.includes(ref);
+      return [key, known ? action(name) : current(child)];
+    }));
+  };
+  return canonicalizeJcs(current(value));
+};
+
 // The caller runs untrusted synthesis without OIDC. All privileged jobs execute the
 // same operator-pinned reusable workflow, so its digest is also the IAM job_workflow_ref.
 const expression = (name: string): string => '$' + '{{ ' + name + ' }}';
 const step = (name: string, run: string): Obj => ({ name, shell: 'bash', run: 'set -euo pipefail\n' + run });
-const upload = (name: string, path: string): Obj => ({ uses: 'actions/upload-artifact@v4', with: { name, path, 'if-no-files-found': 'error' } });
-const download = (name: string, path: string): Obj => ({ uses: 'actions/download-artifact@v4', with: { name, path } });
-const attest = (path: string): Obj => ({ uses: 'actions/attest-build-provenance@v2', with: { 'subject-path': path } });
+const upload = (name: string, path: string): Obj => ({ uses: action('actions/upload-artifact'), with: { name, path, 'if-no-files-found': 'error' } });
+const download = (name: string, path: string): Obj => ({ uses: action('actions/download-artifact'), with: { name, path } });
+const attest = (path: string): Obj => ({ uses: action('actions/attest-build-provenance'), with: { 'subject-path': path } });
 const unitInput = expression('inputs.unit_id');
 const chainFile = (stage: string): string => 'forge-' + stage + '-' + unitInput;
 const previewGuard = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository";
@@ -521,8 +544,8 @@ const inventory = [
   'FORGE_INVENTORY',
 ].join('\n');
 const synthSteps = (i: CloudIntent): Obj[] => [
-  { uses: 'actions/checkout@v4', with: { 'persist-credentials': false } },
-  { uses: 'actions/setup-node@v4', with: { 'node-version': '26' } },
+  { uses: action('actions/checkout'), with: { 'persist-credentials': false } },
+  { uses: action('actions/setup-node'), with: { 'node-version': '26', 'package-manager-cache': false } },
   step(
     'Synthesize a single deployment unit',
     [
@@ -637,7 +660,7 @@ const verifyAttested = step(
 const logins = (stage: 'preview' | 'apply'): Obj[] => [
   {
     if: "inputs.provider == 'aws'",
-    uses: 'aws-actions/configure-aws-credentials@v4',
+    uses: action('aws-actions/configure-aws-credentials'),
     with: {
       'role-to-assume': expression('vars.FORGE_' + stage.toUpperCase() + '_ROLE_ARN'),
       'aws-region': expression('inputs.region || vars.AWS_REGION'),
@@ -645,7 +668,7 @@ const logins = (stage: 'preview' | 'apply'): Obj[] => [
   },
   {
     if: "inputs.provider == 'azure'",
-    uses: 'azure/login@v2',
+    uses: action('azure/login'),
     with: {
       'client-id': expression('vars.FORGE_' + stage.toUpperCase() + '_CLIENT_ID'),
       'tenant-id': expression('vars.AZURE_TENANT_ID'),
@@ -780,7 +803,7 @@ const verifyDeliveryDefinition = async (root: string, pinned: string | undefined
     if (blob.exitCode || blob.truncated || blob.timedOut) throw new Error('Cannot read pinned delivery workflow from GitHub.');
     text = blob.stdout;
   }
-  if (canonicalizeJcs(parseYaml(text)) !== canonicalizeJcs(parseYaml(renderCloudDeliveryWorkflow())))
+  if (canonicalDelivery(parseYaml(text)) !== canonicalDelivery(parseYaml(renderCloudDeliveryWorkflow())))
     throw new Error('The pinned workflow does not implement the receipt-verifying delivery definition.');
 };
 
