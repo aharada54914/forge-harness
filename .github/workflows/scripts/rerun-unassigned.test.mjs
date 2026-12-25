@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { parseYaml } from '../../../src/packs/yaml.ts';
 import { rerunUnassigned } from './rerun-unassigned.mjs';
 
 const NOW = Date.parse('2026-12-25T09:00:00Z');
@@ -60,4 +62,9 @@ test('only the newest run of each branch is rerun', async () => {
 test('a run on a later page is rerun', async () => {
   const busy = Array.from({ length: 100 }, (_, i) => run({ id: i + 2, run_number: i + 2, head_branch: 'busy', conclusion: 'success' }));
   assert.deepEqual(await reruns([...busy, run()], { 1: [unassigned] }), [1]);
+});
+
+test('the end of a CI run starts the check, by the name that ci.yml has', () => {
+  const [rerun, ci] = ['rerun-unassigned.yml', 'ci.yml'].map(file => parseYaml(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')));
+  assert.deepEqual(rerun.on.workflow_run, { workflows: [ci.name], types: ['completed'] });
 });

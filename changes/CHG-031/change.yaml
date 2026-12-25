@@ -1,0 +1,24 @@
+title: The end of a CI run starts the check for jobs that never got a runner
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-031/exit-predicate.json
+    baseline_sha256: b0c202881fc3e0c31a99c6583bdd10d0ea1ed627fa1151c1db39bffdefe39b68
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+defect_layer: code-defect
+diagnosis_ref: "git:a5c05113c16420e867900a74a1cb5cd649e915ab"
+schema: forge-change-request/v1
+change_id: CHG-031
+execution_mode: overdrive
+change_kind: bugfix
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-031/decisions.tsv
