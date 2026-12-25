@@ -10,7 +10,10 @@ import { withChangeLock } from './epoch-store.ts';
 
 // These are POSIX ERE fragments, shared with Seatbelt. Anchoring at the project
 // root distinguishes generated control-plane paths from ordinary nested names.
+// Vite and Vitest rewrite their caches on every run. Like the other paths here, a check cannot read them.
+const testCache = 'node_modules/[.](vite|vitest-cache)';
 const excludedPaths = [
+  '(.*/)?' + testCache,
   '(.*/)?([.]git|[.]DS_Store|[.]env[^/]*)',
   '[.]forge/(run|cache|bin|staged-plugins|evidence)',
   'changes/CHG-[0-9]+/([.]epochs|state[.]lock|evidence|reviews|state[.]json|decisions[.]tsv|trail-audit(-input)?[.]json|transcript[.]jsonl)',
@@ -18,6 +21,7 @@ const excludedPaths = [
 const scopePattern = '(' + excludedPaths + ')(/|$)';
 const excluded = new RegExp('^' + scopePattern, process.platform === 'win32' ? 'i' : '');
 export const toPosix = (p: string): string => p.split(path.sep).join('/');
+const testCachePath = new RegExp('(^|/)' + testCache + '$');
 export const excludedWorktreeInput = (rel: string) => excluded.test(toPosix(rel));
 
 export function seatbeltInputMask(root: string): string {
@@ -65,7 +69,7 @@ export function inputSymlinkTarget(root: string, rel: string): string {
   return target;
 }
 
-type Rows = {entries: string[]; targets: Set<string>};
+type Rows = {entries: string[]; targets: Set<string>; testCache?: boolean};
 const rows = (): Rows => ({entries: [], targets: new Set()});
 
 // Include the observable contents of each linked target even when a dependency
@@ -102,7 +106,10 @@ function unchangedInputs(inputs: ObservedInputs) {
 function scanTree(root: string, dir: string, prefix: string, work?: Rows, deps?: Rows, insideModules = false, observed?: ObservedInputs) {
   for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
     const rel = path.posix.join(prefix, entry.name);
-    if (excludedWorktreeInput(rel)) continue;
+    if (excludedWorktreeInput(rel)) {
+      if (deps && testCachePath.test(rel)) deps.testCache = true;
+      continue;
+    }
     const file = path.join(dir, entry.name);
     const modules = insideModules || entry.name === 'node_modules';
     const workRows = modules ? undefined : work;
@@ -169,7 +176,9 @@ export async function withVerificationMetadata<T>(cwd: string, dir: string, fn: 
 // Keep only the current project and installation. Recheck every file and directory
 // synchronously, including directory membership and the resolution of symbolic links.
 /** contentDigest omits the commit and the index, so it is equal before and after a commit of the same files. */
-type Fingerprint = {head:string; digest:string; contentDigest:string; dependencyDigest:string | undefined};
+type Fingerprint = {head:string; digest:string; contentDigest:string; dependencyDigest:string | undefined;
+  /** The project holds a test cache that is not part of any digest. */
+  testCache:boolean};
 const snapshots = new Map<string,{index:string; result:Fingerprint; inputs:ObservedInputs}>();
 
 // Compared with staging an empty blob, intent-to-add has the same ls-files entry
@@ -225,7 +234,7 @@ export function worktreeFingerprint(cwd: string, includeDependencies = false) {
     scanTree(root, root, '', work, deps, false, observed);
     if (headSha === head() && index === indexHash() && (!observed || unchangedInputs(observed))) {
       const result = {head:headSha, digest:sha256Hex([headSha,index,...work.entries.sort()].join('\n')), contentDigest:hashRows(work),
-        dependencyDigest:deps && hashRows(deps)};
+        dependencyDigest:deps && hashRows(deps), testCache:deps?.testCache === true};
       if (observed && [...observed.values()].every(({stat}) => stat.ctimeNs < cutoff)) {
         if (!snapshots.has(root) && snapshots.size >= 2) snapshots.delete(snapshots.keys().next().value!);
         snapshots.set(root,{index,result,inputs:observed});

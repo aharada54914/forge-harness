@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Complete a change whose test runner keeps a cache in node_modules",
+    "check_commands": [
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}
