@@ -43,8 +43,8 @@ interface GuardContext {
   env: NodeJS.ProcessEnv;
   /** Shared by every statement and nested script of one tool call, in any order. Both together are refused. */
   seen: { onceRefused: boolean; expandedOption: boolean };
-  /** Another statement of the same command runs before this one. */
-  later?: boolean;
+  /** Another statement of the same command can create a file before the shell expands a glob of this one. */
+  crowded?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -572,6 +572,9 @@ function isReadOnlyStatement(head: string, rest: string[], statement: string): b
   return true;
 }
 
+/** Programs without an option that writes a file or runs a program. */
+const NEVER_WRITES: ReadonlySet<string> = new Set(['head', 'tail', 'wc', 'cat', 'grep', 'cut', 'tr', 'echo', 'printf', 'true', 'false', 'pwd', 'ls']);
+
 /** Files the shell opens for writing. The null device discards what it receives. */
 function writtenFiles(statement: ShellStatement, ctx: GuardContext): Array<{ word: ShellWord; append: boolean }> {
   return statement.redirects
@@ -786,7 +789,7 @@ function inspectable(head: string, args: string[], words: ShellWord[]): boolean 
   }
   if (head === 'forge' || head === 'forge-fast' || head === 'forge-hook' || DEV_HEADS.has(head)) return true;
   if (head === 'find') return !args.some(w => /^-(?:exec|ok|fprint|fprintf|fls|delete)/i.test(w));
-  if (head === 'rg') return !args.some(w => /^--(?:pre|hostname-bin|search-zip)/.test(w)) && !args.some(w => /^-[abcFHhIiLlNnoPpqSsUuVvwx0]*z/.test(w));
+  if (head === 'rg') return !args.some(w => /^--(?:pre|hostname-bin|search-zip)/.test(w)) && !args.some(w => /^-[^-egtTABCmdfjMrE]*z/.test(w));
   // -o names an output file, and -R writes one in each folder.
   if (head === 'tree') return !args.some(w => /^-[A-Za-z]*[oR]/.test(w));
   if (['awk', 'sed', 'yq', 'jq', 'less', 'more', 'ag'].includes(head)) return false;
@@ -871,7 +874,7 @@ function checkStatement(statement: ShellStatement, ctx: GuardContext, depth: num
   if (OPTION_EFFECT_HEADS.has(head)) {
     if (statement.words.some(w => w.dynamic)) ctx.seen.expandedOption = true;
     const unclear = expandedOption(statement.words.slice(statement.words.length - rest.length - 1), head,
-      { shell: ctx.shell, cwd: ctx.toolCwd ?? ctx.cwd, first: !ctx.later });
+      { shell: ctx.shell, cwd: ctx.toolCwd ?? ctx.cwd, alone: !ctx.crowded });
     if (unclear) return {
       code: 'EXPANDED_OPTION', detail: `the shell can turn ${unclear.raw} into an option of ${head} that deletes, writes or runs a program`,
       remediation: head === 'find' ? 'Write the value itself, or put a slash after a quoted folder, such as "$DIR/".'
@@ -1092,8 +1095,10 @@ function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation 
     if (scope !== ctx && ctx.shell !== 'cmd' && statements.some(s => s.next === '&')) throw new Error('Unsupported background job');
     let conditional = true; // `&&` and `|` keep a statement from running when the change failed
     for (const statement of statements) {
+      // The statements of a pipe or a background job run at the same time, so the order does not matter.
+      const crowded = statements.some(other => other !== statement && !(NEVER_WRITES.has(other.words[0]?.text) && !writtenFiles(other, ctx).length));
       for (const directory of conditional ? [scope] : [scope, ...earlier]) {
-        const v = checkStatement(statement, statement === statements[0] ? directory : { ...directory, later: true }, depth);
+        const v = checkStatement(statement, crowded ? { ...directory, crowded } : directory, depth);
         if (v) return v;
       }
       conditional &&= statement.next === '&&' || statement.next === '|';
