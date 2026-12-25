@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Run the Windows suite with the link rights of a standard user",
+    "check_commands": [
+      "npm test"
+    ]
+  },
+  "playbook": "auto"
+}
