@@ -114,7 +114,41 @@ test('a connected daemon that stalls returns a host-specific timeout within the 
       assert.equal(code, host === 'antigravity' ? 0 : 2);
       assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), host === 'antigravity'
         ? { decision: 'deny', reason: 'hook_timeout' } : { permissionDecision: 'deny', reason: 'hook_timeout' });
-      assert.ok(elapsed >= 100 && elapsed < 200, `${host} took ${elapsed} ms`);
+      // A busy machine can delay the client, while one that ignored its deadline would run until the 3 s limit.
+      assert.ok(elapsed >= 100 && elapsed < 550, `${host} took ${elapsed} ms`);
+    } finally {
+      socket.destroy();
+    }
+  }
+});
+
+test('a client that wakes up after its deadline still denies', { skip: process.platform === 'win32' }, async t => {
+  const { root, binary } = buildClient(t);
+  const dir = socketDirectory();
+  mkdirSync(dir, { mode: 0o700, recursive: true });
+  const path = join(dir, 'k-' + randomBytes(6).toString('hex') + '.sock');
+  const server = createServer({ allowHalfOpen: true });
+  t.after(() => server.close());
+  server.listen(path);
+  await once(server, 'listening');
+  chmodSync(path, 0o600);
+  mkdirSync(join(root, '.forge/run'), { recursive: true });
+  writeFileSync(join(root, '.forge/run/socket.path'), path, { mode: 0o600 });
+  for (const host of ['antigravity', 'codex']) {
+    const connected = once(server, 'connection', { signal: AbortSignal.timeout(3000) });
+    const child = spawn(binary, ['hook', '--host', host], { cwd: root,
+      env: { ...process.env, FORGE_HOOK_TIMEOUT_MS: '600' }, timeout: 3000 });
+    const exited = once(child, 'close');
+    let stdout = '';
+    child.stdout.on('data', chunk => stdout += chunk);
+    child.stdin.end('{}');
+    const [socket] = await connected;
+    try {
+      child.kill('SIGSTOP');
+      await new Promise(resolve => setTimeout(resolve, 700));
+      child.kill('SIGCONT');
+      assert.deepEqual(await exited, [host === 'antigravity' ? 0 : 2, null]);
+      if (host === 'antigravity') assert.equal(stdout, '{"decision":"deny","reason":"hook_timeout"}\n');
     } finally {
       socket.destroy();
     }

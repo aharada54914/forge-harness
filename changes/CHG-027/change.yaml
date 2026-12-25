@@ -1,0 +1,25 @@
+title: The optional native hook client denies on every host when it runs late
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-027/exit-predicate.json
+    baseline_sha256: "8242d6eb1143439a8b97605bd34f8148962187d13d04e038ff5c0bb51b07d8e9"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+defect_layer: code-defect
+diagnosis_ref: "git:8c1f732d643fff84cef4c026e50f3bd611409b4d"
+schema: forge-change-request/v1
+change_id: CHG-027
+execution_mode: overdrive
+change_kind: bugfix
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-027/decisions.tsv
