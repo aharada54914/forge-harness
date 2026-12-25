@@ -3,13 +3,13 @@
 - **文書ID**: `FORGE-CONCEPT-001`
 - **ステータス**: v6.0（2026年12月・先行事例 3 系統〔参照源 S1〜S5 — §2.0〕の批判的統合＋全26文書横断再監査済み・実装着工ベースライン）
 - **一行定義**: **可逆な作業は人間を一度も待たずに自走し、検証は「実行で証明された証拠」だけを信じ、物理的に不可逆な一方通行ドアでのみ止まる** 決定論カーネル駆動の自律検証ファクトリー。
-- **対象スコープ**: DDD → UI 設計 → SQL → Azure（`microsoft/azure-skills` + `@azure/mcp --read-only`）/ AWS（`aws/agent-toolkit-for-aws` + `aws:ViaAWSMCPService` / `aws:CalledViaAWSMCP` + Read-Only IAM）→ ソフトウェアの **構築（Day 1）＋ 継続進化・仕様改訂・バグ修正（Day 2+）** ＋ 多層独立評価 ＋ Run-Proven 敵対的検証 ＋ DADS 進捗ダッシュボード ＋ 自己改善メタハーネス
+- **対象スコープ**: DDD → UI 設計 → SQL → Azure（Bicep）/ AWS（CDK）→ ソフトウェアの **構築（Day 1）＋ 継続進化・仕様改訂・バグ修正（Day 2+）** ＋ 多層独立評価 ＋ Run-Proven 敵対的検証 ＋ DADS 進捗ダッシュボード ＋ 自己改善メタハーネス
 - **実行モード**: `execution_mode: "overdrive"`（既定・自律完走）／ `"governed"`（オプトイン・人間承認ゲート）
 - **想定ランタイム**: Node.js `>= 24.22.3`（Krypton Maintenance LTS）／推奨 `>= 26.13.1`（Lithium Active LTS・`CVE-2026-58043` / `106071` / `106073` / `123829` パッチ済み）＋ TypeScript 7.0 GA（Go ネイティブコンパイラ `tsc`・`erasableSyntaxOnly`・ローカル OS/Arch/Node 版別 Compile Cache）
 - **対応 OS ＆ シェル**: macOS（Apple Silicon & Intel）・Linux（x64 & ARM64）・**Windows 10/11 ネイティブ（Windows PowerShell 5.1 `powershell.exe` ＆ PowerShell 7+ `pwsh.exe` 両対応 ＋ WSL2）**
 - **想定フロンティアモデル特性（2026年12月）**: Claude Opus 5.5 / Fable 5.2（1M コンテキスト・128K 出力・常時 Adaptive Thinking・`$0.20/MTok` プロンプトキャッシュ）、OpenAI Codex（GPT-6.2 Astra / Sol 1M コンテキスト）、Google Gemini フロンティアモデル — **実装者と監査者は異系統モデルに分ける**
 - **対応ホスト**: Claude Code / OpenAI Codex / Google Antigravity (`agy`) / GitHub Copilot（1 正本から 4 ホスト自動生成）。`.agents/skills/` と Agent Plugins 1.0 により Cursor 等の Agent Skills 互換ホストとも相互運用
-- **対象クラウド IaC**: Azure（Bicep + AVM ＋ Azure Skills/MCP）/ AWS（AWS CDK TS ＋ `aws/agent-toolkit-for-aws`）
+- **対象クラウド IaC**: Azure（Bicep + AVM）/ AWS（AWS CDK TS）。ベンダー公式プラグイン・MCP は任意で、依存しない
 
 ---
 
@@ -231,7 +231,7 @@ flowchart TD
     subgraph P1["Plane 1: Intent & Context Plane (推論・対話・無権限)"]
         MAP["AGENTS.md (100行以内・唯一の地図 / AI 長文追記禁止)"]
         SKILLS["Agent Skills (最小5スキル・各80行以内 / forge ablate で剪定)"]
-        MCP["Lazy Read-Only MCP (Azure / AWS 公式カタログ参照のみ)"]
+        MCP["任意の Read-Only MCP (Azure / AWS・依存なし)"]
     end
 
     subgraph P2["Plane 2: Deterministic Kernel & Autonomous Verification Factory (ローカル決定論・隔離実行・人間停止ゼロ)"]

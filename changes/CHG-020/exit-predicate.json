@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Generated cloud workflows and skills do not depend on vendor plugins or moving action tags",
+    "check_commands": [
+      "node --test"
+    ]
+  },
+  "playbook": "auto"
+}

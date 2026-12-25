@@ -77,14 +77,14 @@ flowchart LR
 2. **Tier B（トリガー時ロード）**: 各 `skills/<name>/SKILL.md` は **80 行以内**（フロントマターはポータブル標準キー `name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools` に準拠）。思考手順と呼び出す `forge` CLI コマンドのみを書く。
 3. **Tier C（オンデマンド参照）**: `skills/<name>/references/*.md`（PostgreSQL / T-SQL / MySQL 差分、Azure AVM、AWS CDK `cdk-nag` 例外等）は該当技術使用時のみ読み込む。
 
-### 最小 5 スキル構成（UI 設計・DADS ダッシュボード・公式クラウドツールキットを統合）
+### 最小 5 スキル構成（UI 設計・DADS ダッシュボードを統合）
 | スキル名 | パック | 役割 |
 |---|---|---|
 | `forge-workflow` | `forge-core` | Day 1 計画・UI 設計統合・実装・評価・出荷、Day 2+ の変更（`forge change`）・診断・Hotfix・精算・振り返り、**`forge overdrive` 自走ルーター・`forge compare`・`forge prove-findings`・`forge measure`・`forge trail-audit`**、および **DADS 準拠 Jira 風進捗ダッシュボード（`forge status --dashboard`）** の単一入口 |
 | `forge-domain` | `pack-ddd` | 戦略的 DDD 3 ティア・適応型モデリング・Domain Review・Concept Test・`forge domain lock --overdrive` による `Verified-Locked` 自律ロック・`forge domain model-check` による TLA+ / Lean 4 可視化 |
 | `forge-sql` | `pack-sql` | SQL 契約・物理設計・隔離コンテナ（Testcontainers `--internal`）実機検証・Planted-Mutation による SQL 検証感度証明・Expand-Contract・Data Patch・運用引き継ぎ |
-| `forge-cloud-azure` | `pack-cloud` | **Azure Skills / `@azure/mcp --read-only` 共存**＋Bicep/AVM ローカル検証＋CI OIDC 連携 |
-| `forge-cloud-aws` | `pack-cloud` | **`aws/agent-toolkit-for-aws` / AWS Read-Only MCP 共存**＋AWS CDK ローカル検証＋CI OIDC 連携 |
+| `forge-cloud-azure` | `pack-cloud` | Bicep/AVM ローカル検証＋CI OIDC 連携 |
+| `forge-cloud-aws` | `pack-cloud` | AWS CDK ローカル検証＋CI OIDC 連携 |
 
 - **スキル数は 5 で固定（v6.0 — `MUST`）**: `forge overdrive` / `compare` / `prove-findings` / `measure` / `ablate` / `domain model-check` / `trail-audit` は既存 5 スキルの `forge` CLI 呼出として収容し、新規スキルを増やさない（数十のスキル・プレイブック散文に依存する設計を採らない）。新スキルの追加は [08](./08-meta-harness-and-self-improvement.md) の `tier-3-project-skill` 手続き（人間 PR＋`forge ablate` スコアカード）でのみ行う。
 
@@ -112,10 +112,10 @@ flowchart LR
 
 ---
 
-## 3. MCP 登録ポリシー（Lazy Load & Read-Only 限定）
+## 3. MCP 登録ポリシー（既定は登録なし）
 
 - **ローカル検証・ファイル操作・状態管理**: MCP を作らず単一 `forge` CLI で直接実行する（トークン消費ゼロ・バンドル保守ゼロ）。
-- **クラウド公式カタログ＆実環境照合**: **Azure Read-Only MCP**（`@azure/mcp --read-only`）および **AWS Read-Only MCP**（Managed `mcp-proxy-for-aws-cli --read-only` または OSS `READ_OPERATIONS_ONLY=true` / `--readonly`）のみ `access: "read-only"`, `loadMode: "lazy"` で正本宣言し、`forge manifest sync` 時は各ホストの有効な MCP スキーマ（`.mcp.json` / `config.toml` / `.agents/mcp_config.json`；旧 `.vscode/mcp.json` は非推奨のため不使用）へ変換出力する。書込可能クラウド MCP や本番 DB MCP の登録は `forge doctor` が `BLOCKED` 検知する（`MUST`）。
+- **クラウド公式 MCP**: 正本の `mcpServers` は空とし、ベンダーの MCP サーバーを登録も前提にもしない（`MUST`、[04](./04-pack-cloud.md) §1）。利用者が自分の環境へ任意で追加する場合は Read-Only に限る。PreToolUse Hook は、読取専用と認識できないツール名を拒否する。
 - **自走時も同一**: `Overdrive Mode` の無人実行（`/loop`・`claude -p`・`codex exec`・Cloud Coding Agent・`schedule`）でも MCP 登録内容は変わらず、Read-Only 以外のクラウド／DB MCP を一時追加する経路を持たない。
 
 ---

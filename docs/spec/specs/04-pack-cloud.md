@@ -1,28 +1,32 @@
-# 04. `pack-cloud` Azure / AWS クラウド基盤＆公式ツールキット共存 技術仕様書 (v6.0)
+# 04. `pack-cloud` Azure / AWS クラウド基盤 技術仕様書（ベンダー公式プラグイン非依存） (v6.0)
 
 - **文書ID**: `FORGE-SPEC-04`
-- **担当スキル**: `forge-cloud-azure`（Azure Skills / `@azure/mcp --read-only` + Bicep/AVM + CI OIDC）, `forge-cloud-aws`（`aws/agent-toolkit-for-aws` 2 モード MCP + CDK + `execute-change-set` CI OIDC）
+- **担当スキル**: `forge-cloud-azure`（Bicep/AVM + CI OIDC）, `forge-cloud-aws`（CDK + `execute-change-set` CI OIDC）
 - **関連スキーマ**: [cloud-intent.schema.json](../schemas/cloud-intent.schema.json), [cloud-receipt.schema.json](../schemas/cloud-receipt.schema.json), [diagnostic-result.schema.json](../schemas/diagnostic-result.schema.json)
 - **依存**: [01-core-kernel.md](./01-core-kernel.md), [02-pack-ddd.md](./02-pack-ddd.md), [03-pack-sql.md](./03-pack-sql.md), [05-security-and-governance.md](./05-security-and-governance.md), [07-verification-and-acceptance.md](./07-verification-and-acceptance.md), [03-vendor-cloud-toolkit-and-ui-dashboard-design.md](../design/03-vendor-cloud-toolkit-and-ui-dashboard-design.md)
 
 ---
 
-## 1. 責務と設計原則：「ベンダー公式ツールキット（脳と目）× Forge ガバナンス（背骨）」
+## 1. 責務と設計原則：ベンダー公式プラグインに依存しない Forge ガバナンス
 
 Microsoft（**Azure Skills `microsoft/azure-skills` ＋ Azure MCP Server `@azure/mcp` ＋ Foundry MCP**）および AWS（**Agent Toolkit for AWS `aws/agent-toolkit-for-aws` ＋ Managed AWS MCP Server ＋ `awslabs/mcp`**）は、膨大な最新クラウドサービス知識・クォータ／コスト照合・診断・IaC 執筆ガイドを公式提供している。
 
-Forge Harness がクラウドサービス知識を自前再実装すると必ずベンダー公式に周回遅れとなる。一方で、ベンダー公式ツールキット単体には **仕様レビュー・人間承認ゲート・独立検証・証跡束縛・未承認 Apply 防止** が存在しない。
+ただし、公式プラグインと MCP サーバーのスキル名・ツール名・引数は頻繁に変わる。Forge の手順がこれらを前提にすると、ベンダー側の更新だけで動作や判断が変わる。また、ベンダー公式ツールキット単体には **仕様レビュー・人間承認ゲート・独立検証・証跡束縛・未承認 Apply 防止** が存在しない。
 
 したがって `pack-cloud` は以下の **役割分担と制御境界** を標準採用する（`MUST`）：
 
-1. **公式ツールキットを最大限に使いこなす（Discovery / Architecture / IaC Authoring / Diagnostics）**:
-   - **Azure**: `microsoft/azure-skills`（`azure-prepare`, `azure-validate`, `azure-cost`, `azure-quotas`, `azure-compliance`, `azure-diagnostics` 等）＋ `Azure MCP Server`（40+ サービス・200+ ツール）＋ `Foundry MCP`
-   - **AWS**: `aws/agent-toolkit-for-aws`（`aws___retrieve_skill` によるオンデマンド公式スキル＋ Managed AWS MCP Server ドキュメント検索）および必要に応じたローカル OSS `awslabs/mcp` Read-Only 照合
-2. **MCP 書込境界の 3 重物理防御（Managed vs Local OSS 厳格区別 — `MUST`）**:
+1. **公式プラグイン・MCP に依存しない（`MUST`）**:
+   - `pack-cloud` の全手順は、公式プラグインと MCP サーバーが 1 つもない環境で完了できなければならない。調査は、同梱の `references/verification.md`、公式ドキュメント、プロジェクトの `bicep` / `cdk` の出力の順に行う。実環境との差分は CI Job 2（`preview`）の結果で読む。
+   - 公式プラグインや MCP の回答はヒントとして扱い、ゲートの証拠やレシートの根拠にしてはならない（`MUST NOT`）。`forge-manifest.json` の `mcpServers` にも登録しない。
+   - 生成する CI が使う GitHub Actions は `src/packs/action-pins.json` のコミット SHA だけを参照し、`@v4` のような動くタグを使わない（`MUST`）。版を上げるときは、公開済みの受け渡しワークフローを拒否しないよう、直前の SHA を `accepted` に残す。
+   - 利用者が任意で導入する場合の参考（製品名とツール名は変わり得る）:
+     - **Azure**: `microsoft/azure-skills`（`azure-prepare`, `azure-validate`, `azure-cost`, `azure-quotas`, `azure-compliance`, `azure-diagnostics` 等）＋ `Azure MCP Server`（40+ サービス・200+ ツール）＋ `Foundry MCP`
+     - **AWS**: `aws/agent-toolkit-for-aws`（`aws___retrieve_skill` によるオンデマンド公式スキル＋ Managed AWS MCP Server ドキュメント検索）および必要に応じたローカル OSS `awslabs/mcp` Read-Only 照合
+2. **任意で MCP を使う場合の書込境界（3 重物理防御・Managed vs Local OSS 厳格区別 — 使う場合は `MUST`）**:
    - ホストやセッション形態によっては PreToolUse Hook だけでは MCP 通信を捕捉できないケース（マルチリポジトリ Cloud セッション等）があるほか、AWS の **`aws:ViaAWSMCPService` / `aws:CalledViaAWSMCP` 条件キーは AWS ホスト型 Managed MCP Server（FAS 経由）でのみ付与され、ローカル OSS `awslabs/aws-api-mcp-server` には付与されない**。
    - したがって、[design/03](../design/03-vendor-cloud-toolkit-and-ui-dashboard-design.md) §1.1 に従い **①クラウド側 Read-Only IAM/RBAC（Azure `Reader`＋隔離 `AZURE_CONFIG_DIR`、AWS `AWS_PROFILE=forge-ro` `ReadOnlyAccess`＋Managed 用 `aws:ViaAWSMCPService: "true"` 書込明示 Deny）**・**②起動フラグ（`@azure/mcp --read-only`＋Elicitation 維持、`mcp-proxy-for-aws-cli --read-only`、`aws-api-mcp-server` `READ_OPERATIONS_ONLY=true`、`cfn-mcp-server --readonly`）＆4 ホスト正規化 Hook Allowlist（Managed の任意 Python 実行 `aws___run_script` 遮断含む）**・**③`forge doctor --cloud` 実効権限検証** の 3 重防御を強制する。
 3. **18 項目手動 JSON の撤廃（ユニット単位 `infra/**/cloud-intent.yaml`）**: 人間・エージェントはユニットごとの **`infra/**/cloud-intent.yaml`**（単一ユニット時は `infra/cloud-intent.yaml`、複数時は `infra/<provider>/<unit>/cloud-intent.yaml`；`schema` ヘッダ＋必須 5 項目：`provider`, `unit_id`, `environment`, `iac_owner`, `stack_path`）のみを宣言し、`source_revision`, `input_artifacts` SHA-256, `dependency_lock_sha256`, `predecessor_receipt_sha256s` は `forge cloud plan` が [cloud-receipt.schema.json](../schemas/cloud-receipt.schema.json) へ決定論的に自動計算する。
-4. **ローカル無権限 × CI OIDC 実行**: ローカルでは公式ツールキットによる調査・設計・IaC 生成＋`forge cloud validate`（Synth + Lint + Policy）までを実行し、`preview`（`what-if` / `create-change-set`）・`apply`・`observe` は **CI（GitHub Actions ジョブ分離 OIDC — Job 1a `synth` / Job 1b `attest` / Job 2 `preview` / Job 3 `apply` ＋ Environment Protection 人間承認）限定** とする（`MUST`）。
+4. **ローカル無権限 × CI OIDC 実行**: ローカルでは調査・設計・IaC 生成＋`forge cloud validate`（Synth + Lint + Policy）までを実行し、`preview`（`what-if` / `create-change-set`）・`apply`・`observe` は **CI（GitHub Actions ジョブ分離 OIDC — Job 1a `synth` / Job 1b `attest` / Job 2 `preview` / Job 3 `apply` ＋ Environment Protection 人間承認）限定** とする（`MUST`）。
 5. **SQL との厳格分離**: Cloud `apply` に DB マイグレーションを混在させず、Cloud `apply` の成功を DB 移行成功と読み替えてはならない（`MUST NOT`）。
 6. **`Overdrive Mode` Cloud 境界**: `execution_mode: "overdrive"`（既定）では Discovery から CI Job 2（`preview`）までを人間停止ゼロで自走し、物理的に不可逆な Job 3（`apply`）の一方通行ドアでのみ停止する（§1.1）。
 
@@ -30,7 +34,7 @@ Forge Harness がクラウドサービス知識を自前再実装すると必ず
 
 ```mermaid
 flowchart TD
-    D["1. Discovery (Azure Skills / @azure/mcp --read-only, Agent Toolkit for AWS Read-Only MCP)"]
+    D["1. Discovery (同梱 references・公式ドキュメント・bicep / cdk の出力)"]
     A["2. Bicep / CDK Authoring"]
     P["3. forge cloud plan (cloud-receipt 自動導出)"]
     V["4. forge cloud validate (Synth + PSRule/cdk-nag + OPA)"]
@@ -264,8 +268,8 @@ export interface CloudAdapter {
 
 ## 4. プロバイダ別アダプタ仕様
 
-### 4.1 Azure アダプタ（`provider: "azure"`, `iac_owner: "bicep"` ＋ `microsoft/azure-skills` & `@azure/mcp`）
-- **公式ツールキット連携（Discovery / Authoring / Diagnostics）**:
+### 4.1 Azure アダプタ（`provider: "azure"`, `iac_owner: "bicep"`）
+- **公式ツールキット連携（任意・なくても以下のゲートはすべて完了する）**:
   - 設計・IaC 生成フェーズで **`microsoft/azure-skills`**（`azure-prepare`, `azure-validate`, `azure-cost`, `azure-quotas`, `azure-compliance`, `azure-kubernetes` 等）と **Azure MCP Server**（`@azure/mcp server start --read-only`、Entra ID `Reader` / `Cost Management Reader`）・**Foundry MCP** を活用し、既存リソース・クォータ・料金・最新 **Azure Verified Modules (AVM)** 仕様を正確にグラウンディングする。
   - ローカルでの `azure-deploy` や PowerShell `New-Az*Deployment` 等の書込操作は、**Entra ID Read-Only RBAC（第 1 防壁）＋ PreToolUse Hook（第 2 防壁）** で物理遮断する。
 - **ローカル決定論ゲート（無権限）**:
@@ -276,11 +280,11 @@ export interface CloudAdapter {
 - **CI OIDC 実行（Privileged Delivery Plane）**:
   - `preview`: `az deployment group|sub|mg what-if --result-format FullResourcePayloads --validation-level ProviderNoRbac`（Azure CLI `>= 2.76.0` 必須 — `--validation-level ProviderNoRbac` は `2.76.0` で導入。`pack-cloud` の Azure 有効時は `forge doctor` が `az --version >= 2.76.0` を検査し未満なら `FAIL`。秘密スクラブ後に PR コメント投稿、ビルド済み JSON テンプレートハッシュを `provider_change_ref` に記録）。`<env>-preview` の **Prepare-Only** ID は `Reader` ＋ `Microsoft.Resources/deployments/whatIf/action` のみを持つカスタムロールとし、`Microsoft.Resources/deployments/write` を付与しない（`ProviderNoRbac` により書込 RBAC 検査を省いた What-If 検証を Prepare-Only 権限で実行できる）。
   - `apply`: 人間承認後に固定バージョンロック済み `az` で、`preview` 署名検証済みと同一ハッシュのビルド済みテンプレートのみを `create` 実行
-  - `observe`: デプロイ後や `UNKNOWN` 障害時は `azure-diagnostics` / Azure MCP（Read-Only）を併用してデプロイ操作履歴と実稼働状態を観測
+  - `observe`: デプロイ後や `UNKNOWN` 障害時はデプロイ操作履歴と実稼働状態を観測
 - **明示的非対応（初期スコープ外・衝突時は `BLOCKED`）**: `azd` 暗黙デプロイ、混在 Terraform、手動リソースインポート。
 
-### 4.2 AWS アダプタ（`provider: "aws"`, `iac_owner: "cdk"` ＋ `aws/agent-toolkit-for-aws`）
-- **公式ツールキット連携（Discovery / Authoring / Diagnostics）**:
+### 4.2 AWS アダプタ（`provider: "aws"`, `iac_owner: "cdk"`）
+- **公式ツールキット連携（任意・なくても以下のゲートはすべて完了する）**:
   - 設計・IaC 生成フェーズで **`aws/agent-toolkit-for-aws`** のオンデマンドスキル（`aws___retrieve_skill`: `aws-cdk`, `aws-serverless`, `aws-iam`, `amazon-bedrock` 等）と **Managed AWS MCP Server**（`mcp-proxy-for-aws-cli --read-only`）またはローカル OSS Read-Only MCP（`AWS_PROFILE=forge-ro`）を活用し、最新 L2/L3 CDK Construct・VPC/IAM 境界をグラウンディングする。
   - ローカルでの `aws___run_script`・書込 `call_aws`・AWS CLI / AWS Tools for PowerShell 直接プロビジョニングは、**Read-Only IAM（`aws:ViaAWSMCPService` Deny 含む第 1 防壁）＋ PreToolUse Hook（第 2 防壁）** で物理遮断する。
 - **ローカル決定論ゲート（無権限・`SAFE_TOOL_ENV_ALLOWLIST` 適用）**:

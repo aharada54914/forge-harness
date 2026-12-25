@@ -1,6 +1,6 @@
 ---
 name: forge-cloud-azure
-description: Azure infrastructure via Bicep/AVM with Forge governance — Azure Skills and the read-only Azure MCP for discovery, local forge cloud plan/validate producing schema-valid cloud receipts, OIDC trust-policy linting, and the 4-job CI workflow (synth, attest, preview, apply) where only the protected apply job can change the cloud.
+description: Azure infrastructure via Bicep/AVM with Forge governance — discovery from the bundled reference and official documentation, local forge cloud plan/validate producing schema-valid cloud receipts, OIDC trust-policy linting, and the 4-job CI workflow (synth, attest, preview, apply) where only the protected apply job can change the cloud.
 license: Apache-2.0
 compatibility: Node.js >= 24.22.3; Azure CLI >= 2.76.0 in CI (what-if --validation-level ProviderNoRbac); bicep CLI for local validate
 metadata:
@@ -10,9 +10,11 @@ metadata:
 
 # forge-cloud-azure
 
-Vendor toolkits are the brain and eyes; Forge is the spine. Discovery may use the official
-Azure Skills and `@azure/mcp server start --read-only` (Reader role, isolated
-`AZURE_CONFIG_DIR`). Local deployment commands are always denied.
+Find the facts in this order: `references/verification.md`, the official documentation that it links, then
+the output of the installed `bicep`. For live state, read the what-if from the preview job.
+Vendor plugins and MCP servers are optional. No step needs one, and its answer is a hint, never evidence.
+The guard refuses MCP tool names that it does not recognize as read-only. Continue without the tool.
+Local deployment commands are always denied.
 Open `references/verification.md` before you choose tests for a Bicep change, use a snapshot or judge a what-if result.
 
 ## Declare intent

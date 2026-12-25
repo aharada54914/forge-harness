@@ -51,9 +51,5 @@
     "failClosed": true,
     "maxLatencyMs": 200
   },
-  "mcpServers": [
-    { "name": "azure-readonly", "access": "read-only", "loadMode": "lazy", "pack": "pack-cloud", "mode": "local-stdio", "readOnlyFlag": "--read-only" },
-    { "name": "aws-managed-readonly", "access": "read-only", "loadMode": "lazy", "pack": "pack-cloud", "mode": "managed-proxy", "readOnlyFlag": "--read-only" },
-    { "name": "aws-api-readonly", "access": "read-only", "loadMode": "lazy", "pack": "pack-cloud", "mode": "local-stdio", "readOnlyFlag": "READ_OPERATIONS_ONLY=true" }
-  ]
+  "mcpServers": []
 }
