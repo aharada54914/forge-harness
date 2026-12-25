@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { computeDomainContentSha256, lockDomain, renderStatechart, validateDomain } from '../../src/packs/ddd.ts';
 import { planAndValidateCloud, renderCloudDeliveryWorkflow, renderCloudWorkflow } from '../../src/packs/cloud.ts';
+import { evaluatePreToolHook } from '../../src/security/hook-guard.ts';
 import { validateSqlContract } from '../../src/packs/sql.ts';
 import { parseYaml } from '../../src/packs/yaml.ts';
 import { canonicalizeJcs, jcsSha256 } from '../../src/pure/jcs.ts';
@@ -139,4 +142,53 @@ test('cloud trust rejects the attest environment for provider credentials', asyn
   };
   assert.equal((await rules('apply')).length,0);
   assert.equal((await rules('attest')).length,1);
+});
+const actionRefs = (text: string) => [...text.matchAll(/^\s*(?:- )?uses: *"?([^"\s]+)"?/gm)].map(m => m[1]);
+test('generated cloud workflows pin every action to a commit', () => {
+  const pin = 'forge/example/.github/workflows/delivery.yml@' + 'a'.repeat(40);
+  for (const text of [renderCloudWorkflow(schema('cloud-intent').examples,pin), renderCloudDeliveryWorkflow()]) {
+    const refs = actionRefs(text);
+    assert.ok(refs.length > 5);
+    for (const ref of refs) assert.match(ref,/^[\w.-]+\/[\w./-]+@[a-f0-9]{40}$/);
+  }
+});
+test('a published delivery workflow stays valid after an action update, and an unlisted action version does not', async t => {
+  const repo = realpathSync(tempRepo(t));
+  const intent = schema('cloud-intent').examples[1];
+  put(repo,intent.stack_path+'/cloud-intent.yaml',intent);
+  const mirror = tempRepo(t);
+  const git = (...args: string[]) => execFileSync('git',['-c','user.name=t','-c','user.email=t@example.test',...args],{cwd:mirror,encoding:'utf8'}).trim();
+  git('init','-q');
+  const accepted = async (text: string) => {
+    put(mirror,'.github/workflows/delivery.yml',text);
+    git('add','-A'); git('commit','-qm','Delivery','--allow-empty');
+    const pin = 'forge/example/.github/workflows/delivery.yml@' + git('rev-parse','HEAD');
+    const r = await planAndValidateCloud(repo,harness,{mode:'plan',writeWorkflow:true,attesterWorkflow:pin,trustedWorkflowCheckout:mirror});
+    return !r.diagnostic.findings.some(f => /pinned workflow does not implement/.test(f.message));
+  };
+  const current = renderCloudDeliveryWorkflow();
+  const legacy = Object.entries({'actions/upload-artifact':'v4','actions/download-artifact':'v4','actions/attest-build-provenance':'v2',
+    'aws-actions/configure-aws-credentials':'v4','azure/login':'v2'})
+    .reduce((text,[name,tag]) => text.replace(new RegExp(name+'@[\\w.]+','g'),name+'@'+tag),current);
+  assert.ok(await accepted(current));
+  assert.ok(await accepted(legacy));
+  assert.equal(await accepted(current.replace(/azure\/login@[\w.]+/g,'azure/login@'+'b'.repeat(40))),false);
+  assert.equal(await accepted(current.replace(/azure\/login@/g,'other/login@')),false);
+  assert.equal(await accepted(current.replace(/azure\/login@[\w.]+/g,'azure/login@v2@other')),false);
+});
+test('the cloud skills and the manifest need no vendor plugin or MCP server', () => {
+  const manifest = JSON.parse(readFileSync(join(harness,'forge-manifest.json'),'utf8'));
+  assert.deepEqual(manifest.mcpServers ?? [],[]);
+  for (const name of ['forge-cloud-azure','forge-cloud-aws']) {
+    const text = readFileSync(join(harness,'skills',name,'SKILL.md'),'utf8');
+    assert.doesNotMatch(text,/@azure\/mcp|Azure Skills|Agent Toolkit|managed MCP|READ_OPERATIONS_ONLY/i);
+    assert.match(text,/Vendor plugins and MCP servers are optional/);
+    assert.match(text,/references\/verification\.md/);
+  }
+});
+test('the guard refuses vendor MCP tools whose names it does not know', () => {
+  for (const tool of ['mcp__aws__aws___renamed_tool','mcp__aws-api__call_aws','mcp__azure__storage','mcp__azure__brand_new_tool']) {
+    const verdict = evaluatePreToolHook(JSON.stringify({tool_name:tool,tool_input:{command:'storage_account_create'}}),{cwd:harness,forceHost:'claude-code'});
+    assert.equal(verdict.allowed,false,tool);
+  }
 });

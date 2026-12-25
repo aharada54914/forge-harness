@@ -35,7 +35,7 @@
 
 ## 2. 必須不変条件トレーサビリティ表（全 28 項目・`MUST`）
 
-ゼロベース設計原則・Day 2+ 継続進化・ベンダー公式クラウドツールキット共存・UI 設計＆DADS 進捗ダッシュボード・4 ホスト×3 OS（Windows PowerShell 5.1/7 含む）互換性・`Overdrive Mode` 自走・植込み変異感度証明・Run-Proven Interrogation を **全 28 の不変条件（INV-01〜28）** として追跡する。
+ゼロベース設計原則・Day 2+ 継続進化・ベンダー公式プラグイン非依存・UI 設計＆DADS 進捗ダッシュボード・4 ホスト×3 OS（Windows PowerShell 5.1/7 含む）互換性・`Overdrive Mode` 自走・植込み変異感度証明・Run-Proven Interrogation を **全 28 の不変条件（INV-01〜28）** として追跡する。
 
 | # | 必須不変条件 | 規定仕様書 | 機械検証手段 |
 |---|---|---|---|
@@ -60,7 +60,7 @@
 | **INV-19** | Living System Spec（コア 4 層＋`design-system/`）vs Change Delta 二層分離＋Cross-Layer Blast-Radius 波及算出＆PR 内原子 Reconcile 統合 | `01`, `02`, `10`, `11`, `design/01` | `forge impact` / `forge reconcile` 統合テスト |
 | **INV-20** | バグ 4 層根本原因トリアージ（`code` / `spec` / `domain` / `infra-config`）＋赤再現テスト先行＋リファクタ時 Characterization Test 必須 | `01`, `08`, `10` | `forge diagnose` / `forge change` 契約テスト |
 | **INV-21** | Break-Glass Hotfix 時のハード安全ガード不変＋72 時間事後精算負債（`change.yaml` 唯一 SSOT；期限超過時は **全非 Hotfix 変更** の出荷ブロック）＋4 層継続ドリフト監視 | `01`, `03`, `04`, `05`, `10` | Hotfix 状態遷移テスト + TLA+ + CI Drift ジョブ |
-| **INV-22** | Azure Skills/`@azure/mcp` ＆ `aws/agent-toolkit-for-aws`（Managed vs OSS 2 モード分離）共存＋MCP 書込境界の 3 重防御（Cloud Read-Only IAM/RBAC・4 ホスト正規化 Hook・CI OIDC ジョブ分離：Job 1a `synth` 無 OIDC／Job 1b `attest` 信頼済み署名／Job 2 Prepare-Only `preview`／Job 3 `apply`） | `04`, `05`, `design/03` | `forge doctor --cloud` + 4 ホスト MCP Hook 拒否テスト |
+| **INV-22** | ベンダー公式プラグイン・MCP への非依存＋任意利用時の MCP 書込境界 3 重防御（Cloud Read-Only IAM/RBAC・4 ホスト正規化 Hook・CI OIDC ジョブ分離：Job 1a `synth` 無 OIDC／Job 1b `attest` 信頼済み署名／Job 2 Prepare-Only `preview`／Job 3 `apply`） | `04`, `05`, `design/03` | `forge doctor --cloud` + 4 ホスト MCP Hook 拒否テスト |
 | **INV-23** | UI 設計パイプライン統合（`design-system/` W3C DTCG / 公式 DADS・生カラーコード禁止・4 状態モック・Web Visual Verify 最大 5 回・Gate G5 a11y 検証） | `01`, `11`, `design/03` | トークン Lint + Playwright/axe-core + G5 テスト |
 | **INV-24** | 公式 DADS `@digital-go-jp/design-tokens@2.1.0` 準拠（WCAG 2.2 AA / JIS X 8341-3・44px・`2px` フォーカスリング・厳格 CSP `connect-src 'self'`）Jira 風 7 ビュー Read-Only 進捗ダッシュボード＆親ホスト別安全配信（ChatGPT Sites / Claude Artifacts / Antigravity / GitHub GHEC Pages） | `11`, `design/02`, `design/03` | DADS a11y 自動監査 + CSP/鮮度/Stale/非GHEC遮断テスト |
 | **INV-25** | 子プロセス無シェル起動（`execFile(..., { shell: false })`・CVE-2024-27980）・**Windows PowerShell 5.1 (`powershell.exe`) ＆ PowerShell 7+ (`pwsh.exe`) 両対応**・`SAFE_TOOL_ENV_ALLOWLIST` 環境変数隔離・新規公開パッケージ 14 日／Provenance サプライチェーン防御 | `01`, `05`, `design/02` | Windows PS 5.1 & PS 7 デュアルシェル CI ＋ 環境変数漏洩・難読化コマンド遮断テスト |

@@ -6,9 +6,11 @@
 
 ---
 
-## Part 1: Azure Agent ＆ `aws/agent-toolkit-for-aws` 共存＋CI OIDC 基本設計
+## Part 1: Azure Agent ＆ `aws/agent-toolkit-for-aws` の任意利用＋CI OIDC 基本設計
 
-### 1.1 3 重物理防御によるベンダー公式 MCP 安全運用
+### 1.1 ベンダー公式 MCP を任意で使う場合の 3 重物理防御
+
+> **前提（`MUST`）**: Forge は公式プラグインと MCP サーバーに依存しない（[specs/04](../specs/04-pack-cloud.md) §1）。本節は利用者が自分の判断で導入した場合だけに適用する。製品名・ツール名・起動フラグは作成時点のもので、導入時に公式文書で確認する。
 
 AWS の公式 MCP には **Managed AWS MCP Server**（AWS ホスト型・FAS 経由）と **ローカル OSS `awslabs/mcp` サーバー群** の 2 形態が存在し、IAM 条件キーと読取専用フラグの挙動が異なるため、両者を厳密に区別して防御する（`MUST`）：
 
@@ -93,7 +95,7 @@ sequenceDiagram
 | 段階 | `overdrive`（既定） | `governed` | 物理強制点 |
 |---|---|---|---|
 | `forge cloud plan` / `validate`（`cdk synth` / `bicep build`・PSRule / `cdk-nag` / OPA・`cloud-receipt(plan)`） | **人間プロンプトなしで自走**。失敗は自己修復ループ、同一 `gate_id` 2 連敗で `PREMISE_ATTACK_REQUIRED` | 同左（実行自体は自動、仕様承認は人間） | `SAFE_TOOL_ENV_ALLOWLIST`＋Read-Only 資格情報のみ（`AWS_PROFILE=forge-ro` / Azure `Reader`） |
-| Read-Only MCP 照合（Managed AWS MCP `--read-only`・OSS `READ_OPERATIONS_ONLY=true`・`@azure/mcp --read-only`） | 自走（Allowlist 内操作のみ） | 同左 | §1.1 第 1〜3 防壁 |
+| 任意：Read-Only MCP 照合（Managed AWS MCP `--read-only`・OSS `READ_OPERATIONS_ONLY=true`・`@azure/mcp --read-only`） | 自走（Allowlist 内操作のみ） | 同左 | §1.1 第 1〜3 防壁 |
 | PR 作成・更新（Job 1a `synth` → Job 1b `attest` → Job 2 `preview` の `<env>-preview` 実行） | 自走（PR 作成・自 PR ブランチ更新は可逆） | 自走 | CI OIDC `<env>-preview`（承認ゲートなし・Prepare-Only：AWS `ExecuteChangeSet` 明示 `Deny`／Azure `deployments/write` なし） |
 | Job 3 `apply`（`<env>-apply`、`aws cloudformation execute-change-set` / 同一テンプレートハッシュの `az deployment ... create`） | **`IRREVERSIBLE_BOUNDARY_PAUSE` で停止**。`autonomy_grant.irreversible_boundary: "pause-at-apply"` を記録し、`decisions.tsv` に preview 差分・`preview_sha256`・ChangeSet ARN を追記して人間へ引き渡す | GitHub Environment Required Reviewers 承認 | GitHub Environment `<env>-apply` Required Reviewers＋OIDC `sub` 固定（ローカルからの `cdk deploy` / `az deployment create` は PreToolUse Hook で常時拒否） |
 | 事前認可済みサンドボックス `dev` 環境 | プロジェクト設定で明示的に事前認可された `dev` のみ、Job 3 相当の適用を自走可。`Replace` / `Delete` を含む ChangeSet / what-if は `dev` でも停止 | 人間承認 | 環境別 OIDC 信頼ポリシー（`environment:dev-apply`）を別ロールに分離 |

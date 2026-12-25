@@ -295,6 +295,8 @@ pstack のスキルと同じ名前で見分けにくかったコマンドを、�
 | `forge cloud preview` / `forge cloud apply` | 保護された CI 入力と成果物ハッシュを照合して計画・適用 | preview / apply receipt |
 | `forge cloud observe` / `forge cloud verify` | `--observer-cmd CMD` / `--observation-file FILE` で実リソースと完了時刻を照合 | 実リソースのドリフト診断と `VERIFIED` |
 
+生成するワークフローの GitHub Actions は [`src/packs/action-pins.json`](../src/packs/action-pins.json) のコミット SHA に固定します。版を上げるときは `version` と `sha` を更新し、直前の `sha` を `accepted` に追加します。追加しないと、公開済みの受け渡しワークフローを `CLOUD_INPUT_INVALID` で拒否します。
+
 SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-contract.yaml`）、`--migrations PATH`、`--baseline-ref REF` です。Cloud の preview / apply / observe / verify 共通オプションは `--unit UNIT`、`--ci-run-id ID`、`--stage preview|apply`、`--repository OWNER/REPO`、`--approval-ref REF`、`--approved-by NAME` です。[SQL 実装](../src/packs/sql.ts)・[Cloud 実装](../src/packs/cloud.ts)
 
 ### ステージ 5: Mini-ADR・PR ガイド・監査・ダッシュボード・運用
