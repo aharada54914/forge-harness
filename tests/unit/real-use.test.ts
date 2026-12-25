@@ -73,7 +73,7 @@ test('a change whose ledger stayed in another clone is reported and does not fai
   assert.match(ledger(clone).detail, /^NOT_RECORDED_HERE/);
   const snapshot = buildDashboardSnapshot(clone, harness);
   assert.equal(snapshot.error, null);
-  assert.deepEqual(snapshot.data!.items.map(i => [i.id, i.state, i.run_id]), [['CHG-001', 'UNKNOWN', null]]);
+  assert.deepEqual(snapshot.data!.items.map(i => [i.id, i.state, i.run_id]), [['CHG-001', 'MERGED', null]]);
 
   // A ledger that lost only a part is damage, not another clone.
   rmSync(join(origin, 'changes/CHG-001/state.json'));
@@ -84,6 +84,33 @@ test('a change whose ledger stayed in another clone is reported and does not fai
   // Nor one that was edited after the commit.
   appendFileSync(join(clone, 'changes/CHG-001/change.yaml'), '# edited\n');
   assert.equal(ledger(clone).exitCode, 1);
+});
+
+test('the dashboard calls a change of another clone merged only when the default branch holds its declaration', t => {
+  const origin = tempRepo(t);
+  git(origin, 'init', '-qb', 'main');
+  const declare = (root: string, id: string, extra = '') => put(root, `changes/${id}/change.yaml`, `title: Price every unit\nchange_kind: ${extra ? 'hotfix' : 'feature'}\nrisk_tier: tier-1\n${extra}`);
+  declare(origin, 'CHG-001');
+  declare(origin, 'CHG-002', 'hotfix_reconciliation_debt: {reconciled: false}\n');
+  declare(origin, 'CHG-003', 'hotfix_reconciliation_debt: {reconciled: true}\n');
+  declare(origin, 'CHG-004');
+  git(origin, 'add', '-A');
+  git(origin, 'commit', '-qm', 'Merged changes');
+  const clone = join(tempRepo(t), 'clone');
+  execFileSync('git', ['clone', '-q', origin, clone]);
+  // The same number can name another change on this branch.
+  put(clone, 'changes/CHG-004/change.yaml', 'title: Another change\nchange_kind: feature\nrisk_tier: tier-1\n');
+  declare(clone, 'CHG-005');
+  git(clone, 'add', '-A');
+  git(clone, 'commit', '-qm', 'Changes of this branch');
+  declare(clone, 'CHG-006');
+  const states = () => Object.fromEntries(buildDashboardSnapshot(clone, harness).data!.items.map(i => [i.id, i.state]));
+
+  assert.deepEqual(states(), {
+    'CHG-001': 'MERGED', 'CHG-002': 'UNKNOWN', 'CHG-003': 'MERGED', 'CHG-004': 'UNKNOWN', 'CHG-005': 'UNKNOWN', 'CHG-006': 'UNKNOWN',
+  });
+  git(clone, 'remote', 'set-head', 'origin', '--delete');
+  assert.equal(states()['CHG-001'], 'UNKNOWN');
 });
 
 test('the preflight asks the launching host for its hook, and every installed host when none is named', t => {

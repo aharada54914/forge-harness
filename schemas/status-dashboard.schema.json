@@ -796,6 +796,7 @@
         "EVALUATING",
         "READY_TO_SHIP",
         "DELIVERED",
+        "MERGED",
         "HOTFIX_EXPEDITED",
         "RECONCILING",
         "RECONCILED",

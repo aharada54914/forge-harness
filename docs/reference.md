@@ -326,6 +326,11 @@ SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-cont
 
 ダッシュボードの 7 ビューは `board`、`backlog`、`timeline`、`features`、`quality`、`observations`、`spec-decisions` です。[デーモン実装](../src/daemon/kernel-daemon.ts)・[ダッシュボード描画](../src/dashboard/render.ts)
 
+変更の進み具合は、`change.yaml` の `status` ではなくダッシュボードの `state` で確認します。`status` は宣言した時点の値で、`Open` のまま残ります（書き換わるのは hotfix だけです）。台帳は Git に入らないため、clone した環境では `state` を次のように決めます。
+
+- `MERGED`: 変更の宣言が、リモートの既定ブランチにあるものと同じ。検証結果までは示しません。
+- `UNKNOWN`: まだ既定ブランチにない、宣言の内容が違う、または精算の終わっていない hotfix。
+
 ### PreToolUse フックの実行条件
 
 Node.js の `--permission` を使う場合は、判定用の子プロセスを起動するために `--allow-child-process` も指定してください。指定しないと、すべての呼び出しが `hook_fallback_error` で拒否されます。`--allow-worker` も指定すると、フックが強制終了されたときに、処理が止まったままの判定用プロセスも制限時間の経過後に終了します。

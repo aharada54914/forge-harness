@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Show a merged change as merged in a clone without its ledger",
+    "check_commands": [
+      "node --test tests/unit/real-use.test.ts tests/unit/dashboard.test.ts"
+    ]
+  },
+  "playbook": "auto"
+}

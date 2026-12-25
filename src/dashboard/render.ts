@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
@@ -46,6 +47,17 @@ const alerts = new Set(['UNKNOWN', 'FAILED', 'BLOCKED']);
 const auditAlert = (s: string) => s === 'DEGRADED_SINGLE_VENDOR' || s === 'GAP_DETECTED';
 const attention = (i: Item) => alerts.has(i.state) || auditAlert(i.trail_audit_status);
 
+/** Changes whose declaration here is the one on the remote's default branch. Git holds no more than that about a change of another clone. */
+function mergedChanges(root: string): Set<string> {
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args, '--', ':(glob)changes/*/change.yaml'], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+  }).split('\n').filter(Boolean);
+  try {
+    const different = new Set(git('diff', '--no-ext-diff', '--no-renames', '--relative', '--name-only', 'refs/remotes/origin/HEAD'));
+    return new Set(git('ls-files').filter(file => !different.has(file)).map(file => file.split('/')[1]));
+  } catch { return new Set(); } // Without a known default branch the state stays UNKNOWN.
+}
+
 function trustedPath(root: string, path: string) {
   // A project can contain symlinks into the user's home. The collector only serves local evidence.
   if (existsSync(path) && realpathSync.native(path) !== path) throw new Error(`Symlink in dashboard input: ${relative(root, path)}`);
@@ -85,6 +97,7 @@ function collect(root: string) {
   const evidence: Record<string, string> = {};
   if (graph) evidence['domain/domain.yaml'] = jcsSha256(graph);
   let overdue = 0;
+  let merged: Set<string> | undefined;
   let audit: Audit | undefined;
   const adrDecisions: Decision[] = [];
   for (const id of entries(root, 'changes', /^CHG-\d{3,}$/, true)) {
@@ -93,8 +106,10 @@ function collect(root: string) {
     const run = doc<WorkflowRun>(`${dir}/state.json`);
     const change = doc<Change>(`${dir}/change.yaml`);
     if (!run && change && ledgerKeptElsewhere(root, id)) {
+      merged ??= mergedChanges(root);
+      const owed = change.change_kind === 'hotfix' && !(change.hotfix_reconciliation_debt ?? change.hotfix_reconciliation)?.reconciled;
       items.push({
-        id, title: scrubSecrets(change.title), state: 'UNKNOWN', kind: change.change_kind, risk_tier: change.risk_tier,
+        id, title: scrubSecrets(change.title), state: merged.has(id) && !owed ? 'MERGED' : 'UNKNOWN', kind: change.change_kind, risk_tier: change.risk_tier,
         run_id: null, approval_verified: false, autonomy_grant_active: false,
         trail_audit_status: 'UNAUDITED', next_command: '', reconciliation_due_at: null,
       });
@@ -168,7 +183,7 @@ function collect(root: string) {
   const features = items.filter(i => i.kind === 'feature').map(i => {
     const warnings = i.context_id && !contextIds.has(i.context_id) ? [`ドメイン定義に ${i.context_id} がありません`] : [];
     return { id: i.id, display_name: i.title, ...(i.context_id ? { context_id: i.context_id } : {}),
-      phase: i.state, progress_pct: Math.round(Math.max(0, phases.indexOf(i.state)) * 100 / (phases.length - 1)),
+      phase: i.state, progress_pct: i.state === 'MERGED' ? 100 : Math.round(Math.max(0, phases.indexOf(i.state)) * 100 / (phases.length - 1)),
       next_command: i.next_command, warnings };
   });
   const data = {
