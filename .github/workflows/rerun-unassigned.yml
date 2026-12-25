@@ -1,7 +1,11 @@
 name: Rerun unassigned jobs
 
 # GitHub ends a job after about 15 minutes when no hosted runner is free, which happens often on macOS. Such a job tested nothing.
-on:
+on: # zizmor: ignore[dangerous-triggers] runs only the script of the default branch, and reads runs from the API instead of the event
+  # GitHub can start scheduled runs hours late or drop them, so the end of a CI run starts this check too.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
   schedule:
     - cron: "7,37 * * * *"
   workflow_dispatch:

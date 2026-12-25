@@ -521,7 +521,7 @@ node 'C:\short\forge\bin\forge.mjs' doctor --isolation-preflight --json
 
 **Windows の通常 CI** は PR ごとに Windows Server x64 で PowerShell 5.1 と 7、Windows 11 ARM64 で OS 隔離と Overdrive を検証します。
 
-**マシン不足で落ちた CI** は自動で再実行されます。GitHub が実行用マシンを割り当てられずに打ち切ったジョブだけが対象で、`Rerun unassigned jobs` が 30 分ごとに確認し、1 つの実行につき最大 5 回まで再実行します。一度でも動き始めたジョブの失敗は再実行しません。
+**マシン不足で落ちた CI** は自動で再実行されます。GitHub が実行用マシンを割り当てられずに打ち切ったジョブだけが対象で、`Rerun unassigned jobs` が CI の終了時と 30 分ごとに確認し（定期実行は GitHub の都合で遅れることがあります）、1 つの実行につき最大 5 回まで再実行します。一度でも動き始めたジョブの失敗は再実行しません。
 
 **Windows 11 Intel x64 の CI** は Windows のインストールと更新に時間がかかるため、通常の PR では実行しません。必要な場合は次のいずれかで起動します。
 

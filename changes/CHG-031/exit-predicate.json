@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "The end of a CI run starts the check for jobs that never got a runner",
+    "check_commands": [
+      "node --test .github/workflows/scripts/rerun-unassigned.test.mjs"
+    ]
+  },
+  "playbook": "auto"
+}
