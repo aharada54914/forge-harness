@@ -16,6 +16,7 @@
     "native/",
     ".mutations",
     "tests/",
+    "tools/",
     "formal/",
     "schemas/",
     "skills/",
