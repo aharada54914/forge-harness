@@ -92,12 +92,14 @@ flowchart TD
 
 | 診断コード | 原因（何が起きたか） | 復旧コマンドと対処 |
 | --- | --- | --- |
-| `HOOK_BYPASS_DETECTED` | `PreToolUse` フックが無効、またはランチャー設定が正本と一致しない | ホスト側のフック無効設定や信頼状態を直し、`forge manifest sync` → `forge doctor --isolation-preflight` |
+| `HOOK_BYPASS_DETECTED` | `PreToolUse` フックが無効、またはランチャー設定が正本と一致しない | ホスト側のフック無効設定や信頼状態を直し、`forge manifest sync` → `forge doctor --isolation-preflight`。AI ホストから起動したときは、起動元のホストだけを確認する。通常のターミナルから起動したときは、設定ファイルがある全ホストを確認する |
 | `CONFIG_PROTECTION` / `HOOK_BYPASS_ATTEMPT` | リンター・フォーマッター・型・テスト設定の直接編集、または `git --no-verify` を検知 | 設定やフックを回避せず、ソースコード側の違反を修正する（設定変更は人間 PR） |
 | `BROWSER_UNAVAILABLE` | `forge ui-pbt` 実行時にヘッドレス Chrome / Chromium バイナリが見つからない | Chrome / Chromium を導入するか、`FORGE_CHROME_BIN` に実行パスを指定する |
 | `ISOLATION_BOUNDARY_UNAVAILABLE` / `SANDBOX_UNAVAILABLE` | OS 隔離プローブやサンドボックス起動に失敗（Linux のマスク inode 不一致を含む） | Seatbelt または `--bind-fd` / `--ro-bind-fd` 対応 `bwrap`（0.10.0 以降またはバックポート版）＋非特権ユーザー名前空間・seccomp の環境で `forge doctor --isolation-preflight` |
 | `UNISOLATED_LIVE_CREDENTIALS` | 環境変数や作業ツリー内に実資格情報・追跡済み `.env` が残っている | クリーンな隔離環境へ切り替えて `forge doctor --isolation-preflight` |
-| `MUTATION_CATALOG_REQUIRED` / `UNCALIBRATED_GATE` | `.mutations` がない、ハッシュが古い、またはテストにミュータント校正済みゲートがない | `.mutations` を整備し、`forge gate-calibration` → `forge verify --change ID` |
+| `MUTATION_CATALOG_REQUIRED` / `UNCALIBRATED_GATE` | `.mutations` がない、ハッシュが古い、またはテストにミュータント校正済みゲートがない | `.mutations` を整備し、`forge gate-calibration` → `forge verify --change ID`。`STALE_MUTANT` に名前が出た行は、コードの移動などで `find` が一致しなくなっている。人がその行を直す |
+| `PERSPECTIVE_INCOMPLETE` | 独立レビューに、止めるべき指摘（`BLOCKER`）か、合格していない観点がある | `message` に出た観点と指摘を直して再レビューする。レビューの全文は `changes/CHG-NNN/evidence/eval-spec.json` か `eval-gate.json` の `rejected` にある。`NOTE` の指摘では止まらない |
+| `NOT_RECORDED_HERE` | 別の clone で進めた変更で、台帳がこの clone にない（`forge verify` の情報表示。失敗ではない） | 続きは、その変更を始めた clone で行う |
 | `AUTONOMY_GRANT_STALE` | 現在の HEAD コミットと許可証を発行したコミットがズレている | この結果で状態は `BLOCKED` になる。`forge unblock ID --reverify` → `forge gate-calibration` → `forge verify --change ID --force` で新しいコミットを検証し直す |
 | `NOT_BLOCKED` | `BLOCKED` ではない変更に `forge unblock` を実行した | 新しいコミットがあれば、先に `forge overdrive --resume ID` を実行する（`AUTONOMY_GRANT_STALE` で `BLOCKED` になる）。なければ解除は不要で、`forge verify --change ID --force` へ進む |
 | `PREMISE_ATTACK_REQUIRED` | 同じテストゲートで連続 2 回以上失敗した | `forge diagnose "症状" --attack-premise --change ID --gate GATE --premise "前提" --probe "検証コマンド"` を実行する。`GATE` は `changes/ID/evidence/verify.json` の `failed_gate_id`。続きは [同じゲートで 2 回失敗したときの解除手順](../README.md#同じゲートで-2-回失敗したときの解除手順) |

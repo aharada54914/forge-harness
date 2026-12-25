@@ -739,6 +739,16 @@ function targetFile(target: string, rel: string): string {
   }
   return p;
 }
+/**
+ * A new clone has the generated files and no record of the sync that wrote them. A file that Forge generated and
+ * that equals the committed version can be replaced: Git keeps the old text. An uncommitted edit still stops the sync.
+ */
+function replaceable(target: string, rel: string, current: string | null): boolean {
+  if (current === null || !current.includes(GENERATED_NOTE) && !/^\.(?:claude|agents)\/skills\/forge-/.test(rel)) return false;
+  const committed = spawnSync('git', ['show', 'HEAD:./' + rel], {cwd:target, encoding:'utf8', maxBuffer:16 * 1024 * 1024});
+  return committed.status === 0 && committed.stdout === current;
+}
+
 const saveState = (target: string, key: string, plan: Plan): void => {
   const inputs: Record<string, StatSig | null> = {};
   for (const p of plan.inputs) inputs[p] = sig(p);
@@ -795,7 +805,7 @@ export const syncHostAdapters = (targetRepoRoot: string, harnessRoot: string, op
       if (before === after) continue;
       drifted.push(rel);
       const merged = Object.values(HOOK_FILES).includes(rel);
-      if (before !== null && !merged && !opts.force && !opts.checkOnly && prior?.outputs[rel]?.sha256 !== sha(before))
+      if (before !== null && !merged && !opts.force && !opts.checkOnly && prior?.outputs[rel]?.sha256 !== sha(before) && !replaceable(target, rel, before))
         errors.push(rel + ': UNMANAGED_FILE_CONFLICT');
       changes.set(rel, { before, after });
     }
@@ -814,7 +824,7 @@ export const syncHostAdapters = (targetRepoRoot: string, harnessRoot: string, op
         if (prior?.outputs[rel]) continue;
         opts.watchInput?.(join(target, rel));
         drifted.push(rel + ' (stale)');
-        if (!opts.force && !opts.checkOnly) errors.push(rel + ': UNMANAGED_FILE_CONFLICT');
+        if (!opts.force && !opts.checkOnly && !replaceable(target, rel, readIfExists(targetFile(target, rel)))) errors.push(rel + ': UNMANAGED_FILE_CONFLICT');
         changes.set(rel, { before: readIfExists(targetFile(target, rel)), after: null });
       }
     }

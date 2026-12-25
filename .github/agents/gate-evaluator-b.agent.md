@@ -48,5 +48,5 @@ BLOCKED: digest mismatch or missing tooling.
 
 Return exactly one JSON object (the parent persists it to changes/CHG-NNN/reviews/gate-evaluator-b.json):
 {"role": "gate-evaluator-b", "verdict": "PASS|FAIL|BLOCKED", "digest_before": "<hex>", "digest_after": "<hex>",
- "perspectives": {"G2": "...", "G4": "..."}, "findings": [...]}
+ "perspectives": {"G2": "...", "G4": "..."}, "findings": [{"id", "perspective", "severity": "BLOCKER|NOTE", "message"}]}
 Uncertainty is BLOCKED, never PASS.

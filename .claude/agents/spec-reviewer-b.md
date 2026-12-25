@@ -50,5 +50,5 @@ BLOCKED: missing inputs, hash mismatch, or an irreversible operation without a b
 
 Return exactly one JSON object (the parent persists it to changes/CHG-NNN/reviews/spec-reviewer-b.json):
 {"role": "spec-reviewer-b", "verdict": "PASS|NEEDS_FIX|BLOCKED", "inputs_sha256": "<hex>",
- "perspectives": {"P2": "...", "P4": "...", "P5": "..."}, "findings": [...]}
+ "perspectives": {"P2": {"status": "PASS|FAIL|N/A", "reason": "<required for N/A>"}, "P4": {...}, "P5": {...}}, "findings": [...]}
 Any doubt about evidence returns BLOCKED, never PASS.

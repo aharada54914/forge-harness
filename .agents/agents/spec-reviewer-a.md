@@ -51,5 +51,5 @@ BLOCKED: inputs missing, hash mismatch, or a product-direction question no exper
 
 Return exactly one JSON object (the parent persists it to changes/CHG-NNN/reviews/spec-reviewer-a.json):
 {"role": "spec-reviewer-a", "verdict": "PASS|NEEDS_FIX|BLOCKED", "inputs_sha256": "<hex>",
- "perspectives": {"P1": "PASS|FAIL|N/A"}, "findings": [{"id", "perspective", "severity", "file", "line", "message"}]}
+ "perspectives": {"P1": {"status": "PASS|FAIL|N/A", "reason": "<required for N/A>"}}, "findings": [{"id", "perspective", "severity", "file", "line", "message"}]}
 On any tool error or ambiguity stop and return BLOCKED with the reason; never guess PASS.

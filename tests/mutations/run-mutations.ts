@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
-import { acceptanceCommand, calibrationPath, calibrationEnvironment, calibrationReceipt, mutationResults, mutationCatalog, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
+import { acceptanceCommand, calibrationPath, calibrationEnvironment, calibrationReceipt, mutationResults, mutationCatalog, staleMutants, type CalibrationMutant as Mutant, type MutationTrial } from '../../src/ledger/gate-calibration.ts';
 import { copyWorkingInputs } from '../../src/ledger/quality-evidence.ts';
 import { computeInputContentDigests, worktreeFingerprint } from '../../src/ledger/worktree-digest.ts';
 import { runSandboxedCommand, tokenize } from '../../src/packs/support.ts';
@@ -114,12 +114,22 @@ try {
   const inputs = computeInputContentDigests(cwd);
   assert.deepEqual(inputs,computeInputContentDigests(project),'private calibration inputs differ from project');
   const results: MutationTrial[] = [];
+  const stale = staleMutants(cwd, catalog);
+  assert.deepEqual(stale, [], 'STALE_MUTANT: the text of these mutants must occur exactly once: ' + stale.join(', '));
+  // Every baseline of one command runs the same inputs, so one run serves all of its mutants.
+  const baselines = new Map<string, Awaited<ReturnType<typeof trial>>>();
+  const baselineOf = async (m: Mutant, exact: string | undefined) => {
+    if (!exact) return trial(m, exact);
+    const known = baselines.get(exact) ?? await trial(m, exact);
+    baselines.set(exact, known);
+    return known;
+  };
   for (const m of catalog) {
     // The Harness package runs this calibrator as its final npm test step. Its clean
     // assertion is checked directly to avoid recursively calibrating the same clean tree.
     // The planted trial always invokes the complete declared command.
     const recursiveSuite = project === realpathSync(harness) && m.check_command === 'npm test';
-    const baseline = await trial(m, recursiveSuite ? '' : selectedCommand(m));
+    const baseline = await baselineOf(m, recursiveSuite ? '' : selectedCommand(m));
     const clean = !baseline.executed_command && tapTest.test(m.test)
       ? baseline.output.includes('ok 1 - ' + m.title + '\n') && baseline.output.includes('# pass 1\n')
       : !baseline.output.split(/\r?\n/).includes(failureMarker(m));
