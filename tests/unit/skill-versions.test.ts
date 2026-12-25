@@ -75,6 +75,7 @@ test('an annotated tag gives its own date, not the date of the older commit', t 
   const root = tempRepo(t);
   const git = (date: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args],
     { cwd: root, env: { ...process.env, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date } });
+  git('2026-12-01T12:00:00Z', 'init', '--quiet');
   git('2026-12-01T12:00:00Z', 'commit', '--quiet', '--no-verify', '--allow-empty', '-m', 'work');
   git('2026-12-24T12:00:00Z', 'tag', '-a', 'v1.0.0', '-m', 'release');
   git('2026-12-24T12:00:00Z', 'tag', 'v0.9.0');
