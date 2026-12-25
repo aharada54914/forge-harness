@@ -1,5 +1,7 @@
 # Go tools (versions read 2026-12-23)
 
+Version cells updated 2026-12-25; the behaviour notes keep the read date of this file.
+
 Recheck every version older than six months before you rely on it. The project's pinned version wins over
 this table. Go tool facts below come from official documents and source, not from a local run.
 
@@ -10,7 +12,7 @@ this table. Go tool facts below come from official documents and source, not fro
 | staticcheck | v0.8.2, 2026-10-12 | `staticcheck ./...` | bugs, dead code, deprecated APIs | files excluded by tags; use `-tags` |
 | golangci-lint | v2.16.0, 2026-12-09 | `golangci-lint run ./...` | what the enabled linters find | everything a linter outside the config would find |
 | rapid | v1.3.0, 2026-03-30 | `go test -rapid.checks=10000` | property violations, state machine bugs | inputs the generator never builds |
-| gremlins | v0.10.1, 2026-12-22 | `gremlins unleash ./pkg` | assertions that catch nothing | files outside the build tags; still 0.x |
+| gremlins | v0.10.2, 2026-12-24 | `gremlins unleash ./pkg` | assertions that catch nothing | files outside the build tags; still 0.x |
 | goleak | v1.3.0, 2023-10-24 | `goleak.VerifyTestMain(m)` | goroutines alive after the tests | leaks in processes you do not test |
 | govulncheck | v1.11.0, 2026-12-10 | `govulncheck ./...` | known advisories on reachable calls | calls through reflection; other build configurations |
 | apidiff, gorelease | x/exp, 2026-12-21 | see recipes | incompatible exported API | behaviour changes; `apidiff` ignores internal packages |

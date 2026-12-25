@@ -1,5 +1,7 @@
 # Tools and supply chain for Python
 
+Version cells updated 2026-12-25; the behaviour notes keep the read date of this file.
+
 Versions and behaviour were read on 2026-12-23 from PyPI and the linked official documentation. Recheck any row when that date is more than six months old, and prefer the version in the project's lockfile.
 
 A tool in this table is not permission to install it. Use what the project has. Propose the rest. Type checkers are in `types.md`.
@@ -18,7 +20,7 @@ A tool in this table is not permission to install it. Use what the project has. 
 | pytest-xdist | 3.9.0 (2026-12-11) | `RUN python -m pytest -n auto` | Hidden sharing between tests | Thread races: it uses processes | All; active |
 | pytest-randomly | 5.1.0 | Loads by itself | Order dependence | Needs several seeds | All; active |
 | pytest-run-parallel | Not recorded | `--parallel-threads=N` | Thread races in tests | Rare orders | Repository active in October 2026 |
-| hypothesis | 6.177.3 (2026-12-22) | In a test | Broken invariants, with a small example | Properties you did not write | All; active |
+| hypothesis | 6.179.0 (2026-12-25) | In a test | Broken invariants, with a small example | Properties you did not write | All; active |
 | coverage | 7.18.0 | `RUN coverage run -m pytest` | Lines and branches never run | Missing assertions | `patch = execv` is not available on Windows |
 | mutmut | 3.10.0 (2026-12-02) | `RUN mutmut run --exit-code PATTERN` | Tests that do not notice a change | Code outside functions | All, slower on Windows; beta |
 | cosmic-ray | 8.9.0 (2026-11-10) | Its own session file | As mutmut | Equivalent mutants | Beta |

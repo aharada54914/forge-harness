@@ -1,5 +1,7 @@
 # Tools for TypeScript and JavaScript on Node
 
+Version cells updated 2026-12-25; the behaviour notes keep the read date of this file.
+
 Versions and behaviour were read on 2026-12-23 from the npm registry and the linked official documentation. Recheck any row when that date is more than six months old, and always prefer the version in the project's lockfile. Print it with `npm ls PACKAGE`.
 
 A tool in this table is not permission to install it. Use what the project has. Propose the rest.
@@ -12,7 +14,7 @@ A tool in this table is not permission to install it. Use what the project has. 
 | @typescript/typescript6 | 6.0.2 (2026-07-06) | `npx --no-install tsc6 --noEmit` | The same, with the TypeScript 6 programmatic API for tools | Same |
 | typescript-eslint | 8.77.0 (2026-12-21) | `npx --no-install eslint . --max-warnings 0` | Floating promises, unsafe `any`, misused promises with typed rules | Files outside the typed project |
 | oxlint | 1.99.0 (2026-12-21) | `npx --no-install oxlint --deny-warnings` | Fast syntactic rules; 60 of 62 typescript-eslint typed rules with `--type-aware` | Typed rules without `oxlint-tsgolint` or `tsrs` |
-| @biomejs/biome | 2.6.11 | `npx --no-install biome ci .` | Format and lint in one pass | Whether it covers a typed rule depends on version and domain: plant a case |
+| @biomejs/biome | 2.6.12 | `npx --no-install biome ci .` | Format and lint in one pass | Whether it covers a typed rule depends on version and domain: plant a case |
 
 ### Which compiler is running
 
@@ -63,7 +65,7 @@ A tool in this table is not permission to install it. Use what the project has. 
 | @jazzer.js/core | 4.0.0 (2026-04-15) | Crashes, hangs, some injection patterns | Wrong answers without an oracle | Linux x64, macOS x64 and arm64, Windows x64; other hosts are not listed |
 | publint | 0.3.25 (2026-10-01) | Broken `exports`, files missing from the package | Types | All; active |
 | @arethetypeswrong/cli | 0.18.6 | Types that resolve wrongly for some consumers | Runtime behaviour | `--pack` supports npm only; pack with pnpm or yarn first |
-| knip | 6.57.0 | Unused files, exports and dependencies | Dynamic imports it cannot see | All; active |
+| knip | 6.58.0 | Unused files, exports and dependencies | Dynamic imports it cannot see | All; active |
 | npm | 12.2.3 (2026-11-18) | Lock mismatch, advisories, bad signatures | Unknown malware | All |
 
 ## Platform notes
