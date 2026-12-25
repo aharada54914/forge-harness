@@ -20,7 +20,12 @@ function newestPerBranch(runs) {
 /** `api(method, path)` calls the REST API of this repository and returns the parsed body of a read. */
 export async function rerunUnassigned(api, now) {
   const since = encodeURIComponent('>=' + new Date(now - DAY).toISOString());
-  const { workflow_runs: runs } = await api('GET', `/actions/workflows/ci.yml/runs?per_page=100&created=${since}`);
+  const runs = [];
+  for (let page = 1, count = 100; count === 100; page++) {
+    const { workflow_runs: found } = await api('GET', `/actions/workflows/ci.yml/runs?per_page=100&page=${page}&created=${since}`);
+    runs.push(...found);
+    count = found.length;
+  }
   const rerun = [];
   for (const run of newestPerBranch(runs)) {
     // A run that a person or a newer push stopped ends as `cancelled`, not as `failure`.

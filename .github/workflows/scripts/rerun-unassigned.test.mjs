@@ -14,8 +14,10 @@ async function reruns(runs, jobsById) {
   const result = await rerunUnassigned(async (method, path) => {
     if (method === 'POST') { posted.push(path); return {}; }
     if (path.startsWith('/actions/workflows/ci.yml/runs?')) {
-      assert.equal(new URL(path, 'https://api.example').searchParams.get('created'), '>=2026-12-24T09:00:00.000Z');
-      return { workflow_runs: runs };
+      const query = new URL(path, 'https://api.example').searchParams;
+      assert.equal(query.get('created'), '>=2026-12-24T09:00:00.000Z');
+      const [page, size] = [Number(query.get('page')), Number(query.get('per_page'))];
+      return { workflow_runs: runs.slice((page - 1) * size, page * size) };
     }
     return { jobs: jobsById[/^\/actions\/runs\/(\d+)\/jobs\?/.exec(path)[1]] };
   }, NOW);
@@ -53,4 +55,9 @@ test('only the newest run of each branch is rerun', async () => {
   assert.deepEqual(await reruns([run(), newer], jobs), []);
   const others = [run(), run({ id: 3, event: 'push', head_branch: 'main' }), run({ id: 4, head_repository: { id: 8 } })];
   assert.deepEqual(await reruns(others, jobs), [1, 3, 4]);
+});
+
+test('a run on a later page is rerun', async () => {
+  const busy = Array.from({ length: 100 }, (_, i) => run({ id: i + 2, run_number: i + 2, head_branch: 'busy', conclusion: 'success' }));
+  assert.deepEqual(await reruns([...busy, run()], { 1: [unassigned] }), [1]);
 });
