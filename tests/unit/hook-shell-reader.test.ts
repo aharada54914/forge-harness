@@ -142,7 +142,7 @@ test('what the guard refused before the shell reader stays refused', t => {
   denies(cwd, 'Bash', [
     "mkdir '$pwd' && rm -r '$pwd/../tests'", "mkdir '$pwd' && echo x > '$pwd/../tests/order.test.ts'",
     'tee >&2 src/a tests/order.test.ts -a', 'cp -t . dir/AGENTS.md', 'cp -t changes/CHG-001 src/state.json', 'mv -ft . dir/AGENTS.md', 'cp --target-directory=. dir/AGENTS.md',
-    'find tests $X-delete 2>&1', 'echo x > ./-delete 2>&1; find tests *', 'git --no-pager log $X', 'ls | sort; git diff $X', "bash -c 'find tests $X' 2>&1",
+    'find tests $X-delete 2>&1', 'echo x > ./-delete 2>&1; find tests *', 'git --no-pager log $X', 'ls | sort; git diff $X', 'ls | sort; git diff "origin/$X"', "bash -c 'find tests $X' 2>&1",
     'cp -r . changes/n', 'cp -r ../ changes/n', 'echo -delete 2>&1; find tests $_', 'echo --output=AGENTS.md; git --no-pager diff "$_"',
   ]);
   denies(cwd, 'PowerShell', ['Copy-Item -Recurse -Force . changes/n', "git push -f '' origin", "echo '-delete' -OutVariable v 2>&1; find tests $v"]);

@@ -224,7 +224,7 @@ export function worktreeFingerprint(cwd: string, includeDependencies = false) {
     const observed: ObservedInputs | undefined = includeDependencies ? new Map([[root,{stat:fs.lstatSync(root,{bigint:true})}]]) : undefined;
     scanTree(root, root, '', work, deps, false, observed);
     if (headSha === head() && index === indexHash() && (!observed || unchangedInputs(observed))) {
-      const result = {head:headSha, contentDigest:hashRows(work), digest:sha256Hex([headSha,index,...work.entries].join('\n')),
+      const result = {head:headSha, digest:sha256Hex([headSha,index,...work.entries.sort()].join('\n')), contentDigest:hashRows(work),
         dependencyDigest:deps && hashRows(deps)};
       if (observed && [...observed.values()].every(({stat}) => stat.ctimeNs < cutoff)) {
         if (!snapshots.has(root) && snapshots.size >= 2) snapshots.delete(snapshots.keys().next().value!);
