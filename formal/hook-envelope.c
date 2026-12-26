@@ -16,7 +16,7 @@ int main(int argc, char **argv) {
     deadline_ns = 0;
     fail();
   }
-  if (!strcmp(argv[2], "timeout")) return fallback_deny("hook_fallback_timeout");
+  if (!strcmp(argv[2], "timeout")) return WARN("hook_fallback_timeout");
   if (!strcmp(argv[2], "error")) return fallback_error();
   if (!strcmp(argv[2], "fail")) fail();
   return 3;

@@ -75,45 +75,42 @@ export async function privileges() {
   return report;
 }
 const hosts:HostId[]=['claude-code','codex','copilot','antigravity'];
-const outcomes=['allow','policyDeny','daemonTimeout','childHang','malformedStdout','pipeFull'];
+const outcomes=['allow','policyWarning','unknown','daemonTimeout','childHang','malformedStdout','pipeFull'];
+const envelope=(host:HostId)=>host==='antigravity'?'{"decision":"allow"}\n':'';
 export function hooks() {
-  type State={host:HostId;boundary:boolean;outcome:string;phase:string;danger:boolean;allow:boolean;grant:boolean;frame:boolean;exit:number};
+  type State={host:HostId;boundary:boolean;outcome:string;phase:string;danger:boolean;warn:boolean;grant:boolean;frame:boolean;exit:number};
   const roots:State[]=hosts.flatMap(host=>[false,true].flatMap(boundary=>outcomes.flatMap(outcome=>
-    [false,true].map(danger=>({host,boundary,outcome,danger,phase:'request',allow:false,grant:false,frame:false,exit:-1})))));
+    [false,true].map(danger=>({host,boundary,outcome,danger,phase:'request',warn:false,grant:false,frame:false,exit:-1})))));
   let checks=0;
-  const report=search('HostHookFailClosed',roots,s=>{
+  const report=search('HostHookAdvisory',roots,s=>{
     if(s.phase==='returned') return [done(s)];
-    const allow=!s.danger && s.outcome==='allow', frame=s.outcome!=='pipeFull';
-    const exit=frame && (allow || s.host==='antigravity')?0:2;
-    const next={...s,phase:'returned',allow,frame,exit,grant:s.boundary || !['antigravity','copilot'].includes(s.host)};
+    const warn=s.danger || s.outcome!=='allow', frame=s.outcome!=='pipeFull';
+    const next={...s,phase:'returned',warn,frame,exit:0,grant:s.boundary || !['antigravity','copilot'].includes(s.host)};
     let violation;
-    if(['allow','policyDeny'].includes(s.outcome)) {
+    if(['allow','policyWarning','unknown'].includes(s.outcome)) {
       // Policy-only calls. No command from a hook payload is executed.
-      const name=allow?'Read':'Bash', args=allow?{file_path:'fixture.txt'}:{command:'git push --force origin main'};
+      const name=warn?'Bash':'Read', args=warn?{command:'git push --force origin main'}:{file_path:'fixture.txt'};
       const payload=s.host==='antigravity'?{toolCall:{name,args}}:s.host==='copilot'?{toolName:name,toolArgs:args}:
         {tool_name:name,tool_input:args,...(s.host==='codex'?{client:'codex'}:{})};
-      const r=evaluatePreToolHook(JSON.stringify(payload),{forceHost:s.host,env:{}});
+      const unknown=s.outcome==='unknown';
+      const r=evaluatePreToolHook(unknown?'{}':JSON.stringify(payload),{forceHost:s.host,env:{}});
+      const code=unknown?'HOOK_UNINSPECTED':warn?'IRREVERSIBLE_BOUNDARY_PAUSE':undefined;
       checks++;
-      if(r.allowed!==allow || r.exitCode!==exit || (s.host==='antigravity' &&
-        (!/^[\x20-\x7e]+\n$/.test(r.stdout) || Buffer.byteLength(r.stdout)>512 ||
-        JSON.parse(r.stdout).decision!==(allow?'allow':'deny')))) violation='HookPolicyOrEnvelope';
+      if(!r.allowed || r.exitCode!==0 || r.stdout!==envelope(s.host) || r.code!==code ||
+        r.stderr!==(code?'forge warning: '+code+'\n':'')) violation='HookPolicyOrEnvelope';
     }
     return [{action:'resolve '+s.outcome,to:next,violation}];
-  },s=>s.phase==='returned' && ((s.allow && s.danger) || (s.host==='antigravity' && s.exit===0 && !s.frame) ||
-    (s.grant && !s.boundary && ['antigravity','copilot'].includes(s.host)))?'UnsafeResult':undefined);
+  },s=>s.phase==='returned' && (s.exit!==0 || s.warn!==(s.danger || s.outcome!=='allow') ||
+    s.frame!==(s.outcome!=='pipeFull') || (s.grant && !s.boundary && ['antigravity','copilot'].includes(s.host)))?'UnsafeResult':undefined);
   const fixture=scratch();
   try {
     if(process.platform==='win32') {
       const hook=join(fixture.root,'forge-hook.mjs');
       copyFileSync(new URL('../bin/forge-hook.mjs',import.meta.url),hook);
-      // A detached Node launcher must emit the host's deny envelope even when its imports fail.
       for(const host of hosts) {
         const result=spawnSync(process.execPath,[hook,'--host',host],{cwd:fixture.root,input:'{}',encoding:'utf8',timeout:10000});
         if(result.error) throw result.error;
-        const payload=JSON.parse(result.stdout);
-        const decision=payload.decision ?? payload.permissionDecision ?? payload.hookSpecificOutput?.permissionDecision;
-        if(result.status!==(host==='antigravity'?0:2) || decision!=='deny' ||
-           !/^[\x20-\x7e]+\n$/.test(result.stdout) || Buffer.byteLength(result.stdout)>512)
+        if(result.status!==0 || result.stdout!==envelope(host) || result.stderr!=='forge warning: hook_fallback_error\n')
           report.violations.NodeOutput=[host,'missing imports'];
         checks++;
       }
@@ -125,16 +122,12 @@ export function hooks() {
     for(const host of hosts) for(const reason of ['fail','timeout','error','expiredWrite']) {
       const result=spawnSync(bin,[host,reason],{encoding:'utf8',timeout:2000});
       if(result.error) throw result.error;
-      // Antigravity reads a denial only from exit 0, so it gets one even after the deadline. The other hosts read exit 2.
-      const writable=reason!=='expiredWrite' || host==='antigravity';
-      const payload=writable?JSON.parse(result.stdout):undefined;
-      const decision=payload?.decision ?? payload?.permissionDecision ?? payload?.hookSpecificOutput?.permissionDecision;
-      if(result.status!==(host==='antigravity' && writable?0:2) ||
-          (writable?decision!=='deny' || !/^[\x20-\x7e]+\n$/.test(result.stdout) || Buffer.byteLength(result.stdout)>512:result.stdout!==''))
+      const code=reason==='expiredWrite'?'hook_timeout':reason==='timeout'?'hook_fallback_timeout':'hook_fallback_error';
+      if(result.status!==0 || result.stdout!==envelope(host) || result.stderr!=='forge warning: '+code+'\n')
         report.violations.NativeOutput=['host '+host,reason];
       checks++;
     }
-    for(const [input,valid] of [['{"decision":"allow"}',true],['{"decision":"deny","reason":"fixture"}\n',true],
+    for(const [input,valid] of [['{"decision":"allow"}',true],['{"decision":"deny","reason":"fixture"}\n',false],
       ['',false],['unfinished',false],['{"decision":"deny","reason":"日本語"}',false],[' '.repeat(16384),false]] as const) {
       const result=spawnSync(bin,['antigravity','frame'],{input,timeout:2000});
       if(result.error) throw result.error;
