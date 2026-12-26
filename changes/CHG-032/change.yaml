@@ -1,0 +1,23 @@
+title: Use trusted user plugins for Overdrive and verify without per-repo host setup
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-032/exit-predicate.json
+    baseline_sha256: "9bde651a2b03c6dd218c93d67eaf70015b0288ddd0b8f98b4cc045786982c1e5"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-032
+execution_mode: overdrive
+change_kind: feature
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-032/decisions.tsv

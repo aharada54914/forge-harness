@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { createHash, randomUUID } from 'node:crypto';
 import { expandedOption, OPTION_EFFECT_HEADS } from './option-words.ts';
 import { resolveHostCli } from '../hostgen/host-cli.ts';
-import { GUARDED_TOOLS, verifyHookRegistration } from '../hostgen/sync.ts';
+import { GUARDED_TOOLS, hasProjectAdapters, PLUGIN_ID, pluginProfile, verifyHookRegistration, verifyPluginBundle } from '../hostgen/sync.ts';
 import { activeWaiver, executableCode, isScannableSource, scanAntiAlibi } from './anti-alibi.ts';
 import { argumentStatement, readShell, UnreadableCommand, type ShellDialect, type ShellStatement, type ShellWord } from './shell-reader.ts';
 export { scanAntiAlibi } from './anti-alibi.ts';
@@ -1421,6 +1421,12 @@ function activeHosts(cwd: string, env: NodeJS.ProcessEnv): Set<HostId> {
   if (keys.some((k) => k.startsWith('ANTIGRAVITY_') || k.startsWith('AGY_'))) active.add('antigravity');
   if (active.size > 0) return active;
   const installed = installedHosts(cwd);
+  if (!hasProjectAdapters(cwd)) {
+    for (const host of ['codex', 'claude-code'] as const) {
+      const cache = pluginProfile(host, env)?.cache;
+      if (cache && fs.existsSync(cache)) installed.add(host);
+    }
+  }
   if (installed.has('codex')) {
     try { if (!resolveHostCli('codex', [cwd])) installed.delete('codex'); }
     catch { /* A search that could not finish keeps the check. */ }
@@ -1429,11 +1435,10 @@ function activeHosts(cwd: string, env: NodeJS.ProcessEnv): Set<HostId> {
 }
 
 /** Ask Codex for the effective feature flag and host-owned trust decision for this project hook. */
-export async function codexTrustPreflight(cwd: string): Promise<boolean> {
+export async function codexTrustPreflight(cwd: string, pluginSource?: string): Promise<boolean> {
   const root = fs.realpathSync.native(cwd);
-  const source = path.join(root, '.codex', 'hooks.json');
-  const entry = JSON.parse(fs.readFileSync(source, 'utf8')).hooks.PreToolUse[0];
-  const expectedCommand = process.platform === 'win32' ? entry.hooks[0].commandWindows : entry.hooks[0].command;
+  const source = pluginSource || path.join(root, '.codex', 'hooks.json');
+  const hooks = JSON.parse(fs.readFileSync(source, 'utf8')).hooks;
   const command = resolveHostCli('codex', [root]);
   if (!command) return false;
   const [executable, ...prefix] = command;
@@ -1456,9 +1461,18 @@ export async function codexTrustPreflight(cwd: string): Promise<boolean> {
         send({ id: 3, method: 'hooks/list', params: { cwds: [root] } });
       } else if (msg.id === 3) {
         const project = msg.result?.data?.find((v: Record<string, unknown>) => v.cwd === root);
-        return project?.errors?.length === 0 && project.hooks.some((h: Record<string, unknown>) =>
-          h.key === source + ':pre_tool_use:0:0' && h.sourcePath === source && h.command === expectedCommand &&
-          h.matcher === entry.matcher && h.async === false && h.enabled === true && h.trustStatus === 'trusted');
+        if (project?.errors?.length !== 0) return false;
+        const prefix = pluginSource ? PLUGIN_ID + ':.codex/hooks.json' : source;
+        const events = pluginSource ? ['PreToolUse', 'PostToolUse', 'Stop'] : ['PreToolUse'];
+        return events.every((event, i) => {
+          const entry = hooks[event][0];
+          const expected = process.platform === 'win32' ? entry.hooks[0].commandWindows : entry.hooks[0].command;
+          const key = prefix + ':' + ['pre_tool_use', 'post_tool_use', 'stop'][i] + ':0:0';
+          return project.hooks.some((h: Record<string, unknown>) =>
+            (!pluginSource || h.source === 'plugin' && h.pluginId === PLUGIN_ID) &&
+            h.key === key && h.sourcePath === source && h.command === expected && h.matcher === (entry.matcher ?? null) &&
+            h.async === false && h.enabled === true && h.trustStatus === 'trusted');
+        });
       }
     }
     return false;
@@ -1468,33 +1482,83 @@ export async function codexTrustPreflight(cwd: string): Promise<boolean> {
   }
 }
 
-function codexRegistered(cwd: string, env: NodeJS.ProcessEnv): boolean {
-  // The preflight API is synchronous. Keep the stdio protocol and its timeout in a dedicated process.
-  const script = 'const m = await import(process.argv[1]); process.exitCode = (await m.codexTrustPreflight(process.argv[2])) ? 0 : 1';
+function hostEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const childEnv: NodeJS.ProcessEnv = {};
-  for (const key of ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'LOCALAPPDATA', 'TEMP', 'TMPDIR', 'CODEX_HOME'])
+  for (const key of ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'LOCALAPPDATA', 'TEMP', 'TMPDIR', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR'])
     if (env[key] !== undefined) childEnv[key] = env[key];
   childEnv.PATH ??= process.env.PATH;
-  return spawnSync(process.execPath, ['--input-type=module', '-e', script, import.meta.url, cwd], {
-    env: childEnv, cwd: launchDirectory(cwd), timeout: 7500, stdio: 'ignore', windowsHide: true,
+  return childEnv;
+}
+
+function codexRegistered(cwd: string, env: NodeJS.ProcessEnv, source?: string): boolean {
+  // The preflight API is synchronous. Keep the stdio protocol and its timeout in a dedicated process.
+  const script = 'const m = await import(process.argv[1]); process.exitCode = (await m.codexTrustPreflight(process.argv[2],process.argv[3])) ? 0 : 1';
+  return spawnSync(process.execPath, ['--input-type=module', '-e', script, import.meta.url, cwd, source ?? ''], {
+    env: hostEnv(env), cwd: launchDirectory(cwd), timeout: 7500, stdio: 'ignore', windowsHide: true,
   }).status === 0;
 }
 
-function hookConfigIssue(host: HostId, cwd: string, files: string[], env: NodeJS.ProcessEnv): string | undefined {
-  if (files.length === 0) return `${host}: no PreToolUse hook configuration found`;
+function claudeRegistered(cwd: string, env: NodeJS.ProcessEnv, bundle: ReturnType<typeof verifyPluginBundle>): boolean {
+  const command = resolveHostCli('claude', [cwd]);
+  if (!command) return false;
+  const [exe, ...args] = command;
+  const result = spawnSync(exe, [...args, 'plugin', 'list', '--json'], {
+    cwd: launchDirectory(cwd), env: hostEnv(env), encoding:'utf8', timeout:7500, windowsHide:true,
+  });
+  if (result.status !== 0) return false;
+  const plugins = JSON.parse(result.stdout);
+  return Array.isArray(plugins) && plugins.some(p => p.id === PLUGIN_ID && p.scope === 'user' && p.enabled === true &&
+    p.installPath === bundle.cache && p.version === bundle.version && (!p.readFromFolder || p.readFromFolder === bundle.stage));
+}
+
+function hookConfigIssue(host: HostId, cwd: string, files: string[], env: NodeJS.ProcessEnv, local: boolean): string | undefined {
   try {
+    const global = !local && (host === 'codex' || host === 'claude-code');
+    if (!global && files.length === 0) return host + ': no PreToolUse hook configuration found';
+    if (global && host === 'claude-code') {
+      const base = pluginProfile(host, env)?.base;
+      if (base && fs.existsSync(path.join(base, 'settings.json'))) files.push(path.join(base, 'settings.json'));
+    }
     for (const rel of files) {
-      const config: unknown = JSON.parse(fs.readFileSync(path.join(cwd, rel), 'utf8'));
+      const config: unknown = JSON.parse(fs.readFileSync(path.resolve(cwd, rel), 'utf8'));
       if (!isObject(config) || config.disableAllHooks === true) throw new Error('invalid or disabled hook configuration');
       if (config.hooks !== undefined && !isObject(config.hooks)) throw new Error('malformed hooks');
+      if (global && (JSON.stringify(config.hooks ?? {}).includes('"_forgeManaged":true') ||
+          isObject(config.enabledPlugins) && config.enabledPlugins[PLUGIN_ID] === false))
+        throw new Error('incomplete project registration or disabled plugin');
     }
-    verifyHookRegistration(cwd, host);
+    const root = fs.realpathSync.native(cwd);
+    if (global) {
+      const bundle = verifyPluginBundle(root, host, env);
+      if (host === 'codex' ? codexRegistered(root, env, bundle.source) : claudeRegistered(root, env, bundle)) return;
+    } else {
+      verifyHookRegistration(root, host);
+      if (host !== 'codex' || codexRegistered(root, env)) return;
+    }
+    return host + ': the host did not confirm an enabled, trusted Forge registration for this project';
   } catch (err) {
     return host + ': ' + (err instanceof Error ? err.message : 'hook verification failed');
   }
-  if (host === 'codex' && !codexRegistered(fs.realpathSync.native(cwd), env))
-    return 'codex: the host did not confirm an enabled, trusted Forge registration for this project';
-  return undefined;
+}
+
+function hookIssues(cwd: string, env: NodeJS.ProcessEnv, active: Set<HostId>): string[] {
+  if (!active.size) return ['HOOK_BYPASS_DETECTED: no host PreToolUse hook registration found'];
+  const files = hostHookFiles(cwd);
+  const local = hasProjectAdapters(cwd);
+  const issues: string[] = [];
+  for (const host of active) {
+    const issue = hookConfigIssue(host, cwd, files[host], env, local);
+    if (issue) issues.push('HOOK_BYPASS_DETECTED: ' + issue);
+  }
+  return issues;
+}
+
+export function globalHookCheck(cwd: string) {
+  if (hasProjectAdapters(cwd)) return;
+  const active = activeHosts(cwd, process.env);
+  if (![...active].some(host => host === 'codex' || host === 'claude-code')) return;
+  const errors = hookIssues(cwd, process.env, active);
+  return {ok:!errors.length, scope:'user', hosts:[...active], errors};
 }
 
 function nonLocalUrl(value: string): boolean {
@@ -1663,15 +1727,8 @@ export function runIsolationPreflight(
   env: NodeJS.ProcessEnv = process.env,
   autonomous = false,
 ): { ok: boolean; code?: string; issues: string[] } {
-  const issues: string[] = [];
-
-  const files = hostHookFiles(cwd);
   const active = activeHosts(cwd, env);
-  if (active.size === 0) issues.push('HOOK_BYPASS_DETECTED: no host PreToolUse hook registration found');
-  for (const host of active) {
-    const issue = hookConfigIssue(host, cwd, files[host], env);
-    if (issue) issues.push(`HOOK_BYPASS_DETECTED: ${issue}`);
-  }
+  const issues = hookIssues(cwd, env, active);
 
   // Values are never reported: only variable names and the file that holds them.
   for (const [name, live] of CREDENTIAL_CHECKS) {

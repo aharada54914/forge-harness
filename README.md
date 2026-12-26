@@ -127,18 +127,23 @@ forge --version
 
 `npm link` は、このチェックアウトの `forge` を `PATH` から使えるようにします。グローバル領域に書き込めない環境では実行せず、以降の `forge` を `node /path/to/forge-harness/bin/forge.mjs` に読み替えます。
 
-**2. 初回コミット済みの対象プロジェクトを初期化し、環境を診断します。**
-テストコードとミュータント定義（`.mutations`）はプロジェクト側で用意します。すぐ試したい場合は、テストとミュータントが揃った Orders サンプルを参照してください。[Orders サンプル](examples/pilot-trial/run-pilot.ts)
-
-対象プロジェクトのルートディレクトリで実行します。
+**2. Codex と Claude Code はユーザー単位で一度だけ設定します。**
 
 ```sh
-forge init
+forge plugin install --only claude,codex
+```
+
+使うホストだけ指定できます。Codex で `/hooks` を開き、Forge プラグインの PreToolUse、PostToolUse、Stop の内容を確認して承認します。各ホストを再起動すると、プロジェクト用の Forge 設定がない Git リポジトリでも、この登録を使って Overdrive を開始・再開できます。ホスト自体によるフォルダーの信頼確認は別に行われます。
+
+初回コミット済みの対象プロジェクトで次を実行します。
+テストコードとミュータント定義（`.mutations`）はプロジェクト側で用意します。すぐ試したい場合は、テストとミュータントが揃った Orders サンプルを参照してください。[Orders サンプル](examples/pilot-trial/run-pilot.ts)
+
+```sh
 forge doctor --json
 forge doctor --isolation-preflight --json
 ```
 
-`forge doctor --json` の `activeHookLauncher` が、既定の `node-esm`（`forge-fast` を導入した場合は `native-c`）であることを確認します。`forge doctor --isolation-preflight --json` で `ok` が `true` で、`issues` が空なら隔離環境は正常です。OpenAI Codex を使う場合、初回に信頼確認を求められたら対象プロジェクトの `/hooks` で中身を確認して承認します。
+`forge doctor --json` の `activeHookLauncher` が、既定の `node-esm`（`forge-fast` を導入した場合は `native-c`）であることを確認します。`forge doctor --isolation-preflight --json` で `ok` が `true` で、`issues` が空なら隔離環境は正常です。既に `forge init` 済みの場合は引き続きプロジェクト設定を検証します。設定の破損やフックの無効化はエラーになります。プロジェクト用ファイルを生成する場合や Copilot、Antigravity を使う場合は `forge init` を実行します。
 
 **3. 小さな変更を 1 件、最後まで通します。**
 外部の AI は使いません。次の例は、合計に数量が入っていない注文計算を直します。自分のプロジェクトで試すときは、ファイル名とチェックを読み替えてください。
@@ -421,10 +426,10 @@ forge plugin install --only claude,codex,copilot,agy
 
 ```sh
 forge plugin install --only claude
-forge manifest sync --check
+forge doctor --isolation-preflight --json
 ```
 
-内部では `claude plugin marketplace add` と `claude plugin install` を呼び出します。プロジェクト側には `.claude/settings.json`（フック）、`.claude/agents/`（役割定義）、`.claude/skills/`（スキル）が生成されます。対象ツールが呼ばれる直前に `PreToolUse` フックが動き、許可または拒否を返します。
+内部では `claude plugin marketplace add` と `claude plugin install` を呼び出します。別途 `forge init` を実行した場合はプロジェクト側に `.claude/settings.json`（フック）、`.claude/agents/`（役割定義）、`.claude/skills/`（スキル）が生成されます。対象ツールが呼ばれる直前に `PreToolUse` フックが動き、許可または拒否を返します。
 
 `.claude/settings.json` には、シェルコマンドから書き込ませないファイルの一覧（`sandbox.filesystem.denyWrite`）も入ります。Claude Code のサンドボックスを有効にすると、OS がこの一覧を強制します。既定では無効です。有効にする前に、[アーキテクチャ解説の「Claude Code のサンドボックス」](docs/architecture.md)で制限を確認してください。
 
@@ -437,7 +442,7 @@ forge plugin install --only codex
 forge doctor --isolation-preflight --json
 ```
 
-設定は `.codex/hooks.json` と `.codex/agents/*.toml` に生成されます。初回は対象プロジェクトで `/hooks` を開き、生成されたランチャーと引数を確認して信頼を承認してください。ランチャーを再生成したあとも `forge doctor --isolation-preflight --json` で異常がないか確認できます。
+プラグインに `.codex/hooks.json` と `.codex/agents/*.toml` が含まれます。初回は `/hooks` を開き、生成されたランチャーと引数を確認して信頼を承認してください。ランチャーを再生成したあとも `forge doctor --isolation-preflight --json` で異常がないか確認できます。
 
 </details>
 
