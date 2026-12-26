@@ -83,6 +83,7 @@ else require('node:readline').createInterface({input:process.stdin}).on('line', 
   writeFileSync(join(local,'trust.json'),'{}');
   assert.equal(preflight().code,'HOOK_BYPASS_DETECTED');
   rmSync(join(local,'trust.json'));
-  writeFileSync(join(stage,'entry.mjs'),'process.exit(0)');
+  const entry = join(stage,'entry.mjs');
+  writeFileSync(entry, readFileSync(entry, 'utf8') + '\n');
   assert.equal(preflight().code,'HOOK_BYPASS_DETECTED');
 });
