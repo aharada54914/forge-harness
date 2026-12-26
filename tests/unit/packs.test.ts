@@ -186,9 +186,10 @@ test('the cloud skills and the manifest need no vendor plugin or MCP server', ()
     assert.match(text,/references\/verification\.md/);
   }
 });
-test('the guard refuses vendor MCP tools whose names it does not know', () => {
+test('unknown vendor MCP tools get an advisory warning', () => {
   for (const tool of ['mcp__aws__aws___renamed_tool','mcp__aws-api__call_aws','mcp__azure__storage','mcp__azure__brand_new_tool']) {
     const verdict = evaluatePreToolHook(JSON.stringify({tool_name:tool,tool_input:{command:'storage_account_create'}}),{cwd:harness,forceHost:'claude-code'});
-    assert.equal(verdict.allowed,false,tool);
+    assert.deepEqual([verdict.allowed, verdict.exitCode, verdict.stdout], [true, 0, ''], tool);
+    assert.match(verdict.stderr, /^forge warning: HOOK_UNINSPECTED/, tool);
   }
 });

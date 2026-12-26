@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { installPluginToHosts } from '../../src/hostgen/sync.ts';
+import { entryMjs, installPluginToHosts, renderHookFile } from '../../src/hostgen/sync.ts';
 
 const id = 'forge-harness@forge-harness-local';
 
@@ -21,6 +21,8 @@ for (const host of ['codex', 'claude-code']) test(host + ' verifies the live use
   assert.ok(install.ok, JSON.stringify(install.errors));
   const stage = install.steps[0].stagedDir;
   const codex = host === 'codex';
+  const descriptor = join(stage, codex ? '.codex-plugin/plugin.json' : '.claude-plugin/plugin.json');
+  assert.match(JSON.parse(readFileSync(descriptor, 'utf8')).description, /advisory pre-tool hooks/);
   if (codex) assert.equal(existsSync(join(stage, 'plugin.json')), false);
   const cli = codex ? 'codex' : 'claude';
   const version = JSON.parse(readFileSync(join(harness,'forge-manifest.json'),'utf8')).version;
@@ -65,6 +67,11 @@ else require('node:readline').createInterface({input:process.stdin}).on('line', 
   const hook = (dir: string, event: string[] = []) => spawnSync(process.execPath,
     ['--disallow-code-generation-from-strings',entry,'--host',host,'--cwd','.',...event],
     {env,cwd:dir,encoding:'utf8',input:JSON.stringify({cwd:dir,tool_name:'Write',tool_input:{file_path:join(cwd,'AGENTS.md'),content:'probe'}})});
+  const checkWarning = () => {
+    const result = hook(nested);
+    assert.deepEqual([result.status, result.stdout], [0, '']);
+    assert.match(result.stderr, /^forge warning: CONTROL_PLANE_TAMPERING/);
+  };
   for (const event of [[], ['post'], ['stop']]) {
     const idle = hook(cwd,event);
     assert.equal(idle.status,0,idle.stderr);
@@ -93,12 +100,12 @@ else require('node:readline').createInterface({input:process.stdin}).on('line', 
   mkdirSync(local,{recursive:true});
   writeFileSync(join(local,'trust.json'),'{}');
   assert.equal(preflight().code,'HOOK_BYPASS_DETECTED');
-  assert.match(hook(nested).stdout,/CONTROL_PLANE_TAMPERING/);
+  checkWarning();
   rmSync(join(local,'trust.json'));
   const change = join(cwd,'changes/CHG-001');
   mkdirSync(change,{recursive:true});
   writeFileSync(join(change,'change.yaml'),'change_id: CHG-001\n');
-  assert.match(hook(nested).stdout,/CONTROL_PLANE_TAMPERING/);
+  checkWarning();
   rmSync(join(change,'change.yaml'));
   writeFileSync(join(change,'state.json'),'{"state":"IMPLEMENTING"}');
   assert.match(hook(nested,['stop']).stdout,/forge verify --change CHG-001/);
@@ -106,4 +113,29 @@ else require('node:readline').createInterface({input:process.stdin}).on('line', 
   assert.equal(hook(nested,['stop']).status,0);
   writeFileSync(entry, readFileSync(entry, 'utf8') + '\n');
   assert.equal(preflight().code,'HOOK_BYPASS_DETECTED');
+});
+
+test('a stale launcher warns without running an unverified hook or blocking PreToolUse', t => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'forge-stale-')));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const entry = join(root, '.forge/hooks/entry.mjs');
+  mkdirSync(dirname(entry), {recursive:true});
+  mkdirSync(join(root, 'bin'));
+  writeFileSync(join(root, 'bin/forge-hook.mjs'), "process.stderr.write('untrusted');process.exit(42);");
+  writeFileSync(entry, entryMjs('.', 'stale'));
+  for (const host of ['codex', 'claude-code', 'copilot', 'antigravity'] as const) {
+    const result = spawnSync(process.execPath, [entry, '--host', host, '--cwd', '.'], {
+      cwd:root, encoding:'utf8', input:'sensitive-input',
+    });
+    assert.equal(result.status, 0, host);
+    assert.match(result.stderr, /HOOK_LAUNCHER_ERROR/);
+    assert.doesNotMatch(result.stderr, /untrusted|sensitive-input/);
+    if (host === 'antigravity') assert.deepEqual(JSON.parse(result.stdout), {decision:'allow'});
+    else assert.equal(result.stdout, '', host);
+    if (host === 'codex' || host === 'claude-code') {
+      const { hooks } = JSON.parse(renderHookFile(host, root, undefined, true, null));
+      assert.notEqual(hooks.PreToolUse[0].hooks[0].onFailure, 'block');
+      for (const event of ['PostToolUse', 'Stop']) assert.equal(hooks[event][0].hooks[0].onFailure, 'block');
+    }
+  }
 });
