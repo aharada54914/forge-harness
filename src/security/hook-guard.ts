@@ -487,7 +487,7 @@ const LOCAL_GIT = new Set(['add', 'commit', 'checkout', 'switch', 'merge', 'bran
   'fetch', 'pull', 'worktree', 'cherry-pick', 'merge-base', 'rev-list', 'describe', 'shortlog', 'reflog', 'remote']);
 // Project toolchains. Their effects are not inspectable, so every argument, redirection and inline script is
 // checked against the control plane instead.
-const DEV_HEADS = new Set(['codex', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'tsc', 'cc', 'clang', 'gcc', 'make',
+const DEV_HEADS = new Set(['claude', 'codex', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'tsc', 'cc', 'clang', 'gcc', 'make',
   'python', 'python3', 'pytest', 'go', 'cargo']);
 const INLINE_FLAG = /^(?:-[a-z]*[ecp]|--eval(?:=.*)?|--print(?:=.*)?|--command(?:=.*)?|-c)$/i;
 const INLINE_PROTECTED = /changes\/[^\s]*(?:state\.json|\.epochs|state\.lock|change\.ya?ml|decisions\.tsv)|\.forge(?![\w-])|\.claude\/settings|\.codex\/(?:hooks\.json|config\.toml)|\.github\/hooks|\.agents\/hooks\.json|(?:^|[^\w-])schemas\/|domain\/domain\.ya?ml|(?:^|\/)agents\.md|copilot-instructions\.md|workflow-improvements\/wfi-/i;
@@ -594,6 +594,8 @@ function writtenFiles(statement: ShellStatement, ctx: GuardContext): Array<{ wor
 
 /** Inline interpreter scripts (node -e, python -c, ...) may not name or assemble control-plane paths. */
 function inlineScriptViolation(head: string, words: string[], statement: string, ctx: GuardContext): Violation | undefined {
+  // Claude's -p prints a response and Codex's -c sets configuration. Neither evaluates inline code.
+  if (head === 'claude' || head === 'codex') return undefined;
   if (!DEV_HEADS.has(head) || !words.some(w => INLINE_FLAG.test(w))) return undefined;
   if (INLINE_OBFUSCATION.test(statement)) {
     return { code: 'OBFUSCATED_COMMAND', detail: `${head} inline script assembles or decodes code at run time`,
