@@ -135,6 +135,8 @@ forge plugin install --only claude,codex
 
 使うホストだけ指定できます。Codex で `/hooks` を開き、Forge プラグインの PreToolUse、PostToolUse、Stop の内容を確認して承認します。各ホストを再起動すると、プロジェクト用の Forge 設定がない Git リポジトリでも、この登録を使って Overdrive を開始・再開できます。ホスト自体によるフォルダーの信頼確認は別に行われます。
 
+ユーザー単位のフックは、Forge のプロジェクト設定か変更台帳がある作業場所で動きます。それ以外ではホストの権限設定に従い、Forge は操作を制限しません。プロジェクトごとの初期設定を省いても、Overdrive が最初の変更を登録すると保護が始まります。
+
 初回コミット済みの対象プロジェクトで次を実行します。
 テストコードとミュータント定義（`.mutations`）はプロジェクト側で用意します。すぐ試したい場合は、テストとミュータントが揃った Orders サンプルを参照してください。[Orders サンプル](examples/pilot-trial/run-pilot.ts)
 

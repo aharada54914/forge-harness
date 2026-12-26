@@ -487,7 +487,7 @@ const LOCAL_GIT = new Set(['add', 'commit', 'checkout', 'switch', 'merge', 'bran
   'fetch', 'pull', 'worktree', 'cherry-pick', 'merge-base', 'rev-list', 'describe', 'shortlog', 'reflog', 'remote']);
 // Project toolchains. Their effects are not inspectable, so every argument, redirection and inline script is
 // checked against the control plane instead.
-const DEV_HEADS = new Set(['node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'tsc', 'cc', 'clang', 'gcc', 'make',
+const DEV_HEADS = new Set(['codex', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'tsc', 'cc', 'clang', 'gcc', 'make',
   'python', 'python3', 'pytest', 'go', 'cargo']);
 const INLINE_FLAG = /^(?:-[a-z]*[ecp]|--eval(?:=.*)?|--print(?:=.*)?|--command(?:=.*)?|-c)$/i;
 const INLINE_PROTECTED = /changes\/[^\s]*(?:state\.json|\.epochs|state\.lock|change\.ya?ml|decisions\.tsv)|\.forge(?![\w-])|\.claude\/settings|\.codex\/(?:hooks\.json|config\.toml)|\.github\/hooks|\.agents\/hooks\.json|(?:^|[^\w-])schemas\/|domain\/domain\.ya?ml|(?:^|\/)agents\.md|copilot-instructions\.md|workflow-improvements\/wfi-/i;
@@ -535,6 +535,10 @@ function headOf(words: string[]): { head: string; rest: string[] } {
   if (/[\\/]/.test(executable) && !/^\/(?:usr\/)?bin\/[A-Za-z0-9_-]+$/.test(executable))
     throw new Error('Untrusted executable path');
   const head = path.basename(executable).toLowerCase().replace(/\.exe$/, '');
+  if (head === 'rtk') {
+    const cmd = i + (words[i + 1] === 'proxy' ? 2 : 1);
+    if (words[cmd] === 'git' || DEV_HEADS.has(words[cmd])) return { head: words[cmd], rest: words.slice(cmd + 1) };
+  }
   return { head, rest: words.slice(i + 1) };
 }
 
@@ -876,6 +880,18 @@ function checkStatement(statement: ShellStatement, ctx: GuardContext, depth: num
   const words = statement.words.map(w => w.text);
   const text = words.join(' ');
   const { head, rest } = headOf(words);
+  if (head === 'git') {
+    const first = rest[0] === '--no-pager' ? 1 : 0;
+    if (rest[first] === '-C') {
+      // Shell redirects are opened before Git changes directory.
+      const redirect = checkRedirects(statement, ctx);
+      if (redirect) return redirect;
+      const i = words.length - rest.length + first;
+      const target = changedDirectory({ ...statement, words: statement.words.slice(i, i + 2), redirects: [] }, ctx, true);
+      const args = [...statement.words.slice(0, i), ...statement.words.slice(i + 2)];
+      return checkStatement({ ...statement, words: args, redirects: [] }, target, depth);
+    }
+  }
   if (ONCE_REFUSED_HEADS.has(head) || words[0].toLowerCase() === 'command' || words.includes('--no-pager')) ctx.seen.onceRefused = true;
   if (OPTION_EFFECT_HEADS.has(head)) {
     if (statement.words.some(w => w.dynamic)) ctx.seen.expandedOption = true;
@@ -1050,8 +1066,8 @@ function changesDirectory({ words: [head] }: ShellStatement, ctx: GuardContext):
   return head !== undefined && CD_HEADS.has(ctx.shell === 'sh' ? head.text : head.text.toLowerCase());
 }
 
-/** The directory that a leading `cd DIR &&` selects for the statements after it. */
-function changedDirectory(statement: ShellStatement, ctx: GuardContext): string {
+/** Resolve a literal cd or Git -C before inspecting commands and their path operands. */
+function changedDirectory(statement: ShellStatement, ctx: GuardContext, gitOnly: boolean): GuardContext {
   const word = statement.words[1];
   if (statement.words.length !== 2 || statement.redirects.length || !word.text || word.dynamic || /^[-+]/.test(word.text) ||
       ctx.shell === 'powershell' && /[*?[]/.test(word.text))
@@ -1060,10 +1076,17 @@ function changedDirectory(statement: ShellStatement, ctx: GuardContext): string 
   const windows = process.platform === 'win32' && /^[a-z]:\\/i.test(word.raw) && word.raw !== word.text;
   if (windows && fs.existsSync(path.resolve(ctx.toolCwd ?? ctx.cwd, word.text))) throw new Error('Ambiguous working directory');
   const dir = fs.realpathSync.native(targetPath(windows ? word.raw : word.text, ctx));
-  const rel = path.relative(fs.realpathSync.native(ctx.cwd), dir);
-  if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('Working directory outside project');
   if (!fs.statSync(dir).isDirectory()) throw new Error('Invalid working directory');
-  return dir;
+  const project = fs.realpathSync.native(ctx.cwd);
+  if (gitOnly) {
+    for (let root = dir; root !== project; root = path.dirname(root)) {
+      if (fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })) return { ...ctx, cwd: root, toolCwd: dir };
+      if (root === path.dirname(root)) throw new Error('No Git checkout at target');
+    }
+  }
+  const rel = path.relative(project, dir);
+  if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('Working directory outside project');
+  return { ...ctx, toolCwd: dir };
 }
 
 function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation | undefined {
@@ -1095,7 +1118,8 @@ function checkCommand(command: string, ctx: GuardContext, depth = 0): Violation 
     const earlier: GuardContext[] = [];
     while (statements.length > 1 && statements[0].next === '&&' && changesDirectory(statements[0], ctx)) {
       earlier.push(scope);
-      scope = { ...scope, toolCwd: changedDirectory(statements.shift()!, scope) };
+      const cd = statements.shift()!;
+      scope = changedDirectory(cd, scope, statements.every(s => headOf(s.words.map(w => w.text)).head === 'git'));
     }
     // `cd DIR && a & b` changes the directory for the background job only. In cmd, & is an ordinary separator.
     if (scope !== ctx && ctx.shell !== 'cmd' && statements.some(s => s.next === '&')) throw new Error('Unsupported background job');
@@ -1270,6 +1294,8 @@ function inspect(call: NormalizedCall, ctx: GuardContext): Violation | undefined
     const door = checkMcp(mcp.server, mcp.tool);
     if (door) return door;
     if (/^(get|list|read|describe|search|find|view)(?:[A-Z_\-]|$)/.test(mcp.tool)) return;
+    if (!CLOUD_SERVER.test(mcp.server) && !CLOUD_SERVER.test(mcp.tool) &&
+        /^(?:send_message(?:_to_project)?|send_to_project|send_project_message|post_project_message)$/.test(mcp.tool)) return;
     throw new Error('Unrecognized MCP operation');
   }
   if (name === 'apply_patch') {
