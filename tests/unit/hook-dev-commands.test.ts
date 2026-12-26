@@ -50,6 +50,7 @@ test('developer commands and project messages defer to the host', t => {
   for (const tool of ['mcp__project__send_message', 'mcp__claude_ai__send_message_to_project', 'mcp__workspace__send_to_project'])
     assert.equal(decide(cwd, tool, { message: 'test' }), 'ALLOW', tool);
   for (const [command, code] of [
+    ['rtk proxy rg --pre custom-program total src', 'HOOK_FAIL_CLOSED'],
     ['rtk proxy npm test > AGENTS.md', 'CONTROL_PLANE_TAMPERING'],
     ['rtk proxy git -C ' + dir + ' commit --no-verify', 'HOOK_BYPASS_ATTEMPT'],
     ['git -C ' + dir + ' push --force origin main', 'IRREVERSIBLE_BOUNDARY_PAUSE'],
@@ -65,6 +66,7 @@ test('developer commands and project messages defer to the host', t => {
 test('Claude Code and Codex can call each other with developer prompts', t => {
   const cwd = project(t);
   for (const command of [
+    'rtk proxy cat src/order.ts', 'rtk proxy rg total src', 'rtk ls src',
     'claude -p "review the change"', 'rtk proxy claude --print "review the base64 decoder"',
     'codex exec "review the change"', 'rtk proxy codex exec -c model_reasoning_effort=high "review the base64 decoder"',
   ]) {
