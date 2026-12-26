@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Use trusted user plugins for Overdrive and verify without per-repo host setup",
+    "check_commands": [
+      "node --test tests/unit/global-hooks.test.ts"
+    ]
+  },
+  "playbook": "auto"
+}

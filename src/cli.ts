@@ -18,7 +18,7 @@ import { recordGateFailure } from './pure/transitions.ts';
 import { jcsSha256 } from './pure/jcs.ts';
 import { advancing, principlesAfter } from './overdrive/stopped-step.ts';
 import { validateAgainstSchemaFile } from './pure/schema-validator.ts';
-import { evaluatePreToolHook, runIsolationPreflight, scanAntiAlibi } from './security/hook-guard.ts';
+import { evaluatePreToolHook, globalHookCheck, runIsolationPreflight, scanAntiAlibi } from './security/hook-guard.ts';
 import { activeWaiver, isScannableSource } from './security/anti-alibi.ts';
 import { authenticatedReceipt, safeEnv, safeRepoOutputPath, runSandboxedCommand, tokenize, finding, gitHead, makeDiagnostic, readYamlFile, scrubSecrets, sha256File, walk, writeAtomic, type Diagnostic, type Finding } from './packs/support.ts';
 
@@ -351,7 +351,7 @@ async function verify(root: string, scope: string, watch?: WatchInput, id?: stri
     const dir = join(root,'changes');
     const ids = existsSync(dir) ? readdirSync(dir).filter(name => /^CHG-\d{3,}$/.test(name) && existsSync(join(dir,name,'state.json'))) : [];
     const projections = new Map<string, WorkflowRun>();
-    const sync = JSON.parse((await checkedHostSync(root)).stdout);
+    const sync = globalHookCheck(root) ?? JSON.parse((await checkedHostSync(root)).stdout);
     checks.push({ name: 'manifest', exitCode: sync.ok ? 0 : 1, detail: sync });
     const changes = join(root, 'changes');
     watch?.(changes);
