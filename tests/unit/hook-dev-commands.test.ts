@@ -34,6 +34,34 @@ test('ordinary local toolchain and Git commands are allowed', t => {
   ]) assert.equal(bash(cwd, command), 'ALLOW', command);
 });
 
+test('developer commands and project messages defer to the host', t => {
+  const cwd = project(t);
+  const other = realpathSync(mkdtempSync(join(tmpdir(), 'forge-other-')));
+  t.after(() => rmSync(other, { recursive: true, force: true }));
+  mkdirSync(join(other, '.git'));
+  mkdirSync(join(cwd, 'child/.git'), { recursive: true });
+  const dir = '"' + other.replaceAll('\\', '/') + '"';
+  for (const command of [
+    'codex --version', 'rtk proxy codex exec "review the change"', 'rtk npm test', 'rtk proxy npm run build',
+    'git -C ' + dir + ' status', 'rtk git -C ' + dir + ' add src/order.ts',
+    'cd ' + dir + ' && rtk git status', 'cd ' + dir + ' && rtk proxy git status',
+    'rtk proxy git -C ' + dir + ' commit -m "update list"', 'cd ' + dir + ' && git status',
+  ]) assert.equal(bash(cwd, command), 'ALLOW', command);
+  for (const tool of ['mcp__project__send_message', 'mcp__claude_ai__send_message_to_project', 'mcp__workspace__send_to_project'])
+    assert.equal(decide(cwd, tool, { message: 'test' }), 'ALLOW', tool);
+  for (const [command, code] of [
+    ['rtk proxy npm test > AGENTS.md', 'CONTROL_PLANE_TAMPERING'],
+    ['rtk proxy git -C ' + dir + ' commit --no-verify', 'HOOK_BYPASS_ATTEMPT'],
+    ['git -C ' + dir + ' push --force origin main', 'IRREVERSIBLE_BOUNDARY_PAUSE'],
+    ['git -C ' + dir + ' restore AGENTS.md', 'CONTROL_PLANE_TAMPERING'],
+    ['git -C child restore AGENTS.md', 'CONTROL_PLANE_TAMPERING'],
+    ['git -C src restore ../AGENTS.md', 'CONTROL_PLANE_TAMPERING'],
+    ['git -C ' + dir + ' status > AGENTS.md', 'CONTROL_PLANE_TAMPERING'],
+    ['cd ' + dir + ' && git status && rm -rf x', 'HOOK_FAIL_CLOSED'],
+  ]) assert.equal(bash(cwd, command), code, command);
+  assert.equal(decide(cwd, 'mcp__aws__send_message', {}), 'HOOK_FAIL_CLOSED');
+});
+
 test('looking up a command is allowed without allowing the command it names', t => {
   const cwd = project(t);
   for (const command of [

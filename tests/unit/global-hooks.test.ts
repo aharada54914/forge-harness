@@ -59,6 +59,17 @@ else require('node:readline').createInterface({input:process.stdin}).on('line', 
       command:process.platform === 'win32' ? entry.hooks[0].commandWindows : entry.hooks[0].command};
   }) : [{id,scope:'user',version,installPath:cache,readFromFolder:stage,enabled:true}];
   writeFileSync(reply,JSON.stringify(rows));
+  const entry = join(stage,'entry.mjs');
+  const nested = join(cwd,'src');
+  mkdirSync(nested);
+  const hook = (dir: string, event: string[] = []) => spawnSync(process.execPath,
+    ['--disallow-code-generation-from-strings',entry,'--host',host,'--cwd','.',...event],
+    {env,cwd:dir,encoding:'utf8',input:JSON.stringify({cwd:dir,tool_name:'Write',tool_input:{file_path:join(cwd,'AGENTS.md'),content:'probe'}})});
+  for (const event of [[], ['post'], ['stop']]) {
+    const idle = hook(cwd,event);
+    assert.equal(idle.status,0,idle.stderr);
+    assert.equal(idle.stdout,'');
+  }
   const ready = preflight();
   assert.equal(ready.ok,true, JSON.stringify(ready));
   assert.equal(run('verify').checks.find((c:{name:string}) => c.name === 'manifest').exitCode,0);
@@ -82,8 +93,17 @@ else require('node:readline').createInterface({input:process.stdin}).on('line', 
   mkdirSync(local,{recursive:true});
   writeFileSync(join(local,'trust.json'),'{}');
   assert.equal(preflight().code,'HOOK_BYPASS_DETECTED');
+  assert.match(hook(nested).stdout,/CONTROL_PLANE_TAMPERING/);
   rmSync(join(local,'trust.json'));
-  const entry = join(stage,'entry.mjs');
+  const change = join(cwd,'changes/CHG-001');
+  mkdirSync(change,{recursive:true});
+  writeFileSync(join(change,'change.yaml'),'change_id: CHG-001\n');
+  assert.match(hook(nested).stdout,/CONTROL_PLANE_TAMPERING/);
+  rmSync(join(change,'change.yaml'));
+  writeFileSync(join(change,'state.json'),'{"state":"IMPLEMENTING"}');
+  assert.match(hook(nested,['stop']).stdout,/forge verify --change CHG-001/);
+  mkdirSync(join(nested,'.git'));
+  assert.equal(hook(nested,['stop']).status,0);
   writeFileSync(entry, readFileSync(entry, 'utf8') + '\n');
   assert.equal(preflight().code,'HOOK_BYPASS_DETECTED');
 });

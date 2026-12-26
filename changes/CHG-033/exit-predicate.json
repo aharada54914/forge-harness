@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Limit global plugin hooks to Forge workspaces so ordinary projects keep host permissions",
+    "check_commands": [
+      "node --test tests/unit/global-hooks.test.ts"
+    ]
+  },
+  "playbook": "auto"
+}
