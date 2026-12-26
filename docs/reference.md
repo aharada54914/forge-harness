@@ -43,7 +43,7 @@ forge gate-calibration
 forge verify --change CHG-001
 ```
 
-取り込み時に別の変更も入ってコードが変わった場合、検証した版と取り込み後の版を照合して必要な検査を再実行します。1 行目が表示した 40 桁を `MERGE_SHA` の位置に入れてください。エージェントのフックは `$(...)` を含むコマンドを拒否するため、2 回に分けて実行します。従来のnpmプロジェクトに加えて、`package.json`を持たないプロジェクトでも、事前に定めたNode.jsやPythonの対応コマンドで試験でき、結果が空の場合は成功になりません。
+取り込み時に別の変更も入ってコードが変わった場合、検証した版と取り込み後の版を照合して必要な検査を再実行します。1 行目が表示した 40 桁を `MERGE_SHA` の位置に入れてください。従来のnpmプロジェクトに加えて、`package.json`を持たないプロジェクトでも、事前に定めたNode.jsやPythonの対応コマンドで試験でき、結果が空の場合は成功になりません。
 
 ```sh
 git rev-parse HEAD
@@ -318,7 +318,7 @@ SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-cont
 | `forge verify-skill init APP [--project]` | 対象アプリ向けの検証スキルを初期化 | 生成されたスキルファイル |
 | `forge manifest sync [--check] [--force]` | 4 ホスト設定を正本から再生成。`--check` で手動改変を検知 | 同期結果と対象ファイル一覧 |
 | `forge plugin install [--only HOST,...] [--dry-run] [--stage-only]` | `claude` / `codex` / `copilot` / `agy` へプラグイン登録 | ステージ結果または登録結果 |
-| `forge hook pre\|post\|stop --host HOST` | ホストの `PreToolUse`（境界・設定保護・`--no-verify` 遮断）・`PostToolUse`（Plankton 自動整形/リント/AI アンチパターン）・`Stop`（完了ゲート）を判定 | ホスト固有の stdout / stderr、`additionalContext`、終了コード |
+| `forge hook pre\|post\|stop --host HOST` | ホストの `PreToolUse`（検出事項の警告と記録）・`PostToolUse`（Plankton 自動整形/リント/AI アンチパターン）・`Stop`（完了ゲート）を判定 | ホスト固有の stdout / stderr、`additionalContext`、終了コード |
 | `forge build-fast` | 任意の高速化。POSIX 向け C11 クライアントをビルドし、続く `forge manifest sync` で登録（既定は全 OS で Node。Mac 実測: デーモンなし 48 ms / Node 82 ms、あり 2.2 ms / Node 82 ms） | `.forge/bin/forge-fast` |
 | `forge daemon start` / `status` / `stop` | 常駐カーネルデーモンの起動・状態確認・停止 | `socketPath`、稼働状態 |
 | `forge batch [DIR]` | 標準入力の JSON 配列（1〜256 件）をまとめて実行 | 各操作の `exitCode`・`stdout`・`stderr` 配列 |
@@ -333,7 +333,13 @@ SQL コマンド共通オプションは `--contract FILE`（既定 `db/sql-cont
 
 ### PreToolUse フックの実行条件
 
-Node.js の `--permission` を使う場合は、判定用の子プロセスを起動するために `--allow-child-process` も指定してください。指定しないと、すべての呼び出しが `hook_fallback_error` で拒否されます。`--allow-worker` も指定すると、フックが強制終了されたときに、処理が止まったままの判定用プロセスも制限時間の経過後に終了します。
+4 ホストとも PreToolUse は終了コード 0 で処理を続けます。Claude Code・Codex・Copilot の標準出力は空です。Antigravity だけは `{"decision":"allow"}` を返します。ホストの権限確認、OS の隔離、Overdrive の承認条件、完了検査、GitHub の差分検査はそれぞれ独立しています。
+
+検出事項は標準エラーの `forge warning: CODE` で確認できます。解析できない入力は `HOOK_UNINSPECTED`、時間切れは `hook_timeout` です。ユーザーのホームに書き込める場合は `.forge/hook-warnings.jsonl` に UTC 時刻、ホスト名、警告コードを記録します。入力やコマンド本文は保存しません。ランチャー自体の破損や起動不能など、記録処理を実行できないときは標準エラーだけに警告を出します。
+
+旧版の登録には拒否する処理が残っています。ユーザー単位のプラグインは更新後に一度登録し直し、ホストを再起動します。プロジェクト固有の旧ランチャーがある場合のみ、その登録を `forge manifest sync` で更新してください。
+
+Node.js の `--permission` を使う場合は、判定用の子プロセスを起動するために `--allow-child-process` も指定してください。指定しないと、`hook_fallback_error` の警告が出て、入力を検査できません。`--allow-worker` も指定すると、フックが強制終了されたときに、処理が止まったままの判定用プロセスも制限時間の経過後に終了します。
 
 判定のタイムアウトには、ホストへの最終応答の書き込みは含まれません。ホストが標準出力を読み取らずパイプが満杯になると、書き込みが止まることがあります。
 
@@ -477,7 +483,7 @@ npm run tlc -- /path/to/tla2tools.jar
 | リスク段階、承認、許可証、配送判定 | [OverdriveWorkflow](../formal/OverdriveWorkflow.tla) |
 | エポック公開、ロック、クラッシュ復旧 | [FencedEpochProtocol](../formal/FencedEpochProtocol.tla) |
 | 入れ子サンドボックスの権限包含 | [SeatbeltPrivilegeLattice](../formal/SeatbeltPrivilegeLattice.tla) |
-| ホスト別フックの許可・拒否・故障時動作 | [HostHookFailClosed](../formal/HostHookFailClosed.tla) |
+| ホスト別の警告と故障時の応答 | [HostHookAdvisory](../formal/HostHookAdvisory.tla) |
 | ハッシュ計算、検証コピー、マスク範囲 | [InputScopeEquivalence](../formal/InputScopeEquivalence.tla) |
 | SQL / Cloud の時刻と実リソース照合 | [SideEffectObservation](../formal/SideEffectObservation.tla) |
 | 基点 `CODEOWNERS` と免除承認者 | [WaiverBranchOwnership](../formal/WaiverBranchOwnership.tla) |

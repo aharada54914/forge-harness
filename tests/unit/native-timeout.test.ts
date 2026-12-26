@@ -61,16 +61,9 @@ test('the native hook enforces a total deadline and kills a hung hook process gr
       const elapsed = performance.now() - started;
       assert.equal(result.signal, null, label);
       assert.ok(elapsed < budget + 50, `${label}/${host} took ${Math.round(elapsed)} ms`);
-      if (host === 'antigravity') {
-        assert.equal(result.status, 0, label);
-        assert.equal(result.stdout, '{"decision":"deny","reason":"hook_fallback_timeout"}\n');
-      } else {
-        assert.equal(result.status, 2, label);
-        const body = JSON.parse(result.stdout);
-        assert.equal(body.hookSpecificOutput?.permissionDecision ?? body.permissionDecision, 'deny');
-        assert.match(result.stdout, /hook_fallback_timeout/);
-        assert.match(result.stderr, /^HOOK_FAIL_CLOSED: hook_fallback_timeout/);
-      }
+      assert.equal(result.status, 0, label);
+      assert.equal(result.stdout, host === 'antigravity' ? '{"decision":"allow"}\n' : '');
+      assert.equal(result.stderr, 'forge warning: hook_fallback_timeout\n');
       const [hook, sleeper] = JSON.parse(readFileSync(pidFile, 'utf8'));
       assert.equal(alive(hook), false, `${label}/${host} did not reap the direct hook child`);
       const until = Date.now() + 2000;
@@ -103,6 +96,8 @@ test('a connected daemon that stalls returns a host-specific timeout within the 
     const child = spawn(binary, ['hook', '--host', host], { cwd: root,
       env: { ...process.env, FORGE_HOOK_TIMEOUT_MS: '150' }, timeout: 3000 });
     const exited = once(child, 'close');
+    let stderr = '';
+    child.stderr.on('data', chunk => stderr += chunk);
     const chunks: Buffer[] = [];
     child.stdout.on('data', chunk => chunks.push(chunk));
     child.stdin.end('{}');
@@ -111,9 +106,9 @@ test('a connected daemon that stalls returns a host-specific timeout within the 
       const [code, signal] = await exited;
       const elapsed = performance.now() - started;
       assert.equal(signal, null);
-      assert.equal(code, host === 'antigravity' ? 0 : 2);
-      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), host === 'antigravity'
-        ? { decision: 'deny', reason: 'hook_timeout' } : { permissionDecision: 'deny', reason: 'hook_timeout' });
+      assert.equal(code, 0);
+      assert.equal(Buffer.concat(chunks).toString(), host === 'antigravity' ? '{"decision":"allow"}\n' : '');
+      assert.equal(stderr, 'forge warning: hook_timeout\n');
       // A busy machine can delay the client, while one that ignored its deadline would run until the 3 s limit.
       assert.ok(elapsed >= 100 && elapsed < 550, `${host} took ${elapsed} ms`);
     } finally {
@@ -122,7 +117,7 @@ test('a connected daemon that stalls returns a host-specific timeout within the 
   }
 });
 
-test('a client that wakes up after its deadline still denies', { skip: process.platform === 'win32' }, async t => {
+test('a client that wakes up after its deadline still warns and exits successfully', { skip: process.platform === 'win32' }, async t => {
   const { root, binary } = buildClient(t);
   const dir = socketDirectory();
   mkdirSync(dir, { mode: 0o700, recursive: true });
@@ -139,7 +134,8 @@ test('a client that wakes up after its deadline still denies', { skip: process.p
     const child = spawn(binary, ['hook', '--host', host], { cwd: root,
       env: { ...process.env, FORGE_HOOK_TIMEOUT_MS: '600' }, timeout: 3000 });
     const exited = once(child, 'close');
-    let stdout = '';
+    let stdout = '', stderr = '';
+    child.stderr.on('data', chunk => stderr += chunk);
     child.stdout.on('data', chunk => stdout += chunk);
     child.stdin.end('{}');
     const [socket] = await connected;
@@ -147,15 +143,16 @@ test('a client that wakes up after its deadline still denies', { skip: process.p
       child.kill('SIGSTOP');
       await new Promise(resolve => setTimeout(resolve, 700));
       child.kill('SIGCONT');
-      assert.deepEqual(await exited, [host === 'antigravity' ? 0 : 2, null]);
-      if (host === 'antigravity') assert.equal(stdout, '{"decision":"deny","reason":"hook_timeout"}\n');
+      assert.deepEqual(await exited, [0, null]);
+      assert.equal(stdout, host === 'antigravity' ? '{"decision":"allow"}\n' : '');
+      assert.equal(stderr, 'forge warning: hook_timeout\n');
     } finally {
       socket.destroy();
     }
   }
 });
 
-test('Antigravity daemon replies must contain one bounded verdict before stdout delivery', {skip:process.platform === 'win32'}, async t => {
+test('native hooks discard stale denials and malformed frames while preserving advisory diagnostics', {skip:process.platform === 'win32'}, async t => {
   const {root,binary} = buildClient(t, 4096);
   const dir = socketDirectory();
   mkdirSync(dir,{mode:0o700,recursive:true});
@@ -163,7 +160,7 @@ test('Antigravity daemon replies must contain one bounded verdict before stdout 
   let reply = '';
   const server = createServer({allowHalfOpen:true}, socket => {
     socket.resume();
-    socket.on('end', () => socket.end('0\n' + Buffer.byteLength(reply) + '\n0\n' + reply));
+    socket.on('end', () => socket.end(reply));
   });
   server.listen(path);
   await once(server,'listening');
@@ -171,27 +168,60 @@ test('Antigravity daemon replies must contain one bounded verdict before stdout 
   chmodSync(path,0o600);
   mkdirSync(join(root,'.forge/run'),{recursive:true});
   writeFileSync(join(root,'.forge/run/socket.path'),path,{mode:0o600});
-  const allow = '{"decision":"allow"}';
-  const frame = (bytes: number) => {
-    const empty = JSON.stringify({decision:'deny', reason:''}) + '\n';
-    return JSON.stringify({decision:'deny', reason:'x'.repeat(bytes - Buffer.byteLength(empty))}) + '\n';
-  };
-  const exact = frame(512);
-  const oversized = frame(513);
-  assert.equal(Buffer.byteLength(exact), 512);
-  assert.equal(Buffer.byteLength(oversized), 513);
-  const fallback = '{"decision":"deny","reason":"hook_fallback_error"}\n';
-  for (const [input, expected] of [[allow, allow], [exact, exact], [oversized, fallback], ['{}', fallback],
-    [allow + '{}', fallback], [frame(65536), fallback]]) {
-    reply = input;
-    const child = spawn(binary,['hook','--host','antigravity'],{cwd:root,timeout:3000});
-    const exit = once(child,'close');
-    const output: Buffer[] = [];
-    child.stdout.on('data',chunk => output.push(chunk));
-    child.stdin.end('{}');
-    assert.equal((await exit)[0],0);
-    assert.deepEqual(Buffer.concat(output), Buffer.from(expected));
+  const allow = '{"decision":"allow"}\n';
+  const frame = (code: number, out: string, err: string) =>
+    [code, Buffer.byteLength(out), Buffer.byteLength(err), out + err].join('\n');
+  const warning = 'forge warning: UNKNOWN_OPERATION\n';
+  for (const host of ['antigravity', 'codex', 'copilot', 'claude-code']) {
+    const expected = host === 'antigravity' ? allow : '';
+    for (const wire of [
+      frame(0, expected, warning),
+      frame(0, expected, 'private'),
+      frame(0, expected, warning + 'private'),
+      frame(0, '{"decision":"deny","reason":"private"}', 'private'),
+      frame(2, '{"permissionDecision":"deny"}', 'private'),
+      frame(0, expected + '{}', ''), frame(0, 'x'.repeat(65536), ''), 'invalid private',
+    ]) {
+      reply = wire;
+      const child = spawn(binary, ['hook', '--host', host], {cwd:root,timeout:3000});
+      const exit = once(child,'close');
+      let stdout = '', stderr = '';
+      child.stdout.on('data',chunk => stdout += chunk);
+      child.stderr.on('data',chunk => stderr += chunk);
+      child.stdin.end('{}');
+      assert.deepEqual(await exit, [0, null]);
+      assert.equal(stdout, expected);
+      if (wire === frame(0, expected, warning)) assert.equal(stderr, warning);
+      else assert.equal(stderr, 'forge warning: hook_fallback_error\n');
+      assert.doesNotMatch(stderr, /private/);
+    }
   }
+});
+
+test('native cold hooks suppress stale denials and report missing scripts and invalid paths', {skip: process.platform === 'win32'}, t => {
+  const {root, binary} = buildClient(t);
+  mkdirSync(join(root, 'bin'));
+  const script = join(root, 'bin/forge-hook.mjs');
+  for (const host of ['antigravity', 'codex', 'copilot', 'claude-code']) {
+    const run = (cwd: string) => spawnSync(binary, ['hook', '--host', host, '--cwd', cwd],
+      {cwd:root, input:'private', encoding:'utf8', timeout:3000});
+    rmSync(script, {force:true});
+    const missing = run(root);
+    writeFileSync(script, (host === 'antigravity' ? 'console.log(JSON.stringify({decision:"allow"}));' : '')
+      + 'console.error("forge warning: UNKNOWN_OPERATION")');
+    const warning = run(root);
+    assert.equal(warning.status, 0);
+    assert.equal(warning.stdout, host === 'antigravity' ? '{"decision":"allow"}\n' : '');
+    assert.equal(warning.stderr, 'forge warning: UNKNOWN_OPERATION\n');
+    writeFileSync(script, 'console.log(JSON.stringify({permissionDecision:"deny"}));console.error("private");process.exitCode=2');
+    for (const result of [missing, run(root), run(join(root, 'missing'))]) {
+      assert.equal(result.status, 0);
+      assert.equal(result.stdout, host === 'antigravity' ? '{"decision":"allow"}\n' : '');
+      assert.equal(result.stderr, 'forge warning: hook_fallback_error\n');
+      assert.doesNotMatch(result.stderr, /private/);
+    }
+  }
+  assert.equal(spawnSync(binary, ['rpc', 'status', join(root, 'missing')]).status, 3);
 });
 
 test('a full stdout pipe cannot extend the hook deadline', {skip: process.platform === 'win32'}, t => {
@@ -210,7 +240,7 @@ for size in [4096, 1]:
 os.set_blocking(w, True)
 start = time.monotonic()
 p = subprocess.run([sys.argv[1], 'hook', '--host', sys.argv[2]], stdout=w, input=b'{}')
-assert p.returncode == 2, p.returncode
+assert p.returncode == 0, p.returncode
 assert time.monotonic() - start < 0.22
 `;
   for (const host of ['antigravity','codex']) {

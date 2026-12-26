@@ -7,7 +7,7 @@ import test, {type TestContext} from 'node:test';
 import { HOST_IDS } from '../../src/contracts.ts';
 import { computeWorktreeStateDigest } from '../../src/ledger/worktree-digest.ts';
 import { renderHookFile } from '../../src/hostgen/sync.ts';
-import { evaluatePreToolHook } from '../../src/security/hook-guard.ts';
+import { checkedHook } from '../adversarial/check-hook.ts';
 import { analyzeAiAntiPatterns, computeRoutingTier, evaluatePostToolHook, evaluateStopHook, type ToolRunner } from '../../src/security/plankton-hook.ts';
 
 const harnessRoot = resolve(import.meta.dirname, '../..');
@@ -37,31 +37,30 @@ test('protected config writes are denied while reads and source edits pass', t =
   for (const file of names) {
     for (const payload of [edit(file), call('Edit', {Path:file, new_string:'x'}), shell('echo x > ' + file), shell('rm ' + file),
       call('apply_patch', {input:'*** Begin Patch\n*** Delete File: ' + file + '\n*** End Patch'})]) {
-      const decision = evaluatePreToolHook(payload, opts);
+      const decision = checkedHook(payload, opts);
       assert.equal(decision.code, 'CONFIG_PROTECTION', payload);
-      assert.match(decision.stderr, /ERROR:.*WHY:.*FIX:.*Human PR/);
     }
-    for (const read of [call('Read', {file_path:file}), shell('cat ' + file)]) assert.ok(evaluatePreToolHook(read, opts).allowed);
+    for (const read of [call('Read', {file_path:file}), shell('cat ' + file)]) assert.equal(checkedHook(read, opts).code, undefined);
   }
   for (const cmd of ['gcc module.c -o tsconfig.json', 'tee -a biome.json',
     `node -e "require('fs').writeFileSync('biome.json', '{}')"`]) {
-    assert.equal(evaluatePreToolHook(shell(cmd), opts).code, 'CONFIG_PROTECTION', cmd);
+    assert.equal(checkedHook(shell(cmd), opts).code, 'CONFIG_PROTECTION', cmd);
   }
   for (const payload of [edit('src/example.ts'), edit('notes.md'), edit('data.json'), shell('tsc -p tsconfig.json'),
     call('str_replace_editor', {command:'view', path:'biome.json'}),
-    shell('cp tsconfig.json backup.json')]) assert.ok(evaluatePreToolHook(payload, opts).allowed);
+    shell('cp tsconfig.json backup.json')]) assert.equal(checkedHook(payload, opts).code, undefined);
   put(opts.cwd, 'forge.config.json', '{"stacks":false}');
-  assert.equal(evaluatePreToolHook(edit('src/example.ts'), opts).code, 'HOOK_FAIL_CLOSED');
+  assert.equal(checkedHook(edit('src/example.ts'), opts).code, 'HOOK_UNINSPECTED');
 });
 
 test('Git hook bypass flags are denied only in option position', t => {
   const opts = project(t);
-  const decide = (cmd: string) => evaluatePreToolHook(shell('git ' + cmd), opts);
+  const decide = (cmd: string) => checkedHook(shell('git ' + cmd), opts);
   for (const sub of ['commit', 'merge', 'push', 'cherry-pick', 'revert']) assert.equal(decide(sub + ' --no-verify').code, 'HOOK_BYPASS_ATTEMPT');
   for (const cmd of ['commit -an', 'commit -nm hi', 'commit -n -m "x"']) assert.equal(decide(cmd).code, 'HOOK_BYPASS_ATTEMPT');
-  for (const cmd of ['log -n 5', 'diff', 'commit -am "ok"', 'commit -m "--no-verify"', 'commit -m "ok"', 'commit -- -n']) assert.ok(decide(cmd).allowed, cmd);
+  for (const cmd of ['log -n 5', 'diff', 'commit -am "ok"', 'commit -m "--no-verify"', 'commit -m "ok"', 'commit -- -n']) assert.equal(decide(cmd).code, undefined, cmd);
   config(opts.cwd, {plankton:{blockNoVerify:false}});
-  assert.ok(decide('commit -n').allowed);
+  assert.equal(decide('commit -n').code, undefined);
 });
 
 test('the analyzer uses TS syntax, counts comment lines and masks credential literals', () => {
@@ -202,7 +201,11 @@ test('CLI aliases dispatch each event and host registration preserves external h
     const input = event.startsWith('pre') ? edit('biome.json') : event.startsWith('post') ? edit('file.ts') : '{}';
     const child = spawnSync(process.execPath, [join(harnessRoot,'bin/forge.mjs'),'hook',event,'--host','codex'],
       {cwd:opts.cwd,input,encoding:'utf8'});
-    assert.equal(child.status, event.startsWith('pre') ? 2 : 0, child.stderr);
+    assert.equal(child.status, 0, child.stderr);
+    if (event.startsWith('pre')) {
+      assert.equal(child.stdout, '');
+      assert.equal(child.stderr.trimEnd(), 'forge warning: CONFIG_PROTECTION');
+    }
     if (event.startsWith('post')) assert.equal(JSON.parse(child.stdout).hookEventName, 'PostToolUse');
     if (event === 'stop') assert.equal(child.stdout, '');
   }

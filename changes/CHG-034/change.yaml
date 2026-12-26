@@ -1,0 +1,23 @@
+title: "Make Forge PreToolUse advisory for all hosts, including unknown commands and hook failures"
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-034/exit-predicate.json
+    baseline_sha256: "014928b6222674aba2e7591f5b889e1235378ea5e2bd674087c8ca0bb93581ed"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-034
+execution_mode: overdrive
+change_kind: feature
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-034/decisions.tsv

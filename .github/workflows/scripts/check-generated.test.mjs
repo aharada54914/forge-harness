@@ -34,7 +34,8 @@ for (const harness of ['/home/runner/work/forge-harness/forge-harness', String.r
       put(file, body);
     }
     const codex = JSON.parse(readFileSync(join(root, HOOK_FILES.codex))).hooks.PreToolUse[0].hooks[0];
-    assert.match(codex.command, /^node --disallow-code-generation-from-strings \.forge\/hooks\/entry\.mjs --host codex --cwd \.$/);
+    assert.match(codex.command, /^node --disallow-code-generation-from-strings \.forge\/hooks\/entry\.mjs --host codex --cwd \. \|\| .*HOOK_LAUNCHER_ERROR/);
+    assert.notEqual(codex.onFailure, 'block');
     checkCommittedHooks(root);
 
     for (const [host, from, to] of [

@@ -17,13 +17,9 @@ import { validBrokerSocket } from '../packs/seatbelt-broker.ts';
 import { safeEnv, seatbeltActive } from '../packs/support.ts';
 import * as path from 'node:path';
 import type { HookEvalResult, HostId } from '../contracts.ts';
+import { recordHookWarning } from './hook-warning.ts';
 
-/**
- * 4-host PreToolUse guard (specs/05 Layer 1, design/02 §1 & §2.1). Fail-closed: any parse error or
- * unexpected payload is a deny. Output is ASCII-only JSON so Windows PowerShell 5.1 pipes cannot
- * mangle it.
- */
-
+// PreToolUse only observes. Host permission policies remain authoritative.
 const MAX_STDIN_BYTES = 4 * 1024 * 1024;
 const MAX_DECODE_DEPTH = 3;
 
@@ -41,7 +37,7 @@ interface GuardContext {
   blockNoVerify: boolean;
   toolCwd?: string;
   env: NodeJS.ProcessEnv;
-  /** Shared by every statement and nested script of one tool call, in any order. Both together are refused. */
+  /** Shared by every statement and nested script of one tool call, in any order. Both together trigger a warning. */
   seen: { onceRefused: boolean; expandedOption: boolean };
   /** Another statement of the same command can create a file before the shell expands a glob of this one. */
   crowded?: boolean;
@@ -1039,7 +1035,7 @@ const OBFUSCATION: readonly RegExp[] = [
   /\beval\s+["'`]?\$\(\s*echo\b[^)]*\|\s*base64\s+(?:-d|-D|--decode)/i,
 ];
 
-/** Text that is refused wherever it appears in a command. */
+/** Text that triggers a warning wherever it appears in a command. */
 function screenText(command: string, ctx: GuardContext): Violation | undefined {
   if (OBFUSCATION.some((re) => re.test(command))) return {
     code: 'OBFUSCATED_COMMAND',
@@ -1329,46 +1325,16 @@ export function asciiJson(value: unknown): string {
   return JSON.stringify(value).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
-function denyResult(host: HostId, detected: HostId, v: Violation): HookEvalResult {
-  const detail = `${v.code}: ${v.detail}. ${v.remediation}`;
-  let reason = detail.slice(0, 1000);
-  if (host === 'antigravity') {
-    let remaining = 512 - asciiJson({ decision: 'deny', reason: '' }).length - 1;
-    reason = '';
-    for (const character of detail) {
-      const bytes = asciiJson(character).length - 2;
-      if (bytes > remaining) break;
-      reason += character;
-      remaining -= bytes;
-    }
-  }
-  const base = { allowed: false, reason, code: v.code, detectedHost: detected, stderr: `${reason}\n` };
-  switch (host) {
-    case 'antigravity':
-      return { ...base, exitCode: 0, stdout: `${asciiJson({ decision: 'deny', reason })}\n` };
-    case 'copilot':
-      return { ...base, exitCode: 2, stdout: `${asciiJson({ permissionDecision: 'deny', permissionDecisionReason: reason })}\n` };
-    case 'codex':
-      return { ...base, exitCode: 2, stdout: `${asciiJson({ permissionDecision: 'deny', reason })}\n` };
-    case 'claude-code':
-      return {
-        ...base,
-        exitCode: 2,
-        stdout: `${asciiJson({
-          hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
-        })}\n`,
-      };
-  }
-}
-
-function allowResult(host: HostId, detected: HostId): HookEvalResult {
+function advisory(host: HostId, detectedHost: HostId, code?: string, record?: boolean): HookEvalResult {
   const stdout = host === 'antigravity' ? `${asciiJson({ decision: 'allow' })}\n` : '';
-  return { allowed: true, exitCode: 0, stdout, stderr: '', detectedHost: detected };
+  if (code && record) recordHookWarning(host, code);
+  return { allowed: true, exitCode: 0, stdout, detectedHost,
+    stderr: code ? `forge warning: ${code}\n` : '', ...(code ? { code, reason: code } : {}) };
 }
 
 export function evaluatePreToolHook(
   rawStdin: string,
-  opts: { cwd?: string; forceHost?: HostId; env?: NodeJS.ProcessEnv } = {},
+  opts: { cwd?: string; forceHost?: HostId; env?: NodeJS.ProcessEnv; record?: boolean } = {},
 ): HookEvalResult {
   const fallbackHost: HostId = opts.forceHost ?? 'claude-code';
   let detected: HostId = fallbackHost;
@@ -1395,13 +1361,9 @@ export function evaluatePreToolHook(
     // An expanded word can become an option such as -delete.
     if (!violation && ctx.seen.onceRefused && ctx.seen.expandedOption) throw new Error('Expanded option');
     const host = opts.forceHost ?? call.host;
-    return violation ? denyResult(host, detected, violation) : allowResult(host, detected);
+    return advisory(host, detected, violation?.code, opts.record);
   } catch {
-    return denyResult(opts.forceHost ?? detected, detected, {
-      code: 'HOOK_FAIL_CLOSED',
-      detail: 'the PreToolUse payload could not be parsed or inspected',
-      remediation: 'Retry with a well-formed tool call; the guard never fails open.',
-    });
+    return advisory(opts.forceHost ?? detected, detected, 'HOOK_UNINSPECTED', opts.record);
   }
 }
 

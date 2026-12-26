@@ -291,7 +291,7 @@ flowchart TD
 
 ## 7. 4 ホスト決定論的アダプター同期
 
-Claude Code・OpenAI Codex・GitHub Copilot・Google Antigravity の 4 つは、設定ファイルの場所もツール名もフックの拒否プロトコルも異なります。これを実行時に毎回変換すると遅くなり、変換バグも入り込みます。Forge Harness は `forge-manifest.json` を正本（基準となる定義ファイル）として、`forge manifest sync` の実行時に 4 ホスト分の設定ファイルへツール名や役割を直接書き出します。
+Claude Code・OpenAI Codex・GitHub Copilot・Google Antigravity の 4 つは、設定ファイルの場所もツール名もフックの応答形式も異なります。これを実行時に毎回変換すると遅くなり、変換バグも入り込みます。Forge Harness は `forge-manifest.json` を正本（基準となる定義ファイル）として、`forge manifest sync` の実行時に 4 ホスト分の設定ファイルへツール名や役割を直接書き出します。
 
 ```mermaid
 flowchart TD
@@ -302,26 +302,26 @@ flowchart TD
     copilot[".github/ (GitHub Copilot)"]
     agy[".agents/ (Google Antigravity)"]
     common["共通のフック判定ロジック (src/security/hook-guard.ts)"]
-    deny["終了コード 2 で拒否"]
-    frame["終了コード 0 + ASCII JSON (最大 512 B) で拒否"]
+    notify["終了コード 0、標準出力なし"]
+    frame["終了コード 0 + allow の ASCII JSON"]
 
     manifest --> sync
     sync --> claude --> common
     sync --> codex --> common
     sync --> copilot --> common
     sync --> agy --> common
-    common -->|"Claude / Codex / Copilot"| deny
+    common -->|"Claude / Codex / Copilot"| notify
     common -->|"Antigravity"| frame
 ```
 
 左の正本（`forge-manifest.json`）から `manifest sync` が 4 ホスト分の設定を生成するため、実行時のツール名変換コストはゼロです。生成された設定が手で書き換えられていないかは `forge manifest sync --check` でいつでも検知できます。
 
-| ホスト | macOS / Linux | Windows ネイティブ | 拒否の伝え方 |
+| ホスト | macOS / Linux | Windows ネイティブ | PreToolUse の応答 |
 | --- | --- | --- | --- |
-| Claude Code | Node ランチャー（任意で `forge-fast`） | Node / PowerShell | 終了コード `2` |
-| OpenAI Codex | Node ランチャー（`/hooks` で信頼承認） | Node / PowerShell（信頼承認） | 終了コード `2` |
-| GitHub Copilot | CLI のフック登録 | Node / PowerShell | 終了コード `2` |
-| Google Antigravity | `agy` のフック登録 | Node / PowerShell | 終了コード `0` ＋改行込み 512 B 以下の ASCII JSON |
+| Claude Code | Node ランチャー（任意で `forge-fast`） | Node / PowerShell | 終了コード `0`、標準出力なし |
+| OpenAI Codex | Node ランチャー（`/hooks` で信頼承認） | Node / PowerShell（信頼承認） | 終了コード `0`、標準出力なし |
+| GitHub Copilot | CLI のフック登録 | Node / PowerShell | 終了コード `0`、標準出力なし |
+| Google Antigravity | `agy` のフック登録 | Node / PowerShell | 終了コード `0` ＋ `{"decision":"allow"}` |
 
 `forge init` と `forge manifest sync` は、全 OS で既定の Node ランチャーを登録し、`forge-fast` はコンパイルしません。macOS / Linux では `forge build-fast` の後に `forge manifest sync` を実行すると `forge-fast` が登録され、以後の sync はソースが新しければ再ビルドします。本体を更新した後は、導入先のプロジェクトごとに `forge build-fast` と `forge manifest sync` を実行してください。実行するまでは古い `forge-fast` が使われます。Mac での実測は、デーモンなしで `forge-fast` 48 ms・Node 82 ms、デーモンありで `forge-fast` 2.2 ms・Node 82 ms です。
 

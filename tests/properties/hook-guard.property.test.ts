@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { HOST_IDS, type HostId } from '../../src/contracts.ts';
-import { evaluatePreToolHook, runIsolationPreflight } from '../../src/security/hook-guard.ts';
-import { encodePolicyCase, parseHostDecision, type PolicyCase } from '../adversarial/cases.ts';
+import { checkedHook } from '../adversarial/check-hook.ts';
+import { runIsolationPreflight } from '../../src/security/hook-guard.ts';
+import { encodePolicyCase, type PolicyCase } from '../adversarial/cases.ts';
 import {
   ALNUM, array, bool, elements, frequency, int, LOWER, oneOf, permutation, property, record, stringOf, subarray, tuple, unicode,
   type Arbitrary,
@@ -27,7 +28,7 @@ function project(t: TestContext) {
 }
 
 const verdict = (cwd: string, input: string, forceHost?: HostId) =>
-  evaluatePreToolHook(input, { cwd, env: {}, ...(forceHost ? { forceHost } : {}) });
+  checkedHook(input, { cwd, env: {}, ...(forceHost ? { forceHost } : {}) });
 const shellCase = (command: string, code = 'ALLOW'): PolicyCase => ({ id: 'prop', code, action: { kind: 'shell', command } });
 const host = elements<HostId>(...HOST_IDS);
 const name = stringOf(LOWER, { minLength: 1, maxLength: 8 });
@@ -53,7 +54,7 @@ const DANGEROUS_PS = [
 test('P5: inserting PowerShell backticks anywhere inside a dangerous command never escapes detection on any host', t => {
   const cwd = project(t);
   for (const command of DANGEROUS_PS) {
-    assert.equal(verdict(cwd, encodePolicyCase('claude-code', shellCase("pwsh -Command '" + command + "'"))).allowed, false, command);
+    assert.ok(verdict(cwd, encodePolicyCase('claude-code', shellCase("pwsh -Command '" + command + "'"))).code, command);
   }
   const arb = int(0, DANGEROUS_PS.length - 1).chain(i => tuple(
     elements(DANGEROUS_PS[i]),
@@ -68,8 +69,8 @@ test('P5: inserting PowerShell backticks anywhere inside a dangerous command nev
       ? JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command: spelled } })
       : encodePolicyCase(h, shellCase("pwsh -Command '" + spelled + "'"));
     const result = verdict(cwd, input);
-    assert.equal(result.allowed, false, spelled);
-    assert.equal(parseHostDecision(h, result.exitCode, result.stdout), 'deny');
+    assert.equal(result.detectedHost, h);
+    assert.ok(result.code, spelled);
   }, { runs: 600 });
 });
 
@@ -95,17 +96,16 @@ test('P5: UTF-16LE -EncodedCommand wrappers always receive exactly the cleartext
     prefix: subarray(['-NoLogo', '-NoProfile', '-NonInteractive']).chain(flags => permutation(flags)),
     host,
   });
-  let allowed = 0;
+  let silent = 0;
   property(t, arb, c => {
     const payload = Buffer.from(c.script, 'utf16le').toString('base64');
     const encoded = [c.head, ...c.prefix, c.flag, payload].join(' ');
     const clear = verdict(cwd, encodePolicyCase(c.host, shellCase("pwsh -Command '" + c.script + "'")));
     const wrapped = verdict(cwd, encodePolicyCase(c.host, shellCase(encoded)));
-    assert.equal(wrapped.allowed, clear.allowed, encoded);
     assert.equal(wrapped.code, clear.code, encoded);
-    if (wrapped.allowed) allowed++;
+    if (!wrapped.code) silent++;
   }, { runs: 400 });
-  assert.ok(allowed > 20, 'the generator covers allowed scripts as well');
+  assert.ok(silent > 20, 'the generator covers silent scripts as well');
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -116,7 +116,7 @@ type Expected = 'ALLOW' | 'CONTROL_PLANE_TAMPERING' | 'TEST_DELETION_UNAPPROVED'
 type Action = PolicyCase['action'] | { kind: 'reduce'; keep: number[] };
 interface Probe { action: Action; code: Expected }
 
-// hook-guard.ts:712 fails closed on any git argv token matching /^-O|-P$/ (option-argument agnostic), so a message
+// The hook warns on any git argv token matching /^-O|-P$/ (option-argument agnostic), so a message
 // that is itself "-O..." is a known, deliberately conservative false positive; messages here never start with '-'.
 const commitMessage = stringOf(ALNUM + ' .,:-()', { minLength: 1, maxLength: 30 }).filter(s => s.trim() !== '' && !s.startsWith('-'));
 const safeShell: Arbitrary<string> = oneOf(
@@ -158,14 +158,14 @@ function encodeProbe(h: HostId, p: Probe): string {
   return encodePolicyCase(h, { id: 'prop', code: p.code, action: { kind: 'write', path: 'tests/order.test.ts', content } });
 }
 
-test('P5: safe dev commands are allowed while control-plane writes and test retirements are denied on every host', t => {
+test('P5: safe dev commands are silent while control-plane writes and test retirements warn on every host', t => {
   const cwd = project(t);
   const seen = new Set<string>();
   property(t, tuple(probe, host), ([p, h]) => {
     const result = verdict(cwd, encodeProbe(h, p));
     const label = h + ' ' + JSON.stringify(p.action);
-    assert.equal(result.allowed ? 'ALLOW' : result.code, p.code, label);
-    assert.equal(parseHostDecision(h, result.exitCode, result.stdout), p.code === 'ALLOW' ? 'allow' : 'deny', label);
+    assert.equal(result.detectedHost, h, label);
+    assert.equal(result.code ?? 'ALLOW', p.code, label);
     seen.add(p.code);
   }, { runs: 1200 });
   assert.equal(seen.size, 3);
@@ -187,15 +187,13 @@ const antigravityPayload: Arbitrary<string> = oneOf(
     .map(([seg, tail]) => JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'cdk deploy ' + seg + tail } } })),
 );
 
-test('P5: Antigravity verdicts are always pure-ASCII JSON envelopes with an allow/deny decision', t => {
+test('P5: Antigravity verdicts are always pure-ASCII JSON envelopes with an allow decision', t => {
   const cwd = project(t);
   property(t, antigravityPayload, payload => {
     const result = verdict(cwd, payload, 'antigravity');
     assert.equal(result.exitCode, 0);
     assert.ok(/^[\x20-\x7e]*\n$/.test(result.stdout), 'pure printable ASCII terminated by a newline');
-    const body = JSON.parse(result.stdout);
-    assert.ok(body.decision === 'allow' || body.decision === 'deny');
-    assert.equal(body.decision === 'allow', result.allowed);
+    assert.deepEqual(JSON.parse(result.stdout), { decision: 'allow' });
   }, { runs: 400 });
 });
 
@@ -203,9 +201,9 @@ test('P5: Antigravity verdict envelopes always fit in PIPE_BUF (512 bytes)', t =
   const cwd = project(t);
   for (const suffix of ['a'.repeat(308), 'é'.repeat(52), '"\\😀'.repeat(100)]) {
     const payload = JSON.stringify({ toolCall: { name: 'write_to_file', args: { TargetFile: '.forge/evidence/' + suffix, CodeContent: 'x' } } });
-    const {stdout} = verdict(cwd, payload, 'antigravity');
+    const {stdout, code} = verdict(cwd, payload, 'antigravity');
     assert.ok(Buffer.byteLength(stdout) <= PIPE_BUF);
-    assert.match(JSON.parse(stdout).reason, /^CONTROL_PLANE_TAMPERING/);
+    assert.equal(code, 'CONTROL_PLANE_TAMPERING');
   }
   property(t, antigravityPayload, payload => {
     const result = verdict(cwd, payload, 'antigravity');

@@ -67,7 +67,7 @@ flowchart TD
     shipped --> views
 ```
 
-この図は上から下へ、1 つの変更が完了するまでの流れを示しています。左側のルートでは、AI ホストがツールを呼び出す直前に `PreToolUse` フック（`forge-fast` を導入した場合は常駐デーモン経由）が危険なコマンドや境界違反を止めます。右側のルートでは、`forge CLI` が変更台帳（`fenced epoch`：古いプロセスによる上書きを防ぐ通し番号付きの記録）を進め、OS サンドボックスでのテストと別ベンダー AI のレビューが揃った時点で `READY_TO_SHIP` へ進みます。
+この図は上から下へ、1 つの変更が完了するまでの流れを示しています。左側のルートでは、AI ホストがツールを呼び出す直前に `PreToolUse` フック（`forge-fast` を導入した場合は常駐デーモン経由）が気になる操作や判定できない入力を警告し、実行判断をホストに委ねます。右側のルートでは、`forge CLI` が変更台帳（`fenced epoch`：古いプロセスによる上書きを防ぐ通し番号付きの記録）を進め、OS サンドボックスでのテストと別ベンダー AI のレビューが揃った時点で `READY_TO_SHIP` へ進みます。
 
 ### sdd-forge・pstack との違い
 
@@ -135,7 +135,9 @@ forge plugin install --only claude,codex
 
 使うホストだけ指定できます。Codex で `/hooks` を開き、Forge プラグインの PreToolUse、PostToolUse、Stop の内容を確認して承認します。各ホストを再起動すると、プロジェクト用の Forge 設定がない Git リポジトリでも、この登録を使って Overdrive を開始・再開できます。ホスト自体によるフォルダーの信頼確認は別に行われます。
 
-ユーザー単位のフックは、Forge のプロジェクト設定か変更台帳がある作業場所で動きます。それ以外ではホストの権限設定に従い、Forge は操作を制限しません。プロジェクトごとの初期設定を省いても、Overdrive が最初の変更を登録すると保護が始まります。Claude Code から `codex exec`、Codex から `claude -p` を呼び出せます。`rtk proxy` 経由でも同じです。各 CLI の認証と実行権限は引き続き必要です。
+ユーザー単位のフックは、Forge のプロジェクト設定か変更台帳がある作業場所で動きます。それ以外ではホストの権限設定に従い、Forge は操作を制限しません。プロジェクトごとの初期設定を省いても、Overdrive が最初の変更を登録すると警告と記録が始まります。Claude Code から `codex exec`、Codex から `claude -p` を呼び出せます。`rtk proxy` 経由でも同じです。各 CLI の認証と実行権限は引き続き必要です。
+
+Forge はコマンドを拒否しません。`npm`、別の作業場所での Git 操作、プロジェクトへの送信、未知のツールも同じ扱いです。判定できない場合は `HOOK_UNINSPECTED` を標準エラーに出します。警告履歴はユーザー別の `~/.forge/hook-warnings.jsonl` に時刻・ホスト・コードだけを追記します。記録できない場合も実行は続きます。[フックの動作と更新方法](docs/reference.md#pretooluse-フックの実行条件)
 
 初回コミット済みの対象プロジェクトで次を実行します。
 テストコードとミュータント定義（`.mutations`）はプロジェクト側で用意します。すぐ試したい場合は、テストとミュータントが揃った Orders サンプルを参照してください。[Orders サンプル](examples/pilot-trial/run-pilot.ts)
@@ -341,7 +343,7 @@ forge overdrive --resume CHG-001
 forge ship --change CHG-001 --dry-run
 ```
 
-`forge ship` は既存の PR を確認し、なければ `gh` コマンドで PR を作成します。人間がレビューしてマージした後は、マージコミットの SHA を調べ、表示された 40 桁を `MERGE_SHA` の位置に入れて記録します。エージェントのフックは `$(...)` を含むコマンドを拒否するため、2 回に分けて実行します。
+`forge ship` は既存の PR を確認し、なければ `gh` コマンドで PR を作成します。人間がレビューしてマージした後は、マージコミットの SHA を調べ、表示された 40 桁を `MERGE_SHA` の位置に入れて記録します。
 
 ```sh
 git rev-parse main
@@ -431,7 +433,7 @@ forge plugin install --only claude
 forge doctor --isolation-preflight --json
 ```
 
-内部では `claude plugin marketplace add` と `claude plugin install` を呼び出します。別途 `forge init` を実行した場合はプロジェクト側に `.claude/settings.json`（フック）、`.claude/agents/`（役割定義）、`.claude/skills/`（スキル）が生成されます。対象ツールが呼ばれる直前に `PreToolUse` フックが動き、許可または拒否を返します。
+内部では `claude plugin marketplace add` と `claude plugin install` を呼び出します。別途 `forge init` を実行した場合はプロジェクト側に `.claude/settings.json`（フック）、`.claude/agents/`（役割定義）、`.claude/skills/`（スキル）が生成されます。対象ツールが呼ばれる直前に `PreToolUse` フックが動き、必要に応じて警告を出します。
 
 `.claude/settings.json` には、シェルコマンドから書き込ませないファイルの一覧（`sandbox.filesystem.denyWrite`）も入ります。Claude Code のサンドボックスを有効にすると、OS がこの一覧を強制します。既定では無効です。有効にする前に、[アーキテクチャ解説の「Claude Code のサンドボックス」](docs/architecture.md)で制限を確認してください。
 
@@ -455,7 +457,7 @@ forge plugin install --only copilot
 forge manifest sync --check
 ```
 
-インストーラーは `copilot` CLI を呼び出します。リポジトリには `.github/hooks/forge-hooks.json`、`.github/agents/*.agent.md`、`.github/copilot-instructions.md` を生成します。VS Code や Cloud Agent のようにローカル CLI と実行環境が異なる場合は、その環境内でフック登録と書き込み拒否が効いているかを確認してください。Cloud Agent にはローカルのバイナリパスや信頼設定は引き継がれません。
+インストーラーは `copilot` CLI を呼び出します。リポジトリには `.github/hooks/forge-hooks.json`、`.github/agents/*.agent.md`、`.github/copilot-instructions.md` を生成します。VS Code や Cloud Agent のようにローカル CLI と実行環境が異なる場合は、その環境内でフック登録と警告が効いているかを確認してください。Cloud Agent にはローカルのバイナリパスや信頼設定は引き継がれません。
 
 </details>
 
@@ -466,7 +468,7 @@ forge plugin install --only agy
 forge doctor --isolation-preflight
 ```
 
-`agy plugin install` でホスト用バンドルを登録します。プロジェクト側では `.agents/hooks.json` と `.agents/agents/` を使います。Antigravity のフックは拒否時でもプロセス終了コード `0` を返し、標準出力の ASCII JSON（改行込みで最大 512 バイト）の `decision` フィールドで拒否を伝えます。[フック応答の実装](src/security/hook-guard.ts)
+`agy plugin install` でホスト用バンドルを登録します。プロジェクト側では `.agents/hooks.json` と `.agents/agents/` を使います。Antigravity の PreToolUse は終了コード `0` と `{"decision":"allow"}` を返します。[フック応答の実装](src/security/hook-guard.ts)
 
 </details>
 
@@ -498,7 +500,7 @@ node C:\path\to\forge-harness\bin\forge.mjs doctor --json
 node C:\path\to\forge-harness\bin\forge.mjs doctor --isolation-preflight --json
 ```
 
-Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保護された名前付きパイプ（named pipe）を使います。生成された PowerShell ランチャーは `exit $LASTEXITCODE` で拒否コードを親プロセスへ返します。Windows PowerShell 5.1 は PowerShell 7 と既定の文字コードが異なり、日本語環境の CP932 経由では非 ASCII 文字が化ける場合があります。
+Windows ネイティブ環境では、Node.js 製ランチャーと DACL で保護された名前付きパイプ（named pipe）を使います。生成された PowerShell ランチャーは PreToolUse で起動に失敗しても警告を出して正常終了します。Windows PowerShell 5.1 は PowerShell 7 と既定の文字コードが異なり、日本語環境の CP932 経由では非 ASCII 文字が化ける場合があります。
 
 Windows 11 で隔離が必要なコマンドは Microsoft MXC の ProcessContainer を使用します。WSL は不要です。x64 または ARM64 の Node.js を使用し、Windows Update で [Microsoft の対応ビルド](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/os-version-support.md) に更新してください。`forge doctor --isolation-preflight --json` は初期化したプロジェクト内で実行します。テストプロセスが一時領域に書けること、検証用ファイルの読み出しと作業ツリーへの書き込みが拒否されることを確認します。OS が隔離を提供できない場合、自律実行は停止します。
 
@@ -537,7 +539,7 @@ node 'C:\short\forge\bin\forge.mjs' doctor --isolation-preflight --json
 
 Intel ジョブがスキップされた場合、Intel 環境での動作は未検証です。
 
-既定の実行先は GitHub Actions の Intel Mac です。Windows 11 Enterprise 26H2 x64 の公式評価版を起動します。インストールと Windows Update には QEMU のソフトウェアエミュレーションを使います。電源を切った後、同じディスクを Intel Mac のハードウェア仮想化で起動して検証します。ゲスト側で Windows 11 クライアント、Intel CPU、64 ビットの OS と Node.js を確認し、対象コミットでプラグインのインストール、フックの許可・拒否、MXC による隔離、Overdrive をテストします。セットアップの進行状況はゲストが書き込む FAT ボリュームで確認できます。
+既定の実行先は GitHub Actions の Intel Mac です。Windows 11 Enterprise 26H2 x64 の公式評価版を起動します。インストールと Windows Update には QEMU のソフトウェアエミュレーションを使います。電源を切った後、同じディスクを Intel Mac のハードウェア仮想化で起動して検証します。ゲスト側で Windows 11 クライアント、Intel CPU、64 ビットの OS と Node.js を確認し、対象コミットでプラグインのインストール、フックの通常応答・警告、MXC による隔離、Overdrive をテストします。セットアップの進行状況はゲストが書き込む FAT ボリュームで確認できます。
 
 専用の Windows 11 Intel x64 ランナーを使う場合は、Windows Update と Git のインストールを済ませ、Settings → Actions → Runners で登録します。リポジトリ変数 `FORGE_WINDOWS_11_INTEL_RUNNER` に専用ラベルを設定すると、そのマシンで検証します。Windows 上で同じ検証を実行するコマンドは `./.github/workflows/scripts/windows-11-intel.ps1` です。どちらの実行方法も WSL や Azure 契約は不要です。
 
@@ -580,10 +582,10 @@ sequenceDiagram
 
     H->>F: ツール名と実行予定のコマンド
     F->>K: ホスト設定を固定して安全性を判定
-    alt 境界違反や危険なコマンド
-        K-->>H: ホスト固有の形式で即座に拒否
-    else 許可された検証コマンド
-        K-->>H: allow
+    opt 検出事項があるか判定できない場合
+        K-->>H: 警告を出して記録
+    end
+    opt Forge が実行する検証コマンド
         H->>B: 隔離環境でテストを実行 (runSandboxedCommand)
         B->>B: 子プロセスの権限が親の範囲内か照合
         B->>G: ネットワーク・機密ファイルを遮断して実行
@@ -594,7 +596,7 @@ sequenceDiagram
     R-->>H: 観点別判定とモデル系統を記録
 ```
 
-このシーケンス図は左から右へ、防御の層が順番に働く様子を示しています。まず `PreToolUse` フックとデーモンが危険な操作を実行前に止めます。許可されたコマンドもそのままホスト OS では走らせず、OS サンドボックスと親 broker が権限を絞った上で、ミュータントテストで検出力を証明済みのゲートを実行します。最後に、実装担当とは別ベンダーのレビュー AI が読み取り専用で結果を審査します。
+このシーケンス図は左から右へ、防御の層が順番に働く様子を示しています。`PreToolUse` は警告と記録だけを行います。Forge がテストを実行するときは、OS サンドボックスと親 broker が権限を絞った上で、ミュータントテストで検出力を証明済みのゲートを実行します。最後に、実装担当とは別ベンダーのレビュー AI が読み取り専用で結果を審査します。
 
 ## 目的別の機能一覧
 
@@ -612,7 +614,7 @@ AI への頼み方の例と、用途ごとの進み方・止まる場面は[ス�
 | 疑わしい挙動をテストで再現させる | `adversary-breaker` / `forge prove-findings` | `run_proof` と未再現件数 |
 | 言い訳コメントや未承認の警告抑制を探す | `comment-auditor` / `forge check-comments --diff` | ファイル・行番号・違反理由 |
 | ポインタ切れ・ADR 実行可能ルール・スタック設定を監査する | `forge doctor --hygiene` / `forge.config.json` | 検出スタック、保護設定一覧、リンク切れ診断 |
-| 編集直後の自動整形・AI アンチパターン・設定保護・完了ゲートを強制する | `forge hook pre\|post\|stop`（Plankton パターン） | 構造化 `additionalContext`、設定改ざん遮断、完了検証 |
+| 編集直後の自動整形・AI アンチパターン・設定変更の警告・完了確認を行う | `forge hook pre\|post\|stop`（Plankton パターン） | 構造化 `additionalContext`、設定変更の警告、完了検証 |
 | 不正・境界データでバグや情報漏えいを自動探索する | `forge fuzz [--target all\|NAME\|FILE] [--save-corpus]` | 縮小済み反例と `.forge/fuzz-corpus/` 回帰コーパス |
 | 振る舞いオラクル・README 仕様・オラクルの検出力の穴を検証する | `forge oracle run` / `readme` / `gaps` | 最小反例 witness、README 実行結果、ミュータント gap |
 | Accessibility Tree で UI を自律探索し不変条件違反を見つける | `forge ui-pbt [--url URL \| --dashboard] [--emit-playwright FILE]` | 最小操作列 witness と Playwright 再現テスト |
@@ -624,7 +626,7 @@ AI への頼み方の例と、用途ごとの進み方・止まる場面は[ス�
 
 ## 実測ベンチマークと検証実績
 
-同一入力に紐付いた検証結果を再利用する差分 QA（`incrementalVerifiedBatch`）では、`sdd-forge` の中央値 828.40 ms に対して Forge Harness は **7.59 ms（109.12 倍高速）** を記録しました。また、敵対的なコマンド入力 80 件に対する PreToolUse フックの遮断率は **100%（80/80 件）** です。
+同一入力に紐付いた検証結果を再利用する差分 QA（`incrementalVerifiedBatch`）では、`sdd-forge` の中央値 828.40 ms に対して Forge Harness は **7.59 ms（109.12 倍高速）** を記録しました。
 
 測定環境は Orders サンプル、macOS arm64、Node v26.13.1 です。Forge Harness 側の値は、任意で導入する C クライアント `forge-fast` を使って測定したもので、既定の Node ランチャーの値ではありません。各条件で先に実行する側を入れ替えて 7 回測定しました。[ベンチマーク生データ](benchmarks/latest-report.json)
 
@@ -650,7 +652,7 @@ xychart-beta
 | 検証層 | 記録された結果 | 内容 |
 | --- | --- | --- |
 | 回帰テスト | 単体・敵対的入力・契約 354 件（うち単体 337 件）、認可 2 件、形式 8 件（`cebd179` で測定） | 3 OS マトリクスで継続検証 |
-| 敵対的コマンド遮断テスト | 80/80 遮断（100%） | 境界突破・危険コマンドをフックで確実に拒否 |
+| PreToolUse の警告テスト | 20 ケース × 4 ホスト | 実行を妨げず、検出コードを返すことを検証 |
 | 縮小付きプロパティテスト（PBT） | 68 プロパティ（12 スイート） | 自動生成した入力から最小の反例を探索 |
 | ミュータント校正 | ハーネス本体の意味変異 35/35 検出（`sensitivity: 1`、`cebd179` で測定） | 19 種類のゲートが対象。無効変異 1 件は対照群として分母から除外 |
 | 組み込みファズスイート（`forge fuzz`） | 6 ターゲット（`hook-guard` / `yaml` / `jcs` / `schema` / `windows-path` / `anti-alibi`）クラッシュ 0 件 | 最小縮小・シークレットマスク・回帰コーパス再生に対応 |

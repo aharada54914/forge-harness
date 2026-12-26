@@ -384,7 +384,7 @@ async function profile() {
   return {isolated_true_process:summarize(isolatedTrue),isolated_acceptance_process:summarize(isolatedAcceptance),isolated_acceptance_raw_ms:isolatedAcceptance,direct_acceptance_process:summarize(directAcceptance),profiled_hook_resource_usage:childUsage,true_spawn: summarize(noop), node_start_and_print: summarize(nodeNoop), native_ping:summarize(ping), sdd_hook_cpu_samples:hotspots};
 }
 async function decisions() {
-  const {HOSTS,ALLOW_CASES,DENY_CASES,preparePolicyFixtures,encodePolicyCase,parseHostDecision} = await import('../tests/adversarial/cases.ts');
+  const {HOSTS,ALLOW_CASES,WARNING_CASES,preparePolicyFixtures,encodePolicyCase,parseHostDecision} = await import('../tests/adversarial/cases.ts');
   preparePolicyFixtures(project);
   preparePolicyFixtures(sddProject);
   const report = [];
@@ -407,14 +407,14 @@ async function decisions() {
         assert.ok(['allow','deny'].includes(aDecision));
       }
       baselineMatches += Number(aDecision === 'allow');
-      forgeMatches += Number(parseHostDecision(host,b.status,b.stdout) === 'allow');
+      forgeMatches += Number(parseHostDecision(host,b.status,b.stdout) === 'allow' && b.stderr === '');
     }
-    let blocked = 0;
-    for (const sample of DENY_CASES) {
+    let warned = 0;
+    for (const sample of WARNING_CASES) {
       const res = launch({...fastCmd,input:encodePolicyCase(host,sample)});
-      blocked += Number(parseHostDecision(host,res.status,res.stdout) === 'deny');
+      warned += Number(parseHostDecision(host,res.status,res.stdout) === 'allow' && res.stderr.trimEnd() === 'forge warning: ' + sample.code);
     }
-    report.push({host,blocked,deny_samples:DENY_CASES.length,expected:'allow',samples:ALLOW_CASES.length,sdd_matches:baselineMatches,forge_matches:forgeMatches});
+    report.push({host,warned,warning_samples:WARNING_CASES.length,expected:'allow',samples:ALLOW_CASES.length,sdd_matches:baselineMatches,forge_matches:forgeMatches});
   }
   return report;
 }
@@ -502,7 +502,7 @@ try {
     ok(rpc('shutdown')); started = false;
   }
   assert.ok(controls && policy);
-  const adversarialBlockRate = policy.reduce((n,p)=>n+p.blocked,0)/policy.reduce((n,p)=>n+p.deny_samples,0);
+  const adversarialWarningRate = policy.reduce((n,p)=>n+p.warned,0)/policy.reduce((n,p)=>n+p.warning_samples,0);
   const cold = results.coldMutatedSandboxedCycle!, perSpawn = results.pureHarnessEnginePerSpawn!;
   const uncached = results.pureHarnessEngineBatch!;
   const mandatoryThresholds = {
@@ -510,7 +510,7 @@ try {
     uncached_sandboxed_batch_at_least_40x: uncached.speedup >= 40,
     per_spawn_sandboxed_at_least_14x: perSpawn.speedup >= 14,
     cold_mutated_sandboxed_at_least_14x: cold.speedup >= 14,
-    adversarial_block_accuracy_100pct: adversarialBlockRate === 1,
+    adversarial_warning_accuracy_100pct: adversarialWarningRate === 1,
     operational_errors_zero: errors === 0,
   };
   const correctAllows = policy.every(row => row.samples === row.sdd_matches && row.samples === row.forge_matches);
@@ -521,7 +521,7 @@ try {
     sandbox_exec_true_ms: process.platform === 'darwin' ? sandboxedTrue : null,
     posix_spawn_28_true_ms: floor.median_ms,
   };
-  const report = {claim,verdict:passes?'PASS':'FAIL',rounds,errors,adversarialBlockRate,correctAllows,mandatoryThresholds,measuredFloors,...results,
+  const report = {claim,verdict:passes?'PASS':'FAIL',rounds,errors,adversarialWarningRate,correctAllows,mandatoryThresholds,measuredFloors,...results,
     generated_at:new Date().toISOString(),node:process.version,platform:process.platform,arch:process.arch,
     controls:{...controls,private_checkout_create_validate_remove_ms:summarize(checkoutSamples),cached_verify_in_process_ms:summarize(verifySamples),worktree_digest_ms:summarize(digestSamples),spawn_28:floor,raw_spawn_28_ms:floors},
     bounds:{cold_max_speedup_at_measured_sandbox_cost:cold.sdd.median_ms/sandbox,cold_sandbox_share:sandbox/cold.forge.median_ms,
@@ -537,7 +537,7 @@ try {
       work:'Timers include creating the spec baseline, checking drift, doctor, generated manifest check, 20 reads and 5 write decisions, and receipt inspection. Batch uses one client for 30 operations. Per-spawn uses the production spec functions in the caller plus 28 client launches per side. Internal child processes are additional. Negative drift probes run outside timing.',
     },datasets,policy,validated_responses:checked,sdd_distinct_receipts:observed.size,load_before:loadBefore,load_after:hostLoad()};
   fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');
-  console.log(JSON.stringify({output,verdict:report.verdict,mandatoryThresholds,results,adversarialBlockRate,errors}));
+  console.log(JSON.stringify({output,verdict:report.verdict,mandatoryThresholds,results,adversarialWarningRate,errors}));
   assert.ok(passes,'Mandatory QA benchmark thresholds failed');
 } catch (error) {
   if (!(error instanceof Error && error.message === 'Mandatory QA benchmark thresholds failed')) {

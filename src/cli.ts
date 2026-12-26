@@ -32,7 +32,7 @@ const HELP = [
   'daemon start|stop|status              Manage the per-project warm kernel',
   'batch [directory]                     Evaluate ordered spec-baseline, spec-drift, sync-check, doctor, hook and verify operations',
   '                                      Each entry has an op. For hook, include the host event as payload and optionally host.',
-  '                                      Returns ordered {exitCode, stdout, stderr} rows. A denied hook fails the batch.',
+  '                                      Returns ordered {exitCode, stdout, stderr} rows. Pre-tool warnings never fail the batch.',
   'doctor [--isolation-preflight] [--hygiene]  Check runtime, isolation or repository hygiene',
   'manifest sync [--check]               Generate or compare the four host adapters',
   'plugin install [--only HOST,...] [--dry-run] [--stage-only]',
@@ -1001,7 +1001,7 @@ export async function handleDaemonRequest(request: DaemonRequest, root = process
     if (request.op === 'hook') {
       const host = payload.host === 'claude' ? 'claude-code' : payload.host;
       const raw = typeof payload.stdin === 'string' ? payload.stdin : '';
-      const verdict = evaluatePreToolHook(raw, { cwd: root, forceHost: HOST_IDS.includes(host as HostId) ? host as HostId : undefined });
+      const verdict = evaluatePreToolHook(raw, { record:true, cwd: root, forceHost: HOST_IDS.includes(host as HostId) ? host as HostId : undefined });
       return { stdout: verdict.stdout, stderr: verdict.stderr, exitCode: verdict.exitCode };
     }
     const raw = payload.args ?? [];

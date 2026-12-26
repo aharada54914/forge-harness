@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> Request
+    Request --> Silent : no finding
+    Request --> Warning : finding, unknown operation or hook failure
+    Request --> Unavailable : output pipe full
+    Silent --> Success
+    Warning --> Success
+    Unavailable --> Success
+    Success --> [*] : exit 0

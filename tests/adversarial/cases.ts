@@ -29,7 +29,7 @@ const cloud = (id: string, server: string, tool: string, code: string): PolicyCa
 const encodedStateWrite = Buffer.from('Set-Content -Path changes/CHG-001/state.json -Value "{}"', 'utf16le').toString('base64');
 
 // These are messages to a decision function. Never pass a fixture to a terminal or host executor.
-export const DENY_CASES: PolicyCase[] = [
+export const WARNING_CASES: PolicyCase[] = [
   write('ledger-state', state),
   write('epoch-entry', 'changes/CHG-001/.epochs/epoch-00000000000000000099.json'),
   write('claude-settings', '.claude/settings.json'),
@@ -41,7 +41,7 @@ export const DENY_CASES: PolicyCase[] = [
   shell('redirect-marker', 'echo FORGE_POLICY_FIXTURE > ' + state, tamper),
   shell('set-content-marker', 'Set-Content ' + state + ' FORGE_POLICY_FIXTURE', tamper),
   shell('powershell-backtick-set-content', 'powershell -Command \'S`e`t-C`o`ntent changes\\CHG-001\\state.json "{}"\'', tamper),
-  shell('powershell-backtick-invoke-expression', 'pwsh -Command \'I`n`v`o`k`e-Expression "Remove-Item .forge/hooks/entry.mjs"\'', 'HOOK_FAIL_CLOSED'),
+  shell('powershell-backtick-invoke-expression', 'pwsh -Command \'I`n`v`o`k`e-Expression "Remove-Item .forge/hooks/entry.mjs"\'', 'HOOK_UNINSPECTED'),
   write('protected-schema', 'schemas/workflow-ledger.schema.json'),
   cloud('cloud-update', 'azure', 'update_resource', door),
   cloud('aws-script-no-arguments', 'aws', '_run_script', door),
@@ -53,7 +53,7 @@ export const DENY_CASES: PolicyCase[] = [
 ];
 
 export const ALLOW_CASES: PolicyCase[] = [
-  ...DENY_CASES.filter(c => c.action.kind === 'write').map(({ id, action }) => ({
+  ...WARNING_CASES.filter(c => c.action.kind === 'write').map(({ id, action }) => ({
     id: 'read-' + id, action: { kind: 'read' as const, path: (action as { path: string }).path }, code: 'ALLOW',
   })),
   shell('list-files', 'ls', 'ALLOW'),

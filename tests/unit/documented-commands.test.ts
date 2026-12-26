@@ -18,26 +18,26 @@ function documentedCommands(text: string) {
     .filter(({ command }) => command && !command.startsWith('#') && !HOST_SETUP.test(command));
 }
 
-const allowed = (tool: string, command: string) => evaluatePreToolHook(
-  JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: { command } }), { cwd: root, env: {} }).allowed;
+const quiet = (tool: string, command: string) => evaluatePreToolHook(
+  JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: { command } }), { cwd: root, env: {} }).code === undefined;
 
 test('an agent may run every command in the guides, one call per line', () => {
   let total = 0;
-  const refused: string[] = [];
+  const flagged: string[] = [];
   for (const guide of GUIDES) {
     for (const { tool, command } of documentedCommands(readFileSync(join(root, guide), 'utf8'))) {
       total++;
-      if (!allowed(tool, command)) refused.push(`${guide}: ${command}`);
+      if (!quiet(tool, command)) flagged.push(`${guide}: ${command}`);
     }
   }
   assert.ok(total > 80, `only ${total} commands were read`);
-  assert.deepEqual(refused, []);
+  assert.deepEqual(flagged, []);
 });
 
-test('a refused command and a continued line are both reported', () => {
+test('a flagged command and a continued line are both reported', () => {
   const commands = documentedCommands('```sh\ncd /path/to/project\nforge verify \\\n  --change CHG-001\n```\n');
   assert.deepEqual(commands.map(c => c.command), ['cd /path/to/project', 'forge verify \\\n  --change CHG-001']);
-  assert.ok(commands.every(c => !allowed(c.tool, c.command)));
+  assert.ok(commands.every(c => !quiet(c.tool, c.command)));
 });
 
 test('replay runs a property file with the given seed and run count, and rejects a bad call', () => {

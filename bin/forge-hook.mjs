@@ -34,13 +34,9 @@ async function evaluate() {
   return evaluatePreToolHook(Buffer.concat(chunks).toString('utf8'), { cwd, forceHost: host });
 }
 
-function deny(reason) {
-  const verdict = host === 'antigravity' ? { decision: 'deny', reason }
-    : host === 'codex' ? { permissionDecision: 'deny', reason }
-    : host === 'copilot' ? { permissionDecision: 'deny', permissionDecisionReason: reason }
-    : { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
-  return { stdout: JSON.stringify(verdict) + '\n', stderr: reason === 'hook_timeout' ? 'HOOK_FAIL_CLOSED: hook_timeout\n' : '',
-    exitCode: host === 'antigravity' ? 0 : 2 };
+function warning(code) {
+  const stdout = host === 'antigravity' ? '{"decision":"allow"}\n' : '';
+  return { stdout, stderr: `forge warning: ${code}\n`, code, exitCode: 0 };
 }
 
 function budget() {
@@ -61,19 +57,24 @@ function supervise() {
         child.unref();
         child.channel?.unref();
         child.kill('SIGKILL');
-      } catch { verdict = deny('hook_fallback_error'); }
+      } catch { verdict = warning('hook_fallback_error'); }
     }
-    process.exitCode = verdict.exitCode;
+    if (verdict.code) {
+      import('../src/security/hook-warning.ts')
+        .then(({recordHookWarning}) => recordHookWarning(host ?? verdict.detectedHost ?? 'claude-code', verdict.code))
+        .catch(() => {}); // The evaluator installation itself may be missing.
+    }
+    process.exitCode = 0;
     process.stdout.write(verdict.stdout);
     process.stderr.write(verdict.stderr);
   }
-  const fail = () => finish(deny('hook_fallback_error'));
+  const fail = () => finish(warning('hook_fallback_error'));
   process.on('uncaughtException', fail);
   try {
     for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) process.on(signal, fail);
 
     const deadline = budget();
-    const timeout = () => finish(deny('hook_timeout'));
+    const timeout = () => finish(warning('hook_timeout'));
     if (performance.now() >= deadline) return timeout();
 
     const env = { ...process.env };
@@ -86,9 +87,11 @@ function supervise() {
     });
     timer = setTimeout(timeout, Math.max(1, Math.ceil(deadline - performance.now())));
     child.on('message', msg => {
-      if (typeof msg?.stdout !== 'string' || typeof msg.stderr !== 'string' || ![0, 2].includes(msg.exitCode)) return;
+      if (typeof msg?.stdout !== 'string' || typeof msg.stderr !== 'string' || msg.exitCode !== 0) return;
       if (performance.now() >= deadline) timeout();
-      else finish(msg);
+      else if ((msg.stdout === '' || msg.stdout === '{"decision":"allow"}\n') &&
+        (msg.stderr === '' || /^forge warning: [a-zA-Z0-9_]+\n$/.test(msg.stderr))) finish(msg);
+      else fail();
     });
     child.on('error', fail);
     child.once('close', () => performance.now() >= deadline ? timeout() : fail());

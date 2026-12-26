@@ -7,13 +7,19 @@
 | INV-1 [OverdriveWorkflow](OverdriveWorkflow.tla) · [状態図](OverdriveWorkflow.mmd) | 10392 | 60696 | 259204 | 62640 / 10392 | 0 / 0 |
 | INV-2 [FencedEpochProtocol](FencedEpochProtocol.tla) · [状態図](FencedEpochProtocol.mmd) | 1514 | 3092 | 4 | 45611 / 20259 | 0 / 0 |
 | INV-3 [SeatbeltPrivilegeLattice](SeatbeltPrivilegeLattice.tla) · [状態図](SeatbeltPrivilegeLattice.mmd) | 353 | 18560 | 20482 | 38272 / 1280 | 0 / 0 |
-| INV-4 [HostHookFailClosed](HostHookFailClosed.tla) · [状態図](HostHookFailClosed.mmd) | 192 | 192 | 54 | 320 / 192 | 0 / 0 |
+| INV-4 HostHookFailClosed（旧仕様） | 192 | 192 | 54 | 320 / 192 | 0 / 0 |
 | INV-5 [InputScopeEquivalence](InputScopeEquivalence.tla) · [状態図](InputScopeEquivalence.mmd) | 36 | 36 | 71 | 54 / 36 | 0 / 0 |
 | INV-6 [SideEffectObservation](SideEffectObservation.tla) · [状態図](SideEffectObservation.mmd) | 240 | 260 | 84 | 880 / 640 | 0 / 0 |
 | INV-7 [WaiverBranchOwnership](WaiverBranchOwnership.tla) · [状態図](WaiverBranchOwnership.mmd) | 48 | 72 | 13 | 108 / 72 | 0 / 0 |
 | INV-8 [JcsCanonicalBijection](JcsCanonicalBijection.tla) · [状態図](JcsCanonicalBijection.mmd) | 1874 | 2330 | 1166 | 630 / 420 | 0 / 0 |
 
 TS は初期集合から到達した状態を直列化して識別する。遷移数には終端の `Done` を含む。TS と TLC は状態表現が異なるため、探索件数も異なる。
+
+## CHG-034　操作の警告と記録
+
+[HostHookAdvisory](HostHookAdvisory.tla)（[状態図](HostHookAdvisory.mmd)）は上表の旧 INV-4 を置き換える。4 ホストで、判定不能、タイムアウト、出力先の障害を含めて終了コードを 0 とする。警告用の出力が可能なら標準エラーにコードを送り、標準出力は Antigravity の許可応答だけを使う。OS の隔離境界に関する `GrantBound` は維持する。
+
+macOS の実装照合では 224 状態と 224 遷移を探索した。判定処理 48 件と C クライアントの出力・フレーム検査 22 件で違反、デッドロック、残キューは 0。
 
 ## 追加検証　Git index と証跡の鮮度
 
@@ -59,7 +65,7 @@ npm run tlc -- /path/to/tla2tools.jar
 1. **配送と再開**　15 状態、tier 0–2、2 モード、独立性、権限、不可逆性、連続失敗 0・1・2（2 以上の代表）、ドリフト、校正 3 値、tier 2 の hotfix を組み合わせた。1,152 条件 × 15 遷移元 × 15 遷移先を [evaluateTransition](../src/pure/transitions.ts) と照合。不可逆操作の配送拒否、BLOCKED での grant 失効、再開時の再発行を含む。さらに履歴と最新の評価証跡の独立性を 4 組で [requireIndependentEvaluations](../src/ledger/quality-evidence.ts#L84) と照合した。復旧モデルは人の承認や再校正が可能と仮定する。実際の unblock は失敗 2 回以上で前提の再検証を要求し、仕様承認前なら SCOPING、hotfix なら RECONCILING に戻る（[分岐](../src/overdrive/engine.ts#L492)）。承認と grant を 1 つの権限ビットにまとめており、失効した承認や Git の移動との完全な直積、[proveDelivery](../src/overdrive/engine.ts#L375) のファイル・Git 操作を含む全遷移は未照合。
 2. **epoch と復旧**　2 ワーカー、1 evictor、3 スロット、取得系列を最大 5 として取得・解放・期限切れ・退避・ステージ・リンク・リンク前後のクラッシュ・投影・回復を探索。ログの prefix 保持と投影の上限を検査し、実 ledger でトークン、前任参照、2 件の公開、state.json 消失後の読み出しと修復を確認した。全スケジュールで実 OS をクラッシュさせる検証、電源喪失やファイルシステムの永続化順序は対象外。
 3. **入れ子 sandbox**　7 個の 2 値オプションの外側 128 × 内側 128 組について [broker の要求検証](../src/packs/seatbelt-broker.ts#L38) を実行。macOS では許容される 4,096 組の [生成プロファイル](../src/packs/support.ts#L461) を調べ、祖先の read・write 制限、mask、localhost との一致を確認した。実 sandbox で無害なコマンドの起動も確認。任意段の包含は有限の権限集合の交差による帰納的性質。パス、モデル CLI の資格情報、ソケットの全種類を実カーネルで照合したものではない。
-4. **ホストフック**　4 ホスト × 6 結果 × 境界 2 値 × 危険度 2 値を列挙。通常の許可・拒否は実 hook を 32 ケースで照合。実 [C クライアント](../native/forge-fast.c#L124) を使った 22 ケースでは、拒否・タイムアウト応答・期限切れの書込・Antigravity の ASCII JSON フレームを検査した。故障を判定した後の出力関数を直接呼ぶ検査で、実 daemon の子プロセス停止や満杯パイプの全タイミングは未検証。境界欠落時の grant はモデルと[実装の境界検査](../src/security/hook-guard.ts#L1340)を読み合わせた。全ホストで grant 発行を実走させてはいない。
+4. **ホストフック（旧仕様）**　4 ホスト × 6 結果 × 境界 2 値 × 危険度 2 値を列挙。通常の許可・拒否は実 hook を 32 ケースで照合。実 [C クライアント](../native/forge-fast.c#L124) を使った 22 ケースでは、拒否・タイムアウト応答・期限切れの書込・Antigravity の ASCII JSON フレームを検査した。故障を判定した後の出力関数を直接呼ぶ検査で、実 daemon の子プロセス停止や満杯パイプの全タイミングは未検証。境界欠落時の grant はモデルと[実装の境界検査](../src/security/hook-guard.ts#L1340)を読み合わせた。全ホストで grant 発行を実走させてはいない。
 5. **入力範囲**　tracked、untracked、ルートと入れ子の .git、.DS_Store、.env*、.forge の bin・cache・run・staged-plugins・evidence、変更の state.json と runtime、依存パッケージ・依存 cache、相対・絶対・外向きリンクの 18 ケース。個々の内容変更またはリンクの削除で実 digest の変化を測り、[実 verification copy](../src/ledger/quality-evidence.ts)、Seatbelt のマスク式、bwrap の生成引数と照合。外向きリンクでは digest と copy の双方が同じエラーで入力を拒否した。元データの可視性について代表クラスの比較は一致。通常の除外には読み取り権限のないマスク、.env ファイルには空デバイスが生成されることも確認した。Linux の bwrap 実行は未検証。
 6. **SQL・Cloud 観測**　時刻を 5 分超の過去・完了前・完了時・現在・未来に分割。SQL の入力ハッシュ・エンジン・実行制限・マイグレーション列、Cloud の一致・不足・過剰・changeRef 混入を検査。SQL 公開 API を 60 ケース、[Cloud の本体観測関数](../src/packs/cloud.ts#L1343) をローカルの読み取り専用テスト入力で 20 ケース、SQL CLI を 4 ケース実行。Cloud が VERIFIED 相当を返したのは、新鮮でリソースが一致したケースだけだった。DB やクラウドの実リソース、再試行コマンドから適用に至る全経路は未検証。
 7. **waiver 所有権**　実 Git DAG で基点、PR、進んだ main の 3 候補を試し、PR による CODEOWNERS 編集と main の更新の有無を組み合わせた。[ownersOfWaivers](../src/security/waiver-review.ts#L28) で基点の所有者だけが認められ、PR の追加所有者は認められなかった。署名なしの公開 API の拒否も確認。署名付き承認の全経路、複数 merge-base や任意サイズの DAG は未証明。

@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Make Forge PreToolUse advisory for all hosts, including unknown commands and hook failures",
+    "check_commands": [
+      "node --test tests/unit/hook-dev-commands.test.ts"
+    ]
+  },
+  "playbook": "auto"
+}

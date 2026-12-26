@@ -74,7 +74,7 @@ test('doctor reports native-c only when the stamp matches the binary the hook wi
   assert.equal(activeHookLauncher(root), 'node-esm');
 });
 
-test('the launcher denies for Antigravity when an installed native client gives no answer', { skip: process.platform === 'win32' }, t => {
+test('the launcher ignores stale native decisions and forwards warnings on stderr', { skip: process.platform === 'win32' }, t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'forge-old-client-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const dir of ['bin', '.forge/bin', '.forge/hooks']) mkdirSync(join(root, dir), { recursive: true });
@@ -82,19 +82,35 @@ test('the launcher denies for Antigravity when an installed native client gives 
   const sha = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
   const bin = join(root, '.forge/bin/forge-fast');
   const entry = join(root, '.forge/hooks/entry.mjs');
-  const allow = '{"decision":"allow"}\n';
-  for (const selfHosted of [true, false]) for (const [client, code, answer] of [['exit 2', 2, undefined], [`printf '{"decision":"deny"}'; exit 2`, 2, undefined],
-    [`printf '%s\\n' '{"decision":"allow"}'`, 0, allow]] as const) {
+  for (const selfHosted of [true, false]) for (const client of [
+    'exit 2', 'echo sensitive-input >&2', `printf '{"decision":"deny"}'; exit 2`, `printf '{"decision":"deny"}'`,
+    `echo 'forge warning: HOOK_UNINSPECTED' >&2; if [ "$3" = antigravity ]; then echo '{"decision":"allow"}'; fi`,
+  ]) {
     writeFileSync(bin, '#!/bin/sh\n' + client + '\n');
     chmodSync(bin, 0o755);
     writeNativeStamp(bin);
     writeFileSync(entry, entryMjs('.', sha(join(root, 'bin/forge-hook.mjs')), false, { path: bin, sha: sha(bin) }, selfHosted));
-    const run = (host: string) => spawnSync(process.execPath, [entry, '--host', host, '--cwd', root], { cwd: root, input: '{}', encoding: 'utf8' });
-    const result = run('antigravity');
-    assert.equal(result.status, 0);
-    if (answer) assert.equal(result.stdout, answer);
-    else assert.equal(JSON.parse(result.stdout).decision, 'deny');
-    assert.equal(run('codex').status, code);
+    for (const host of ['antigravity', 'codex']) {
+      const result = spawnSync(process.execPath, [entry, '--host', host, '--cwd', root], { cwd: root, input: '{}', encoding: 'utf8' });
+      assert.equal(result.status, 0);
+      if (host === 'antigravity') assert.deepEqual(JSON.parse(result.stdout), {decision:'allow'});
+      else assert.equal(result.stdout, '');
+      if (client.includes('HOOK_UNINSPECTED')) assert.equal(result.stderr, 'forge warning: HOOK_UNINSPECTED\n');
+      else assert.equal(result.stderr, 'forge warning: HOOK_LAUNCHER_ERROR\n');
+    }
+  }
+});
+
+test('missing Node only warns for POSIX PreToolUse registrations', {skip: process.platform === 'win32'}, () => {
+  for (const host of ['claude-code', 'antigravity', 'codex', 'copilot'] as const) {
+    const config = JSON.parse(renderHookFile(host, '/project', undefined, true, null));
+    const entry = (config.hooks ?? config['forge-guard'])[host === 'copilot' ? 'preToolUse' : 'PreToolUse'][0];
+    const command = entry.hooks?.[0].command ?? entry.bash ?? entry.command;
+    const result = spawnSync('/bin/sh', ['-c', command], {encoding:'utf8', env:{PATH:'/missing'}});
+    assert.equal(result.status, 0, host);
+    assert.match(result.stderr, /HOOK_LAUNCHER_ERROR/);
+    if (host === 'antigravity') assert.deepEqual(JSON.parse(result.stdout), {decision:'allow'});
+    else assert.equal(result.stdout, '');
   }
 });
 
@@ -107,12 +123,14 @@ test('Windows hook commands guard missing node before every phase', () => {
       const entry = entries[0].hooks?.[0] ?? entries[0];
       const ps = entry.powershell ?? entry.commandWindows?.split('"')[1] ??
         Buffer.from(entry.command.split(' -EncodedCommand ')[1], 'base64').toString('utf16le');
-      assert.match(ps, /^\$PSModuleAutoLoadingPreference = 'None'; \$global:LASTEXITCODE = 2; & node .*; exit \$LASTEXITCODE$/);
+      assert.match(ps, /^\$PSModuleAutoLoadingPreference = 'None'; /);
+      if (phase === phases[0]) assert.match(ps, /HOOK_LAUNCHER_ERROR.*exit 0$/);
+      else assert.match(ps, /\$global:LASTEXITCODE = 2; & node .*; exit \$LASTEXITCODE$/);
     }
   }
 });
 
-test('plain PowerShell preserves native exit codes and denies missing node', t => {
+test('PowerShell PreToolUse only warns on nonzero exits or missing node', t => {
   const shells = ['pwsh', 'powershell.exe'].filter(name =>
     !spawnSync(name, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0']).error);
   if (!shells.length) return t.skip('Neither pwsh nor powershell.exe is installed');
@@ -127,7 +145,9 @@ test('plain PowerShell preserves native exit codes and denies missing node', t =
       env: {...process.env, TEST_PATH: code === undefined ? cwd : dirname(process.execPath), TEST_EXIT: String(code ?? 0)},
     });
     assert.ifError(result.error);
-    assert.equal(result.status, code ?? 2, shell + result.stderr);
+    assert.equal(result.status, 0, shell + result.stderr);
+    if (code !== 0) assert.match(result.stderr, /HOOK_LAUNCHER_ERROR/);
+    else assert.equal(result.stderr, '');
   }
   // Searching modules for a missing node takes over 20 seconds on Windows PowerShell and can run a planted function.
   mkdirSync(join(cwd, 'modules/Planted'), {recursive:true});
@@ -137,6 +157,7 @@ test('plain PowerShell preserves native exit codes and denies missing node', t =
       cwd, encoding:'utf8', timeout:10000, env: {...process.env, TEST_PATH: cwd, TEST_MODULES: join(cwd, 'modules')},
     });
     assert.ifError(result.error);
-    assert.equal(result.status, 2, shell + ' ran node from a module');
+    assert.equal(result.status, 0, shell + result.stderr);
+    assert.match(result.stderr, /HOOK_LAUNCHER_ERROR/, shell + ' ran node from a module');
   }
 });

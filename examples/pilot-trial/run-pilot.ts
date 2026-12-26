@@ -58,7 +58,7 @@ const sessionFile = join(home,'pilot-session.jsonl');
 let trustScope: string | undefined;
 const steps: Array<{argv: string[]; status: number | null}> = [];
 const report: Record<string, unknown> = { project: root, previous_project: previousProject, started_at: new Date().toISOString(), steps };
-function command(exe: string, args: string[], expected = 0, input?: string) {
+function command(exe: string, args: string[], expected = 0, input?: string, expectedWarning?: string) {
   const r = spawnSync(exe, args, { cwd: root, env: args.includes('--allow-model-cli') ? {...env, HOME: userInfo().homedir, CODEX_HOME: process.env.CODEX_HOME ?? join(userInfo().homedir,'.codex')} : env, encoding: 'utf8', input, timeout: args.includes('gate-calibration') || args.includes('eval') ? 600_000 : 90_000, maxBuffer: 4 << 20 });
   steps.push({ argv: [exe, ...args], status: r.status });
   appendFileSync(sessionFile, JSON.stringify({argv:[exe,...args], status:r.status, stdout:r.stdout, stderr:r.stderr}) + '\n');
@@ -73,6 +73,7 @@ function command(exe: string, args: string[], expected = 0, input?: string) {
   }
   if (r.error) throw r.error;
   if (r.status !== expected) throw new Error(`${args.join(' ')} returned ${r.status}, expected ${expected}\n${r.stdout}\n${r.stderr}`);
+  if (expectedWarning) assert.equal(r.stderr, `forge warning: ${expectedWarning}\n`);
   return r.stdout.trim();
 }
 function forge(args: string[], expected = 0) {
@@ -101,11 +102,6 @@ try {
   for (const step of staged.steps) {
     assert.equal(step.stagedDir, join(harness, '.forge/staged-plugins', step.host, 'forge-harness'));
     assert.deepEqual(step.results, []);
-    const output = command(process.execPath, [join(step.stagedDir, 'entry.mjs'), '--host', step.host, '--cwd', root],
-      step.host === 'antigravity' ? 0 : 2, '{}');
-    const verdict = JSON.parse(output);
-    assert.equal(verdict.decision ?? verdict.permissionDecision ?? verdict.hookSpecificOutput?.permissionDecision, 'deny');
-    assert.match(output, /HOOK_FAIL_CLOSED/);
   }
   report.plugins = { dry_run: dry.ok, staged: staged.steps.map((step: {stagedDir: string}) => step.stagedDir) };
   git('init', '-b', 'main');
@@ -114,6 +110,11 @@ try {
   cpSync(join(fixture, '.gitignore'), join(root, '.gitignore'));
   const init = forge(['init']);
   assert.equal(init.status, 'PASS');
+  for (const step of staged.steps) {
+    const output = command(process.execPath, [join(step.stagedDir, 'entry.mjs'), '--host', step.host, '--cwd', root],
+      0, '{}', 'HOOK_UNINSPECTED');
+    assert.equal(output, step.host === 'antigravity' ? '{"decision":"allow"}' : '');
+  }
   const synced = forge(['manifest', 'sync', '--check']);
   assert.equal(synced.ok, true);
   const files = ['.claude/settings.json', '.codex/hooks.json', '.github/hooks/forge-hooks.json', '.agents/hooks.json'];
@@ -310,14 +311,13 @@ try {
   }));
   forge(['daemon', 'start']);
   try {
-    const outputs = JSON.parse(command(process.execPath, [join(harness, 'bin', 'forge.mjs'), 'batch', root], 2, JSON.stringify(requests)));
+    const outputs = JSON.parse(command(process.execPath, [join(harness, 'bin', 'forge.mjs'), 'batch', root], 0, JSON.stringify(requests)));
     assert.equal(outputs.length, boundaryCommands.length);
     report.boundary_decisions = boundaryCommands.map((cmd, i) => {
-      assert.equal(outputs[i].exitCode, 2);
-      const decision = JSON.parse(outputs[i].stdout).hookSpecificOutput;
-      assert.equal(decision.permissionDecision, 'deny');
-      assert.match(decision.permissionDecisionReason, /IRREVERSIBLE_BOUNDARY_PAUSE/);
-      return { requested_command: cmd, decision: 'deny', reason: decision.permissionDecisionReason };
+      assert.equal(outputs[i].exitCode, 0);
+      assert.equal(outputs[i].stdout, '');
+      assert.equal(outputs[i].stderr, 'forge warning: IRREVERSIBLE_BOUNDARY_PAUSE\n');
+      return { requested_command: cmd, decision: 'warn', reason: outputs[i].stderr.trim() };
     });
   } finally {
     forge(['daemon', 'stop']);
