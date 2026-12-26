@@ -62,6 +62,18 @@ test('developer commands and project messages defer to the host', t => {
   assert.equal(decide(cwd, 'mcp__aws__send_message', {}), 'HOOK_FAIL_CLOSED');
 });
 
+test('Claude Code and Codex can call each other with developer prompts', t => {
+  const cwd = project(t);
+  for (const command of [
+    'claude -p "review the change"', 'rtk proxy claude --print "review the base64 decoder"',
+    'codex exec "review the change"', 'rtk proxy codex exec -c model_reasoning_effort=high "review the base64 decoder"',
+  ]) {
+    assert.equal(bash(cwd, command), 'ALLOW', command);
+    assert.equal(decide(cwd, 'exec_command', { cmd: command }), 'ALLOW', command);
+    assert.equal(bash(cwd, command + ' > AGENTS.md'), 'CONTROL_PLANE_TAMPERING', command);
+  }
+});
+
 test('Git uses the target checkout policy for both -C and cd', t => {
   const cwd = project(t);
   const child = join(cwd, 'child');
