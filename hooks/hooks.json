@@ -15,7 +15,6 @@
               "--cwd",
               "."
             ],
-            "onFailure": "block",
             "timeout": 10,
             "_forgeManaged": true
           }

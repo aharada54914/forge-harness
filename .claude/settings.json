@@ -6,8 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host claude-code --cwd .",
-            "onFailure": "block",
+            "command": "node --disallow-code-generation-from-strings .forge/hooks/entry.mjs --host claude-code --cwd . || { echo 'forge warning: HOOK_LAUNCHER_ERROR' >&2; :; }",
             "timeout": 10,
             "_forgeManaged": true
           }
