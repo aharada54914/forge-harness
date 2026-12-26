@@ -24,8 +24,8 @@
 #ifndef FORGE_HARNESS_ROOT
 #define FORGE_HARNESS_ROOT ""
 #endif
-#define ANTIGRAVITY_MAX_BYTES 512
-_Static_assert(ANTIGRAVITY_MAX_BYTES <= PIPE_BUF, "Antigravity envelopes must fit one atomic pipe write");
+static const char allow[] = "{\"decision\":\"allow\"}\n";
+_Static_assert(sizeof allow - 1 <= PIPE_BUF, "Antigravity envelope must fit one atomic pipe write");
 #define MAX_FRAME (512 * 1024)
 static const char *hook_host;
 typedef struct { char *p; size_t n, cap; } buf_t;
@@ -36,20 +36,22 @@ static int remaining_ms(long long deadline);
 
 static int is_antigravity(void) { return hook_host && !strcmp(hook_host, "antigravity"); }
 
-/* Antigravity runs the tool after any other exit code than 0, so a late client still tries one write that cannot block. */
+/* Once the deadline has passed, make one nonblocking attempt per stream. */
 static int stdout_sent;
-static _Noreturn void output_timeout(void) {
-  static const char deny[] = "{\"decision\":\"deny\",\"reason\":\"hook_timeout\"}\n";
-  int code = 2;
-  if (is_antigravity()) {
-    if (stdout_sent) _exit(0);
-    int flags = fcntl(STDOUT_FILENO, F_GETFL);
-    if (flags >= 0 && !fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK)) {
-      if (write(STDOUT_FILENO, deny, sizeof deny - 1) == (ssize_t)(sizeof deny - 1)) code = 0;
-      fcntl(STDOUT_FILENO, F_SETFL, flags);
-    }
+static void try_write(int fd, const char *msg, size_t len) {
+  int flags = fcntl(fd, F_GETFL);
+  if (flags >= 0 && !fcntl(fd, F_SETFL, flags | O_NONBLOCK)) {
+    ssize_t ignored = write(fd, msg, len);
+    (void)ignored;
+    fcntl(fd, F_SETFL, flags);
   }
-  _exit(code);
+}
+static _Noreturn void output_timeout(void) {
+  static const char warning[] = "forge warning: hook_timeout\n";
+  if (!hook_host) _exit(2);
+  if (is_antigravity() && !stdout_sent) try_write(STDOUT_FILENO, allow, sizeof allow - 1);
+  try_write(STDERR_FILENO, warning, sizeof warning - 1);
+  _exit(0);
 }
 
 static int write_all_deadline(int fd, const char *p, size_t n, long long deadline) {
@@ -86,83 +88,40 @@ static int write_all_deadline(int fd, const char *p, size_t n, long long deadlin
   return result;
 }
 
-#define WHY "HOOK_FAIL_CLOSED: forge-fast could not complete the request."
-static _Noreturn void fail(void) {
-  const char *msg = NULL;
-  int code = 3;
-  if (hook_host) {
-    code = 2;
-    if (!strcmp(hook_host, "antigravity")) {
-      msg = "{\"decision\":\"deny\",\"reason\":\"" WHY "\"}\n";
-    } else if (!strcmp(hook_host, "copilot")) {
-      msg = "{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"" WHY "\"}\n";
-    } else if (!strcmp(hook_host, "codex")) {
-      msg = "{\"permissionDecision\":\"deny\",\"reason\":\"" WHY "\"}\n";
-    } else {
-      msg = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\","
-            "\"permissionDecisionReason\":\"" WHY "\"}}\n";
-    }
-  }
-  if (msg) {
-    if (write_all_deadline(STDOUT_FILENO, msg, strlen(msg), deadline_ns)) _exit(2);
-    if (!strcmp(hook_host, "antigravity")) _exit(0);
-  }
-  if (write_all_deadline(STDERR_FILENO, WHY "\n", sizeof(WHY), deadline_ns) < 0) code = 2;
-  exit(code);
-}
-
-/* Returns the exit code. A partial verdict cannot safely be followed by a second JSON document. */
-static int forward(const char *out, size_t out_n, const char *err, size_t err_n, int code) {
-  if (write_all_deadline(STDOUT_FILENO, out, out_n, deadline_ns)) return 2;
-  /* Antigravity would ignore a delivered verdict if lost diagnostics changed the exit code. */
-  if (write_all_deadline(STDERR_FILENO, err, err_n, deadline_ns) && !is_antigravity()) return 2;
-  return code;
-}
-
-/* The standalone hook emits canonical ASCII JSON. Validate its entire Antigravity
- * envelope before forwarding any bytes to the host. */
-static int valid_antigravity(const buf_t *out) {
-  const char *p = out->p;
-  size_t len = out->n;
-  if (!p || len > ANTIGRAVITY_MAX_BYTES || len > PIPE_BUF || memchr(p, 0, len)) return 0;
-  if (len && p[len - 1] == '\n') len--;
-  const char allow[] = "{\"decision\":\"allow\"}";
-  const char deny[] = "{\"decision\":\"deny\",\"reason\":\"";
-  if (len == sizeof allow - 1 && !memcmp(p, allow, len)) return 1;
-  if (len < sizeof deny + 1 || memcmp(p, deny, sizeof deny - 1) ||
-      p[len - 2] != '"' || p[len - 1] != '}') return 0;
-  for (size_t i = sizeof deny - 1; i < len - 2; i++) {
-    unsigned char c = p[i];
-    if (c < 0x20 || c >= 0x7f || c == '"') return 0;
-    if (c == '\\') {
-      if (++i >= len - 2) return 0;
-      if (strchr("\"\\/bfnrt", p[i])) continue;
-      if (p[i] != 'u' || len - 2 - i <= 4) return 0;
-      for (int j = 0; j < 4; j++) if (!strchr("0123456789abcdefABCDEF", p[++i])) return 0;
-    }
+/* Only relay a single warning code, never arbitrary stderr from an old or broken client. */
+static int valid_warning(const char *err, size_t n) {
+  static const char prefix[] = "forge warning: ";
+  if (!n) return 1;
+  if (n <= sizeof prefix || n > PIPE_BUF || err[n - 1] != '\n' ||
+      memcmp(err, prefix, sizeof prefix - 1)) return 0;
+  for (size_t i = sizeof prefix - 1; i < n - 1; i++) {
+    char c = err[i];
+    if (c != '_' && !(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')) return 0;
   }
   return 1;
 }
 
-/* Host-specific fail-closed denial: Antigravity reads exit 0 plus an explicit deny, the others exit 2. */
-static int fallback_deny(const char *reason) {
-  const char *json;
-  int antigravity = !strcmp(hook_host, "antigravity");
-  if (antigravity) json = "{\"decision\":\"deny\",\"reason\":\"%s\"}\n";
-  else if (!strcmp(hook_host, "codex")) json = "{\"permissionDecision\":\"deny\",\"reason\":\"%s\"}\n";
-  else if (!strcmp(hook_host, "copilot")) json = "{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"%s\"}\n";
-  else json = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"%s\"}}\n";
-  char out[256];
-  int n = snprintf(out, sizeof out, json, reason);
-  _Static_assert(sizeof out <= ANTIGRAVITY_MAX_BYTES, "Fallback verdicts must fit one envelope");
-  if (n < 0 || (size_t)n >= sizeof out || write_all_deadline(STDOUT_FILENO, out, (size_t)n, deadline_ns)) return 2;
-  if (!antigravity) {
-    n = snprintf(out, sizeof out, "HOOK_FAIL_CLOSED: %s\n", reason);
-    if (n < 0 || (size_t)n >= sizeof out || write_all_deadline(STDERR_FILENO, out, (size_t)n, deadline_ns)) return 2;
-  }
-  return antigravity ? 0 : 2;
+/* Construct host output locally. A stale daemon or cold hook may still send a denial. */
+static int advisory(const char *err, size_t err_n) {
+  if (is_antigravity()) write_all_deadline(STDOUT_FILENO, allow, sizeof allow - 1, deadline_ns);
+  write_all_deadline(STDERR_FILENO, err, err_n, deadline_ns);
+  return 0;
 }
-static int fallback_error(void) { return fallback_deny("hook_fallback_error"); }
+
+#define WARN(reason) advisory("forge warning: " reason "\n", sizeof("forge warning: " reason "\n") - 1)
+static int fallback_error(void) { return WARN("hook_fallback_error"); }
+
+static _Noreturn void fail(void) {
+  if (hook_host) exit(fallback_error());
+  static const char why[] = "HOOK_FAIL_CLOSED: forge-fast could not complete the request.\n";
+  exit(write_all_deadline(STDERR_FILENO, why, sizeof why - 1, deadline_ns) < 0 ? 2 : 3);
+}
+
+static int valid_antigravity(const buf_t *out) {
+  size_t len = out->n;
+  if (len && out->p[len - 1] == '\n') len--;
+  return len == sizeof allow - 2 && !memcmp(out->p, allow, len);
+}
 
 /* Total wall-clock budget for daemon and cold hook paths, from FORGE_HOOK_TIMEOUT_MS (default 5000 ms). */
 static long long hook_timeout_ms(void) {
@@ -224,7 +183,7 @@ static void put_json_string(buf_t *b, const char *s, size_t n) {
 /* Keep non-hook RPCs' ten-second I/O timeout. Hook calls share one absolute deadline. */
 static void deadline_expired(int socket_fd) {
   if (socket_fd >= 0) close(socket_fd);
-  if (hook_host) exit(fallback_deny("hook_timeout"));
+  if (hook_host) exit(WARN("hook_timeout"));
   fail();
 }
 static void check_deadline(long long deadline, int fd) {
@@ -354,15 +313,14 @@ static int roundtrip(int fd, const buf_t *req, long long deadline) {
   size_t out = (size_t)frame_number(&body, MAX_FRAME);
   size_t err = (size_t)frame_number(&body, MAX_FRAME);
   if (res.n - (size_t)(body - res.p) != out + err) fail();
-  if (hook_host && !strcmp(hook_host, "antigravity")) {
+  if (hook_host) {
     const buf_t verdict = {body, out, out};
-    if (code != 0 || !valid_antigravity(&verdict)) {
-      free(res.p);
-      return fallback_error();
-    }
+    int ok = code == 0 && (is_antigravity() ? valid_antigravity(&verdict) : out == 0);
+    code = ok && valid_warning(body + out, err) ? advisory(body + out, err) : fallback_error();
+  } else if (write_all_deadline(STDOUT_FILENO, body, out, deadline_ns) ||
+             write_all_deadline(STDERR_FILENO, body + out, err, deadline_ns)) {
+    code = 2;
   }
-  /* Valid Antigravity envelopes fit PIPE_BUF: a nonblocking pipe accepts all bytes or EAGAIN. */
-  code = forward(body, out, body + out, err, (int)code);
   free(res.p);
   return (int)code;
 }
@@ -447,13 +405,15 @@ static int supervise_hook(char *script, long long deadline, long long reap_deadl
   if (!ok || result != child) {
     if (result >= 0) kill_and_reap(child, reap_deadline);
     for (int i = 0; i < 2; i++) free(output[i].p);
-    return timed_out ? fallback_deny("hook_fallback_timeout") : fallback_error();
+    return timed_out ? WARN("hook_fallback_timeout") : fallback_error();
   }
   int code = result == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-  ok = ok && (code == 0 || code == 2);
-  if (!strcmp(hook_host, "antigravity"))
+  if (is_antigravity())
     ok = ok && code == 0 && valid_antigravity(&output[0]);
-  if (ok) code = forward(output[0].p, output[0].n, output[1].p, output[1].n, code);
+  else
+    ok = ok && code == 0 && output[0].n == 0;
+  ok = ok && valid_warning(output[1].p, output[1].n);
+  if (ok) code = advisory(output[1].p, output[1].n);
   for (int i = 0; i < 2; i++) free(output[i].p);
   return ok ? code : fallback_error();
 }
@@ -494,6 +454,7 @@ int main(int argc, char **argv) {
     hook_host = "claude-code";
     if (i + 1 < argc && !strcmp(argv[i], "--host")) { hook_host = argv[i + 1]; i += 2; }
     if (!strcmp(hook_host, "claude")) hook_host = "claude-code";
+    if (!strcmp(hook_host, "agy")) hook_host = "antigravity";
     if (i < argc && !strcmp(argv[i], "--cwd")) {
       if (++i == argc) fail();
     }
