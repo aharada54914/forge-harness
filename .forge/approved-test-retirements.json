@@ -1,0 +1,47 @@
+[
+  {
+    "path": ".agents/hooks.json",
+    "git_blob_sha": "80d3fd489ba102aa324c861f64d1bd187797d71c",
+    "reason": "CHG-034: regenerate the advisory launcher so bootstrap failures cannot refuse tools.",
+    "replacement_ref": "tests/adversarial/redteam.test.ts (registered commands and failure paths)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-27T09:05:00Z"
+  },
+  {
+    "path": ".claude/settings.json",
+    "git_blob_sha": "ccd37b900e99af0583e20aca96caf5ac8b7c43f8",
+    "reason": "CHG-034: regenerate the advisory launcher so bootstrap failures cannot refuse tools.",
+    "replacement_ref": "tests/adversarial/redteam.test.ts (registered commands and failure paths)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-27T09:05:00Z"
+  },
+  {
+    "path": ".codex/hooks.json",
+    "git_blob_sha": "f06ab1fdd84d5cac17caa4b7ca4d18fd32a9cb22",
+    "reason": "CHG-034: regenerate the advisory launcher so bootstrap failures cannot refuse tools.",
+    "replacement_ref": "tests/adversarial/redteam.test.ts (registered commands and failure paths)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-27T09:05:00Z"
+  },
+  {
+    "path": ".github/hooks/forge-hooks.json",
+    "git_blob_sha": "a2914c0bbf8d142b665143173f28ad86d5ebc043",
+    "reason": "CHG-034: regenerate the advisory launcher so bootstrap failures cannot refuse tools.",
+    "replacement_ref": "tests/adversarial/redteam.test.ts (registered commands and failure paths)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-27T09:05:00Z"
+  },
+  {
+    "path": ".mutations",
+    "git_blob_sha": "ff56a288ebe202cc67f85e1194ffa9c86bca95ce",
+    "reason": "CHG-034: reverse the two denial mutations to detect reintroduced blocking.",
+    "replacement_ref": "tests/mutations/contracts.test.ts (antigravity-transport, node-hook-fallback)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-27T09:05:00Z"
+  }
+]
