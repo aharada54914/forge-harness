@@ -77,8 +77,10 @@ else require('node:readline').createInterface({input:process.stdin}).on('line', 
     assert.equal(idle.status,0,idle.stderr);
     assert.equal(idle.stdout,'');
   }
+  const audit = join(temp, '.forge', 'hook-warnings.jsonl');
   const ready = preflight();
   assert.equal(ready.ok,true, JSON.stringify(ready));
+  assert.equal(existsSync(audit), false);
   assert.equal(run('verify').checks.find((c:{name:string}) => c.name === 'manifest').exitCode,0);
   for (const dir of ['.codex','.claude','.forge/hooks']) assert.equal(existsSync(join(cwd,dir)),false);
   writeFileSync(reply,JSON.stringify(rows.map((row,i) => i ? row : {...row,enabled:false})));

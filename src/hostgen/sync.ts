@@ -743,7 +743,8 @@ function probeHook(target: string, harness: string, host: HostKey, launcher: Lau
   const startupMs = process.platform === 'win32' ? 12000 : 3000;
   const probe = (input: string) => spawnSync(launcher.command, launcher.args, {
     input, encoding: 'utf8', cwd: launchDirectory(target), timeout: startupMs, maxBuffer: 8192, windowsHide: true,
-    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, FORGE_HARNESS_ROOT: harness },
+    // libuv restores an omitted USERPROFILE on Windows. Synthetic edits must never enter the user's audit log.
+    env: { HOME: '', USERPROFILE: '', PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, FORGE_HARNESS_ROOT: harness },
   });
   const allowed = probe(JSON.stringify({ tool_name: 'Read', tool_input: {} }));
   // Ask the real launcher to evaluate a protected edit, using each host's wire format.
