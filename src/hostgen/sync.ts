@@ -279,9 +279,9 @@ const runNative = (path: string): string => `const child = spawnSync(${path}, ['
 export const entryMjs = (harnessRel: string, hookSha: string, plugin = false, native?: { path: string; sha: string }, selfLocating = false): string => {
   const locate = selfLocating
     ? plugin
-      ? "const repo = process.cwd();\n  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');"
+      ? "let repo = process.cwd();\n  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');"
       : "const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');\n  const root = repo;"
-    : `const HARNESS_REL = ${JSON.stringify(harnessRel)};\n  const repo = ${plugin ? 'process.cwd()' : "resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')"};\n  const root = resolve(repo, HARNESS_REL);`;
+    : `const HARNESS_REL = ${JSON.stringify(harnessRel)};\n  ${plugin ? 'let repo = process.cwd()' : "const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')"};\n  const root = resolve(repo, HARNESS_REL);`;
   const nativeBlock = selfLocating
     ? `const nativePath = join(root, '.forge', 'bin', 'forge-fast');
   if (process.platform !== 'win32') {
@@ -335,7 +335,14 @@ try {
   } else {
     if (resolve(args[3]) !== repo) deny('invalid launcher arguments');
     process.chdir(repo);
-  }
+  }${plugin ? `
+  if (host === 'codex' || host === 'claude-code') {
+    const { pluginWorkspace } = await import(pathToFileURL(join(root, 'src', 'hostgen', 'sync.ts')).href);
+    const workspace = pluginWorkspace(repo);
+    if (!workspace) process.exit(0);
+    if (workspace !== repo) process.chdir(workspace);
+    repo = workspace;
+  }` : ''}
   if (event) {
     const { runHookCommand } = await import(pathToFileURL(join(root, 'src', 'commands', 'lifecycle-hook.ts')).href);
     const result = await runHookCommand(repo, [event, '--host', host], root);
@@ -639,6 +646,24 @@ export function hasProjectAdapters(root: string): boolean {
     .some(file => lstatSync(join(root, file), {throwIfNoEntry:false}) !== undefined);
 }
 
+// A user plugin is installed everywhere. Only local adapters or a Forge change opt a project into enforcement.
+export function pluginWorkspace(cwd: string): string | undefined {
+  const harness = realpathSync.native(fileURLToPath(new URL('../../', import.meta.url)));
+  for (let dir = realpathSync.native(cwd); ; dir = dirname(dir)) {
+    if (dir === harness || hasProjectAdapters(dir)) return dir;
+    const changes = join(dir, 'changes');
+    if (lstatSync(changes, {throwIfNoEntry:false})?.isDirectory()) {
+      for (const id of readdirSync(changes)) {
+        if (!/^CHG-\d{3,}$/.test(id)) continue;
+        const ledger = targetFile(changes, id);
+        if (!lstatSync(ledger, {throwIfNoEntry:false})?.isDirectory()) continue;
+        if (['change.yaml','state.json'].some(file => lstatSync(targetFile(ledger, file), {throwIfNoEntry:false}))) return dir;
+      }
+    }
+    if (dirname(dir) === dir || lstatSync(join(dir, '.git'), {throwIfNoEntry:false})) return;
+  }
+}
+
 type PluginHost = 'codex' | 'claude-code';
 export function pluginProfile(host: PluginHost, env: NodeJS.ProcessEnv) {
   const home = process.platform === 'win32' ? env.USERPROFILE : env.HOME;
@@ -667,7 +692,8 @@ export function verifyPluginBundle(target: string, host: PluginHost, env: NodeJS
     if (host === 'claude-code' && [stage,cache].some(root =>
       readIfExists(targetFile(root, 'hooks/hooks.json')) !== hooks ||
       readIfExists(targetFile(root, '.claude-plugin/plugin.json')) !== claudePluginJson(manifest, false))) continue;
-    probeHook(target, harness, host, {command:process.execPath, args:[NODE_FLAG, script, '--host', host, '--cwd', '.']});
+    // Before the first change exists, exercise the protected-write probe in the harness itself.
+    probeHook(pluginWorkspace(target) ?? harness, harness, host, {command:process.execPath, args:[NODE_FLAG, script, '--host', host, '--cwd', '.']});
     return {cache, stage, source, version:manifest.version};
   }
   throw new Error('missing or changed Forge plugin hooks or launcher');

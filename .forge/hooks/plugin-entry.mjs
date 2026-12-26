@@ -26,7 +26,7 @@ const deny = (reason) => {
 };
 
 try {
-  const repo = process.cwd();
+  let repo = process.cwd();
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
   const hook = join(root, 'bin', 'forge-hook.mjs');
   if (createHash('sha256').update(readFileSync(hook)).digest('hex') !== "5fa0618dcc799f575025c5e36d4421e8d19a7396423cd4dd11b474c52ce9be47") deny('hook script digest mismatch');
@@ -38,6 +38,13 @@ try {
   } else {
     if (resolve(args[3]) !== repo) deny('invalid launcher arguments');
     process.chdir(repo);
+  }
+  if (host === 'codex' || host === 'claude-code') {
+    const { pluginWorkspace } = await import(pathToFileURL(join(root, 'src', 'hostgen', 'sync.ts')).href);
+    const workspace = pluginWorkspace(repo);
+    if (!workspace) process.exit(0);
+    if (workspace !== repo) process.chdir(workspace);
+    repo = workspace;
   }
   if (event) {
     const { runHookCommand } = await import(pathToFileURL(join(root, 'src', 'commands', 'lifecycle-hook.ts')).href);

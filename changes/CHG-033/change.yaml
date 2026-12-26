@@ -1,0 +1,25 @@
+title: Limit global plugin hooks to Forge workspaces so ordinary projects keep host permissions
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-033/exit-predicate.json
+    baseline_sha256: "687cbed3e01e7cde2d18c682f176da5cc7e7aa4317e81705ed753cbcb776554f"
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - app
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: false
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+defect_layer: code-defect
+diagnosis_ref: "git:b8b32fc493fdd7bfc637cc8cf8472367b78d7c20"
+schema: forge-change-request/v1
+change_id: CHG-033
+execution_mode: overdrive
+change_kind: bugfix
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-033/decisions.tsv
