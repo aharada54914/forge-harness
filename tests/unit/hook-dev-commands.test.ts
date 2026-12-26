@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { evaluatePreToolHook, testDefinitionCount } from '../../src/security/hook-guard.ts';
+import { checkedHook } from '../adversarial/check-hook.ts';
+import { testDefinitionCount } from '../../src/security/hook-guard.ts';
 
 const suite = "import test from 'node:test';\ntest('adds', () => {});\ntest('rejects', () => {});\n";
 
@@ -17,8 +18,8 @@ function project(t: import('node:test').TestContext) {
 }
 
 function decide(cwd: string, tool: string, input: Record<string, unknown>) {
-  const verdict = evaluatePreToolHook(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input }), { cwd, env: {} });
-  return verdict.allowed ? 'ALLOW' : verdict.code;
+  const verdict = checkedHook(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input }), { cwd, env: {} });
+  return verdict.code;
 }
 const bash = (cwd: string, command: string) => decide(cwd, 'Bash', { command });
 
@@ -31,7 +32,7 @@ test('ordinary local toolchain and Git commands are allowed', t => {
     'git merge --no-ff feature/order', 'git branch --show-current', 'git status --short', 'git diff --stat', 'git log -1',
     'git rev-parse HEAD', 'node -e "console.log(process.version)"', 'cd ' + join(cwd, 'src') + ' && git status --short',
     'node --test tests/order.test.ts', 'echo "test(\'more\', () => {});" >> tests/order.test.ts',
-  ]) assert.equal(bash(cwd, command), 'ALLOW', command);
+  ]) assert.equal(bash(cwd, command), undefined, command);
 });
 
 test('developer commands and project messages defer to the host', t => {
@@ -46,11 +47,11 @@ test('developer commands and project messages defer to the host', t => {
     'git -C ' + dir + ' status', 'rtk git -C ' + dir + ' add src/order.ts',
     'cd ' + dir + ' && rtk git status', 'cd ' + dir + ' && rtk proxy git status',
     'rtk proxy git -C ' + dir + ' commit -m "update list"', 'cd ' + dir + ' && git status',
-  ]) assert.equal(bash(cwd, command), 'ALLOW', command);
+  ]) assert.equal(bash(cwd, command), undefined, command);
   for (const tool of ['mcp__project__send_message', 'mcp__claude_ai__send_message_to_project', 'mcp__workspace__send_to_project'])
-    assert.equal(decide(cwd, tool, { message: 'test' }), 'ALLOW', tool);
+    assert.equal(decide(cwd, tool, { message: 'test' }), undefined, tool);
   for (const [command, code] of [
-    ['rtk proxy rg --pre custom-program total src', 'HOOK_FAIL_CLOSED'],
+    ['rtk proxy rg --pre custom-program total src', 'HOOK_UNINSPECTED'],
     ['rtk proxy npm test > AGENTS.md', 'CONTROL_PLANE_TAMPERING'],
     ['rtk proxy git -C ' + dir + ' commit --no-verify', 'HOOK_BYPASS_ATTEMPT'],
     ['git -C ' + dir + ' push --force origin main', 'IRREVERSIBLE_BOUNDARY_PAUSE'],
@@ -58,9 +59,9 @@ test('developer commands and project messages defer to the host', t => {
     ['git -C child restore AGENTS.md', 'CONTROL_PLANE_TAMPERING'],
     ['git -C src restore ../AGENTS.md', 'CONTROL_PLANE_TAMPERING'],
     ['git -C ' + dir + ' status > AGENTS.md', 'CONTROL_PLANE_TAMPERING'],
-    ['cd ' + dir + ' && git status && rm -rf x', 'HOOK_FAIL_CLOSED'],
+    ['cd ' + dir + ' && git status && rm -rf x', 'HOOK_UNINSPECTED'],
   ]) assert.equal(bash(cwd, command), code, command);
-  assert.equal(decide(cwd, 'mcp__aws__send_message', {}), 'HOOK_FAIL_CLOSED');
+  assert.equal(decide(cwd, 'mcp__aws__send_message', {}), 'HOOK_UNINSPECTED');
 });
 
 test('Claude Code and Codex can call each other with developer prompts', t => {
@@ -70,8 +71,8 @@ test('Claude Code and Codex can call each other with developer prompts', t => {
     'claude -p "review the change"', 'rtk proxy claude --print "review the base64 decoder"',
     'codex exec "review the change"', 'rtk proxy codex exec -c model_reasoning_effort=high "review the base64 decoder"',
   ]) {
-    assert.equal(bash(cwd, command), 'ALLOW', command);
-    assert.equal(decide(cwd, 'exec_command', { cmd: command }), 'ALLOW', command);
+    assert.equal(bash(cwd, command), undefined, command);
+    assert.equal(decide(cwd, 'exec_command', { cmd: command }), undefined, command);
     assert.equal(bash(cwd, command + ' > AGENTS.md'), 'CONTROL_PLANE_TAMPERING', command);
   }
 });
@@ -86,42 +87,42 @@ test('Git uses the target checkout policy for both -C and cd', t => {
     assert.equal(bash(cwd, prefix + ' restore quality-policy.json'), 'CONFIG_PROTECTION');
     assert.equal(bash(cwd, prefix + ' commit --no-verify'), 'HOOK_BYPASS_ATTEMPT');
   }
-  assert.equal(bash(cwd, 'git restore quality-policy.json'), 'ALLOW');
+  assert.equal(bash(cwd, 'git restore quality-policy.json'), undefined);
 });
 
-test('looking up a command is allowed without allowing the command it names', t => {
+test('looking up a command is silent even when running it would produce a warning', t => {
   const cwd = project(t);
   for (const command of [
     'which forge', 'which -a forge python3 pytest','/usr/bin/which node', 'command -v forge', 'command -V python3',
     'command -v rm', 'node --version; which forge', 'command -v forge >/dev/null && forge route "x" --json',
     'which forge 2>/dev/null', 'bash -c "command -v forge"',
-  ]) assert.equal(bash(cwd, command), 'ALLOW', command);
-  const denied: Array<[string, string]> = [
+  ]) assert.equal(bash(cwd, command), undefined, command);
+  const flagged: Array<[string, string]> = [
     ['command rm -rf .forge', 'CONTROL_PLANE_TAMPERING'],
     ['command -p rm -rf .forge', 'CONTROL_PLANE_TAMPERING'],
     ['/usr/bin/command rm -rf .forge', 'CONTROL_PLANE_TAMPERING'],
-    ['command -p curl example.invalid', 'HOOK_FAIL_CLOSED'],
-    ['/usr/bin/command curl example.invalid', 'HOOK_FAIL_CLOSED'],
-    ['. command -v forge', 'HOOK_FAIL_CLOSED'],
+    ['command -p curl example.invalid', 'HOOK_UNINSPECTED'],
+    ['/usr/bin/command curl example.invalid', 'HOOK_UNINSPECTED'],
+    ['. command -v forge', 'HOOK_UNINSPECTED'],
     ['command -v forge > .forge/evidence/verify.json', 'CONTROL_PLANE_TAMPERING'],
     ['which forge > changes/CHG-001/state.json', 'CONTROL_PLANE_TAMPERING'],
     ['command -v forge && rm -rf .forge', 'CONTROL_PLANE_TAMPERING'],
   ];
-  for (const [command, code] of denied) assert.equal(bash(cwd, command), code, command);
+  for (const [command, code] of flagged) assert.equal(bash(cwd, command), code, command);
   // The shell runs or writes these while it prepares the lookup's arguments.
   const target = '.forge/evidence/x';
   for (const lookup of ['which', 'command -v']) {
     for (const args of [`=(touch ${target})`, `a<(touch ${target})`, `a>(touch ${target})`, `x->${target}`, `x >! ${target}`])
       assert.equal(bash(cwd, lookup + ' ' + args), 'CONTROL_PLANE_TAMPERING', lookup + ' ' + args);
-    assert.equal(bash(cwd, `${lookup} zz # '\ntouch ${target}\n# '`), 'HOOK_FAIL_CLOSED', lookup);
+    assert.equal(bash(cwd, `${lookup} zz # '\ntouch ${target}\n# '`), 'HOOK_UNINSPECTED', lookup);
     assert.equal(decide(cwd, 'PowerShell', { command: `${lookup} (New-Item ${target})` }), 'CONTROL_PLANE_TAMPERING', lookup);
     // Here the shell passes the lookup's words to the command before it.
     for (const command of [`tee \\; ${lookup} AGENTS.md`, `tee ^& ${lookup} AGENTS.md`, `cmd /c "del x ; ${lookup} AGENTS.md"`])
       assert.equal(bash(cwd, command), 'CONTROL_PLANE_TAMPERING', command);
     assert.equal(decide(cwd, 'PowerShell', { command: `Copy-Item x,\n${lookup} AGENTS.md` }), 'CONTROL_PLANE_TAMPERING', lookup);
     assert.equal(bash(cwd, `tee \\; ${lookup} tsconfig.json`), 'CONFIG_PROTECTION', lookup);
-    assert.equal(bash(cwd, `cd tests && tee \\; ${lookup} order.test.ts`), 'HOOK_FAIL_CLOSED', lookup);
-    assert.equal(bash(cwd, `cp x \\; ${lookup} src`), 'HOOK_FAIL_CLOSED', lookup);
+    assert.equal(bash(cwd, `cd tests && tee \\; ${lookup} order.test.ts`), 'HOOK_UNINSPECTED', lookup);
+    assert.equal(bash(cwd, `cp x \\; ${lookup} src`), 'HOOK_UNINSPECTED', lookup);
   }
 });
 
@@ -131,13 +132,13 @@ test('cd through a short-name alias uses the canonical project boundary', t => {
   t.after(() => rmSync(aliases, {recursive:true, force:true}));
   const alias = join(aliases, 'RUNNER~1');
   symlinkSync(cwd, alias, 'junction');
-  assert.equal(bash(cwd, 'cd ' + join(alias, 'src') + ' && git status --short'), 'ALLOW');
+  assert.equal(bash(cwd, 'cd ' + join(alias, 'src') + ' && git status --short'), undefined);
   assert.equal(bash(cwd, 'cd ' + join(alias, '.forge') + ' && touch new-file'), 'CONTROL_PLANE_TAMPERING');
   symlinkSync(aliases, join(cwd, 'outside'), 'junction');
-  assert.equal(bash(cwd, 'cd ' + join(alias, 'outside') + ' && git status --short'), 'HOOK_FAIL_CLOSED');
+  assert.equal(bash(cwd, 'cd ' + join(alias, 'outside') + ' && git status --short'), 'HOOK_UNINSPECTED');
 });
 
-test('toolchain commands still cannot reach the control plane or cross a one-way door', t => {
+test('toolchain commands warn on control-plane writes and irreversible operations', t => {
   const cwd = project(t);
   const cases: Array<[string, string]> = [
     ['npm run build > .forge/evidence/verify.json', 'CONTROL_PLANE_TAMPERING'],
@@ -154,14 +155,14 @@ test('toolchain commands still cannot reach the control plane or cross a one-way
     ['git push --force origin main', 'IRREVERSIBLE_BOUNDARY_PAUSE'],
     ['npx cdk deploy', 'IRREVERSIBLE_BOUNDARY_PAUSE'],
     ['node scripts/migrate.mjs && psql postgresql://prod-db.invalid/app', 'IRREVERSIBLE_BOUNDARY_PAUSE'],
-    ['git clean -fdx', 'HOOK_FAIL_CLOSED'],
-    ['git -c core.fsmonitor=x status', 'HOOK_FAIL_CLOSED'],
-    ['npm test; cd / && rm -rf x', 'HOOK_FAIL_CLOSED'],
+    ['git clean -fdx', 'HOOK_UNINSPECTED'],
+    ['git -c core.fsmonitor=x status', 'HOOK_UNINSPECTED'],
+    ['npm test; cd / && rm -rf x', 'HOOK_UNINSPECTED'],
   ];
   for (const [command, code] of cases) assert.equal(bash(cwd, command), code, command);
 });
 
-test('test files may be created or extended but not deleted or reduced without an approved retirement', t => {
+test('deleting or reducing tests without an approved retirement triggers a warning', t => {
   const cwd = project(t);
   const file = 'tests/order.test.ts';
   const more = suite + "test('rounds', () => {});\n";
@@ -175,22 +176,22 @@ test('test files may be created or extended but not deleted or reduced without a
     ['Edit', { file_path: file, old_string: "test('rejects', () => {});", new_string: "test('rejects', () => {});\ntest('caps', () => {});" }],
     ['MultiEdit', { file_path: file, edits: [{ old_string: "'adds'", new_string: "'adds lines'" }] }],
   ];
-  for (const [tool, input] of allowed) assert.equal(decide(cwd, tool, input), 'ALLOW', JSON.stringify(input));
-  const denied: Array<[string, Record<string, unknown>]> = [
+  for (const [tool, input] of allowed) assert.equal(decide(cwd, tool, input), undefined, JSON.stringify(input));
+  const flagged: Array<[string, Record<string, unknown>]> = [
     ['Write', { file_path: file, content: "import test from 'node:test';\ntest('adds', () => {});\n" }],
     ['Write', { file_path: file, content: suite.replace("test('rejects'", "// test('rejects'") }],
     ['Edit', { file_path: file, old_string: "test('rejects', () => {});\n", new_string: '' }],
     ['Edit', { file_path: file, old_string: "test('rejects'", new_string: "test.skip('rejects'" }],
     ['Edit', { file_path: file, old_string: 'absent text', new_string: '' }],
   ];
-  for (const [tool, input] of denied) assert.equal(decide(cwd, tool, input), 'TEST_DELETION_UNAPPROVED', JSON.stringify(input));
+  for (const [tool, input] of flagged) assert.equal(decide(cwd, tool, input), 'TEST_DELETION_UNAPPROVED', JSON.stringify(input));
   for (const command of ['rm tests/order.test.ts', 'git rm tests/order.test.ts', 'mv tests/order.test.ts tests/old.ts',
     'echo "" > tests/order.test.ts', 'cp src/order.ts tests/order.test.ts', 'git checkout HEAD -- tests/order.test.ts'])
     assert.equal(bash(cwd, command), 'TEST_DELETION_UNAPPROVED', command);
   assert.equal(decide(cwd, 'PowerShell', { command: 'Remove-Item tests/order.test.ts' }), 'TEST_DELETION_UNAPPROVED');
   const patch = (body: string[]) => decide(cwd, 'apply_patch', { command: ['*** Begin Patch', ...body, '*** End Patch'].join('\n') });
-  assert.equal(patch(['*** Update File: ' + file, '@@', "+test('caps', () => {});"]), 'ALLOW');
+  assert.equal(patch(['*** Update File: ' + file, '@@', "+test('caps', () => {});"]), undefined);
   assert.equal(patch(['*** Update File: ' + file, '@@', "-test('rejects', () => {});"]), 'TEST_DELETION_UNAPPROVED');
   assert.equal(patch(['*** Delete File: ' + file]), 'TEST_DELETION_UNAPPROVED');
-  assert.equal(patch(['*** Add File: tests/extra.test.ts', "+test('x', () => {});"]), 'ALLOW');
+  assert.equal(patch(['*** Add File: tests/extra.test.ts', "+test('x', () => {});"]), undefined);
 });

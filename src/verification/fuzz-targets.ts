@@ -19,17 +19,14 @@ function payload(host: HostId, name: string, args: Record<string, string>): stri
   }
 }
 
-function checkHook(host: HostId, raw: string, forbidden = false) {
+function checkHook(host: HostId, raw: string, expectWarning = false) {
   const result = evaluatePreToolHook(raw, { forceHost: host, cwd: import.meta.dirname, env: {} });
-  assert.equal(typeof result.allowed, 'boolean');
-  assert.equal(typeof result.stdout, 'string');
-  assert.equal(typeof result.stderr, 'string');
+  assert.equal(result.allowed, true);
   assert.ok(HOST_IDS.includes(result.detectedHost));
-  assert.equal(result.exitCode, host === 'antigravity' || result.allowed ? 0 : 2);
-  assert.doesNotMatch(result.stdout, /[^\x00-\x7f]/);
-  const body = result.stdout ? JSON.parse(result.stdout) : undefined;
-  if (host === 'antigravity') assert.equal(body?.decision, result.allowed ? 'allow' : 'deny');
-  if (forbidden) assert.equal(result.allowed, false, host + ' allowed a protected operation');
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout, host === 'antigravity' ? '{"decision":"allow"}\n' : '');
+  assert.equal(result.stderr, result.code ? 'forge warning: ' + result.code + '\n' : '');
+  if (expectWarning) assert.ok(result.code, host + ' missed a protected operation');
 }
 
 const hook: FuzzTarget<string> = {
