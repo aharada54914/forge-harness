@@ -1066,6 +1066,12 @@ function changesDirectory({ words: [head] }: ShellStatement, ctx: GuardContext):
   return head !== undefined && CD_HEADS.has(ctx.shell === 'sh' ? head.text : head.text.toLowerCase());
 }
 
+function projectPolicy(cwd: string) {
+  const config = loadProjectStackConfig(cwd, path.resolve(import.meta.dirname, '../..'));
+  return { cwd, protectedConfigs: [...BASE_PROTECTED_CONFIGS, ...effectiveProtectedConfigs(config)],
+    blockNoVerify: config.plankton?.blockNoVerify !== false };
+}
+
 /** Resolve a literal cd or Git -C before inspecting commands and their path operands. */
 function changedDirectory(statement: ShellStatement, ctx: GuardContext, gitOnly: boolean): GuardContext {
   const word = statement.words[1];
@@ -1080,7 +1086,7 @@ function changedDirectory(statement: ShellStatement, ctx: GuardContext, gitOnly:
   const project = fs.realpathSync.native(ctx.cwd);
   if (gitOnly) {
     for (let root = dir; root !== project; root = path.dirname(root)) {
-      if (fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })) return { ...ctx, cwd: root, toolCwd: dir };
+      if (fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })) return { ...ctx, ...projectPolicy(root), toolCwd: dir };
       if (root === path.dirname(root)) throw new Error('No Git checkout at target');
     }
   }
@@ -1375,9 +1381,8 @@ export function evaluatePreToolHook(
     detected = call.host;
     const cwd = opts.cwd ?? process.cwd();
     const reason = call.args.retirement_reason ?? call.args.reason ?? (isObject(raw) ? raw.reason : undefined);
-    const config = loadProjectStackConfig(cwd, path.resolve(import.meta.dirname, '../..'));
-    const ctx: GuardContext = { cwd, shell: 'sh', seen: { onceRefused: false, expandedOption: false }, protectedConfigs: [...BASE_PROTECTED_CONFIGS, ...effectiveProtectedConfigs(config)],
-      blockNoVerify: config.plankton?.blockNoVerify !== false, reason: typeof reason === 'string' ? reason : undefined, env: opts.env ?? process.env };
+    const ctx: GuardContext = { ...projectPolicy(cwd), shell: 'sh', seen: { onceRefused: false, expandedOption: false },
+      reason: typeof reason === 'string' ? reason : undefined, env: opts.env ?? process.env };
     const workdir = call.args.workdir ?? call.args.cwd ?? call.args.Cwd ?? (isObject(raw) ? raw.tool_cwd ?? raw.cwd : undefined);
     if (workdir !== undefined) {
       if (typeof workdir !== 'string') throw new Error('Invalid working directory');

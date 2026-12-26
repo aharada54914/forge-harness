@@ -62,6 +62,19 @@ test('developer commands and project messages defer to the host', t => {
   assert.equal(decide(cwd, 'mcp__aws__send_message', {}), 'HOOK_FAIL_CLOSED');
 });
 
+test('Git uses the target checkout policy for both -C and cd', t => {
+  const cwd = project(t);
+  const child = join(cwd, 'child');
+  mkdirSync(join(child, '.git'), { recursive: true });
+  writeFileSync(join(cwd, 'forge.config.json'), JSON.stringify({ schema: 'forge-config/v1', plankton: { blockNoVerify: false } }));
+  writeFileSync(join(child, 'forge.config.json'), JSON.stringify({ schema: 'forge-config/v1', protectedConfigs: ['quality-policy.json'] }));
+  for (const prefix of ['git -C child', 'cd child && git']) {
+    assert.equal(bash(cwd, prefix + ' restore quality-policy.json'), 'CONFIG_PROTECTION');
+    assert.equal(bash(cwd, prefix + ' commit --no-verify'), 'HOOK_BYPASS_ATTEMPT');
+  }
+  assert.equal(bash(cwd, 'git restore quality-policy.json'), 'ALLOW');
+});
+
 test('looking up a command is allowed without allowing the command it names', t => {
   const cwd = project(t);
   for (const command of [
