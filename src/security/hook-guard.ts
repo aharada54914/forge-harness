@@ -537,7 +537,8 @@ function headOf(words: string[]): { head: string; rest: string[] } {
   const head = path.basename(executable).toLowerCase().replace(/\.exe$/, '');
   if (head === 'rtk') {
     const cmd = i + (words[i + 1] === 'proxy' ? 2 : 1);
-    if (words[cmd] === 'git' || DEV_HEADS.has(words[cmd])) return { head: words[cmd], rest: words.slice(cmd + 1) };
+    const tool = words[cmd];
+    if (tool === 'git' || DEV_HEADS.has(tool) || READ_ONLY_HEADS.has(tool)) return { head: tool, rest: words.slice(cmd + 1) };
   }
   return { head, rest: words.slice(i + 1) };
 }
