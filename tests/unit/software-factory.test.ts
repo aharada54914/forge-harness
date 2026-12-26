@@ -570,7 +570,8 @@ test('Mini-ADR ledger: provisional work continues, one-way doors wait, overrides
   ]);
   assert.match(status.data.quality_summary.evidence_digests['assumptions/CHG-001'], /^[a-f0-9]{64}$/);
 
-  const ledgerRow = () => forge(root, ['verify'], 1).checks.find((c: { name: string }) => c.name === 'ledger:CHG-001');
+  const fixtureEnv = safeEnv(tempRepo(t));
+  const ledgerRow = () => forge(root, ['verify'], 1, fixtureEnv).checks.find((c: { name: string }) => c.name === 'ledger:CHG-001');
   assert.match(ledgerRow().detail, /ADR_BLOCKED_ON_HUMAN: ADR-002/);
   assert.equal(forge(root, ['adr', 'resolve', 'CHG-001', '--id', 'ADR-002', '--choice', 'nope', '--by', 'alice'], 2).code, 'INVALID_ADR_CHOICE');
   assert.equal(forge(root, ['adr', 'resolve', 'CHG-001', '--id', 'ADR-002', '--choice', 'keep', '--by', 'alice'], 0).adr.status, 'overridden');

@@ -92,8 +92,9 @@ test('a resume that stops with an error still delivers them', t => {
 
 test('every command that advances a change delivers them when it stops with an error', t => {
   const root = repository(t);
+  const env = safeEnv(tempRepo(t));
   const stops = (want: string[], ...args: string[]) => {
-    const stopped = forge(root, ...args);
+    const stopped = forgeIn(root, env, ...args);
     assert.ok(stopped.status === 'BLOCKED' && stopped.code && stopped.message, JSON.stringify(stopped));
     assert.deepEqual(names(stopped.principles), want, args.join(' '));
   };
