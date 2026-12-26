@@ -758,7 +758,9 @@ function probeHook(target: string, harness: string, host: HostKey, launcher: Lau
       throw new Error('hook startup probe failed (' + label + ', ' + reason + ', limit ' + startupMs + 'ms)');
     }
     const expected = host === 'antigravity' ? ANTIGRAVITY_ALLOW : '';
-    if (result.stdout.trimEnd() !== expected || result.stderr.trimEnd() !== (label === 'read' ? '' : 'forge warning: CONTROL_PLANE_TAMPERING'))
+    // Node may print its own permission warnings inside the verification sandbox.
+    const warnings = result.stderr.split(/\r?\n/).filter(line => line.startsWith('forge warning:'));
+    if (result.stdout.trimEnd() !== expected || warnings.join('\n') !== (label === 'read' ? '' : 'forge warning: CONTROL_PLANE_TAMPERING'))
       throw new Error('invalid hook startup response (' + label + ')');
   }
 }
