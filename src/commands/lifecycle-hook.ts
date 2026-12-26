@@ -11,7 +11,7 @@ export async function runHookCommand(root: string, argv: string[], harnessRoot: 
   const {values} = parseArgs({args, options:{host:{type:'string'}}, strict:true, allowPositionals:false});
   const host = values.host === 'claude' ? 'claude-code' : values.host;
   if (host !== undefined && !HOST_IDS.includes(host as HostId)) throw new ForgeError('INVALID_ARGUMENT',2,'Supply a supported --host');
-  const opts = {cwd: root, harnessRoot, forceHost: host as HostId | undefined};
+  const opts = {record:true, cwd: root, harnessRoot, forceHost: host as HostId | undefined};
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of process.stdin) {

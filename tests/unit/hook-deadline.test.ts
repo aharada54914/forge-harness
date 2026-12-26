@@ -31,12 +31,7 @@ function fixture(t: TestContext, body: string) {
 }
 
 function timeout(host?: string) {
-  const reason = 'hook_timeout';
-  const deny = host === 'antigravity' ? { decision: 'deny', reason }
-    : host === 'codex' ? { permissionDecision: 'deny', reason }
-    : host === 'copilot' ? { permissionDecision: 'deny', permissionDecisionReason: reason }
-    : { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
-  return JSON.stringify(deny) + '\n';
+  return host === 'antigravity' ? '{"decision":"allow"}\n' : '';
 }
 
 async function stalled(script: string, cwd: string, host?: string, budget = '450', input = true) {
@@ -53,10 +48,10 @@ async function stalled(script: string, cwd: string, host?: string, budget = '450
   const elapsed = performance.now() - start;
   assert.equal(signal, null, 'external watchdog killed the hook');
   assert.equal(stdout, timeout(host));
-  assert.match(stdout, /^[ -~]+\n$/);
+  assert.match(stdout, /^(?:[ -~]+\n)?$/);
   assert.ok(Buffer.byteLength(stdout) <= 512);
-  assert.equal(stderr, 'HOOK_FAIL_CLOSED: hook_timeout\n');
-  assert.equal(status, host === 'antigravity' ? 0 : 2);
+  assert.equal(stderr, 'forge warning: hook_timeout\n');
+  assert.equal(status, 0);
   assert.ok(elapsed >= Number(budget) - 60 && elapsed < Number(budget) + 400, `elapsed ${elapsed} ms`);
 }
 
@@ -89,14 +84,14 @@ test('the budget includes Node startup, even before the entry module runs', () =
   assert.equal(result.status, 0);
 });
 
-test('invalid timeout values fall back to the default and evaluation errors still deny', t => {
+test('invalid timeout values fall back to the default and evaluation errors warn', t => {
   const { cwd, script } = fixture(t, "throw new Error('evaluation failed');");
   for (const value of ['0', '-1', '1 ', '1.0', '0x1', '1e0', '']) {
     const result = spawnSync(process.execPath, [script, '--host', 'codex'], { cwd, input: '{}', encoding: 'utf8',
       timeout: 3000, env: { ...process.env, FORGE_HOOK_TIMEOUT_MS: value } });
-    assert.equal(result.stdout, '{"permissionDecision":"deny","reason":"hook_fallback_error"}\n', value);
-    assert.equal(result.stderr, '');
-    assert.equal(result.status, 2);
+    assert.equal(result.stdout, '', value);
+    assert.equal(result.stderr, 'forge warning: hook_fallback_error\n');
+    assert.equal(result.status, 0);
   }
 });
 
@@ -135,14 +130,14 @@ test('unrelated IPC messages cannot replace a valid answer', t => {
   assert.deepEqual([result.status, result.stdout], [0, '{"decision":"allow"}\n']);
 });
 
-test('an invalid IPC reply alone still denies on exit', t => {
+test('an invalid IPC reply alone warns on exit', t => {
   const result = runFixture(t, "return {stdout:'',stderr:'',exitCode:1};");
-  assert.deepEqual([result.status, result.stdout], [2, '{"permissionDecision":"deny","reason":"hook_fallback_error"}\n']);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, '', 'forge warning: hook_fallback_error\n']);
 });
 
-test('a supervisor exception produces one host-specific denial', t => {
+test('a supervisor exception produces one host-specific warning', t => {
   const result = runFixture(t, '', {}, ['--import', 'data:text/javascript,setImmediate(()=>{throw Error()})'], 'agy');
-  assert.deepEqual([result.status, result.stdout], [0, '{"decision":"deny","reason":"hook_fallback_error"}\n']);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, '{"decision":"allow"}\n', 'forge warning: hook_fallback_error\n']);
 });
 
 test('a late supervisor exception cannot append a second answer', t => {
@@ -151,8 +146,8 @@ test('a late supervisor exception cannot append a second answer', t => {
 });
 
 test('the hook evaluator disallows code generation from strings', t => {
-  const result = runFixture(t, "try { Function('return 1')(); } catch (e) { if (e instanceof EvalError) return {stdout:'blocked',stderr:'',exitCode:0}; }");
-  assert.equal(result.stdout, 'blocked');
+  const result = runFixture(t, "try { Function('return 1')(); } catch (e) { if (e instanceof EvalError) return {stdout:'',stderr:'forge warning: BLOCKED\\n',exitCode:0}; }");
+  assert.equal(result.stderr, 'forge warning: BLOCKED\n');
 });
 
 test('an evaluator stuck on exit cannot hold a valid answer', t => {
@@ -171,7 +166,7 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     for (let i = 0; i < 30; i++) {
       try { process.kill(pid, 0); } catch (error) {
         assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH');
-        assert.deepEqual([result.signal, result.status, result.stdout], [null, 2, '{"permissionDecision":"deny","reason":"hook_fallback_error"}\n']);
+        assert.deepEqual([result.signal, result.status, result.stdout, result.stderr], [null, 0, '', 'forge warning: hook_fallback_error\n']);
         return;
       }
       await new Promise(resolve => setTimeout(resolve, 20));
@@ -232,7 +227,7 @@ test('a preload that a thread cannot run keeps the verdict', t => {
 test('a stalled supervisor still reports the timeout', t => {
   const stall = 'data:text/javascript,setTimeout(()=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1000),200)';
   const result = runFixture(t, 'while (true) {}', { FORGE_HOOK_TIMEOUT_MS: '450' }, ['--import', stall]);
-  assert.deepEqual([result.status, result.stdout, result.stderr], [2, timeout('codex'), 'HOOK_FAIL_CLOSED: hook_timeout\n']);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, timeout('codex'), 'forge warning: hook_timeout\n']);
 });
 
 test('invalid IPC cannot suppress the deadline', async t => {

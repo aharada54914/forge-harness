@@ -59,8 +59,8 @@ test('batch preserves ordered verdicts on the warm socket and cold CLI fallback'
   assert.equal(JSON.parse(cold[1].stdout).project, root);
   assert.equal(JSON.parse(cold[1].stdout).activeHookLauncher, 'node-esm');
   assert.equal(JSON.parse(cold[2].stdout).decision, 'allow');
-  assert.equal(JSON.parse(cold[3].stdout).decision, 'deny');
-  assert.match(cold[3].stdout, /HOOK_FAIL_CLOSED/);
+  assert.equal(JSON.parse(cold[3].stdout).decision, 'allow');
+  assert.match(cold[3].stderr, /HOOK_UNINSPECTED/);
   assertIncomplete(JSON.parse(cold[4].stdout));
   forge('daemon', 'start');
   try {

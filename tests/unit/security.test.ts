@@ -336,7 +336,7 @@ test('Antigravity preflight verifies the effective inherited Seatbelt policy', {
   check(broker.stdout, true);
 });
 
-test('overdrive checks a registered deny verdict, kernel boundary and untracked credentials before granting autonomy', t => {
+test('overdrive checks a registered warning, kernel boundary and untracked credentials before granting autonomy', t => {
   const cwd = tempRepo(t);
   const cli = join(harness,'bin/forge.mjs');
   const env = safeEnv(tempRepo(t));

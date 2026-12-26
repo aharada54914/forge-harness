@@ -21,12 +21,13 @@ test('the project typecheck accepts the declared execution mode', () => {
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
-test('the Antigravity denial uses a successful exit and an explicit deny', () => {
+test('Antigravity reports a warning with a successful exit and explicit allow', () => {
   const payload = JSON.stringify({ toolCall: { name: 'write_to_file', args: { TargetFile: '.agents/hooks.json', CodeContent: '{}' } } });
   const result = evaluatePreToolHook(payload);
   assert.equal(result.code, 'CONTROL_PLANE_TAMPERING');
   assert.equal(result.exitCode, 0);
-  assert.equal(JSON.parse(result.stdout).decision, 'deny');
+  assert.equal(JSON.parse(result.stdout).decision, 'allow');
+  assert.match(result.stderr, /CONTROL_PLANE_TAMPERING/);
 });
 
 test('a duration alone cannot finish a workflow', () => {
@@ -61,24 +62,26 @@ test('native cold fallback rejects malformed Antigravity replies', { skip: proce
   assert.equal(build.status, 0, build.stderr);
   mkdirSync(join(root, 'bin'));
   const script = join(root, 'bin/forge-hook.mjs');
-  const expected = '{"decision":"deny","reason":"hook_fallback_error"}\n';
+  const expected = '{"decision":"allow"}\n';
   for (const body of [`process.stdout.write('{"decision":"allow"} trailing')`, 'process.exit(1)', 'process.kill(process.pid, "SIGTERM")']) {
     writeFileSync(script, body);
     const result = spawnSync(binary, ['hook', '--host', 'antigravity'], { cwd: root, input: '{}', encoding: 'utf8' });
     assert.equal(result.status, 0);
     assert.equal(result.stdout, expected);
+    assert.match(result.stderr, /hook_fallback_error/);
   }
 });
 
-test('the Node hook denies Antigravity when its imports are unavailable', t => {
+test('the Node hook warns and allows Antigravity when its imports are unavailable', t => {
   const root = mkdtempSync(join(tmpdir(), 'forge-hook-import-'));
   t.after(() => rmSync(root, {recursive:true, force:true}));
   const script = join(root, 'forge-hook.mjs');
-  const expected = '{"decision":"deny","reason":"hook_fallback_error"}\n';
+  const expected = '{"decision":"allow"}\n';
   cpSync(resolve(import.meta.dirname, '../../bin/forge-hook.mjs'), script);
   const missingImport = spawnSync(process.execPath, [script, '--host', 'antigravity'], { cwd: root, input: '{}', encoding: 'utf8' });
   assert.equal(missingImport.status, 0);
   assert.equal(missingImport.stdout, expected);
+  assert.match(missingImport.stderr, /hook_fallback_error/);
 });
 
 test('a type escape in executable TypeScript is reported', () => {

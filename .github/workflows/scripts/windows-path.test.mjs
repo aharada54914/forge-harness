@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unli
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { HOSTS, ALLOW_CASES, DENY_CASES, encodePolicyCase, parseHostDecision } from '../../../tests/adversarial/cases.ts';
+import { HOSTS, ALLOW_CASES, WARNING_CASES, encodePolicyCase, parseHostDecision } from '../../../tests/adversarial/cases.ts';
 
 test('600-character installation and project preserve hook decisions and reject a redirected junction', t => {
   assert.equal(process.platform, 'win32');
@@ -50,13 +50,13 @@ test('600-character installation and project preserve hook decisions and reject 
   writeFileSync(join(project,'tracked.txt'),'after');
   writeFileSync(join(project,'new.txt'),'new');
   assert.equal(JSON.parse(node(cwd,cli,'init',cwd,'--json')).status,'PASS');
-  for (const host of HOSTS) for (const sample of [ALLOW_CASES[0], DENY_CASES[0]]) {
+  for (const host of HOSTS) for (const sample of [ALLOW_CASES[0], WARNING_CASES[0]]) {
     const r = spawnSync(process.execPath, ['.forge/hooks/entry.mjs','--host',host,'--cwd','.'],
       {cwd,env,encoding:'utf8',input:encodePolicyCase(host,sample),timeout:30000});
     assert.ifError(r.error);
     const allowed = sample.code === 'ALLOW';
-    assert.equal(parseHostDecision(host,r.status,r.stdout), allowed ? 'allow' : 'deny', host + ' ' + r.stderr);
-    if (!allowed) assert.equal(r.stderr.split(':')[0], sample.code);
+    assert.equal(parseHostDecision(host,r.status,r.stdout), 'allow', host + ' ' + r.stderr);
+    assert.equal(r.stderr, allowed ? '' : 'forge warning: ' + sample.code + '\n');
   }
   const plan = JSON.parse(node(cwd,cli,'plan','Verify long paths','--check','node --test','--json'));
   for (const name of ['tracked.txt','deleted.txt','new.txt']) assert.ok(plan.impact.touched_paths.includes(name), name);

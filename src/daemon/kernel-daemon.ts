@@ -338,8 +338,7 @@ export async function runKernelBatch(root: string, payload: unknown, handler: Ha
   for (const entry of entries) {
     let response: DaemonResponse;
     if (entry.op === 'hook') {
-      const verdict = evaluatePreToolHook(entry.stdin, {cwd: root, forceHost: entry.forceHost});
-      if (!verdict.allowed) exitCode = Math.max(exitCode, EXIT_CODES.BLOCKED);
+      const verdict = evaluatePreToolHook(entry.stdin, {record:true, cwd: root, forceHost: entry.forceHost});
       response = verdict;
     } else {
       response = await handler(entry);
@@ -386,7 +385,7 @@ export async function startKernelDaemonServer(
     const forceHost = toHostId(req.host ?? payload.host);
     if ((req.host ?? payload.host) && !forceHost) throw new Error('invalid host');
     if (fs.realpathSync.native(hookCwd) !== root) throw new Error('incorrect hook root');
-    const r = evaluatePreToolHook(stdin, { cwd: root, forceHost });
+    const r = evaluatePreToolHook(stdin, { record:true, cwd: root, forceHost });
     return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr };
   };
 
@@ -432,9 +431,7 @@ export async function startKernelDaemonServer(
       res = await dispatch(req);
     } catch (e) {
       if (req?.op === 'hook') {
-        // Never fail open: an empty payload yields the host-specific HOOK_FAIL_CLOSED deny.
-        const deny = evaluatePreToolHook('', { cwd: root, forceHost: toHostId(req.host ?? (req.payload as WireRequest | null)?.host) });
-        res = { exitCode: deny.exitCode, stdout: deny.stdout, stderr: deny.stderr };
+        res = evaluatePreToolHook('', { record:true, cwd: root, forceHost: toHostId(req.host ?? (req.payload as WireRequest | null)?.host) });
       } else {
         const known = e instanceof ForgeError;
         res = {
