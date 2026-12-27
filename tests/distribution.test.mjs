@@ -1,0 +1,93 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync} from 'node:fs'
+import {join, posix} from 'node:path'
+import {tmpdir} from 'node:os'
+
+const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
+const routes = {
+  python:'pytest', typescript:'tsc', web:'Playwright', go:'go test', rust:'cargo test',
+  jvm:'mvn', dotnet:'dotnet test', cpp:'ctest', ruby:'rspec', php:'phpunit', swift:'swift test',
+  scripts:'Pester', sql:'sqlfluff', terraform:'tofu test', azure:'bicep build',
+  aws:'cdk synth', kubernetes:'helm template', ci:'actionlint'
+}
+function bundle(dir) {
+  const files = new Map()
+  for (const name of readdirSync(dir,{recursive:true})) {
+    const file = join(dir,name)
+    assert(!lstatSync(file).isSymbolicLink(), file)
+    if (lstatSync(file).isDirectory()) continue
+    assert(name.endsWith('.md'), name)
+    files.set(name.replaceAll('\\','/'),read(file))
+  }
+  return files
+}
+function validate(files) {
+  const entry = files.get('SKILL.md')
+  assert.match(entry,/^---\nname: forge\ndescription: "[^"\n]*\/forge[^"\n]*"\n---\n/)
+  for (const phrase of ['Investigation only','Design:', 'Review:', 'Progress:', 'resume',
+    'Bug fix:', 'Feature:', 'rerun the same failing check', 'Never grant yourself access',
+    'read-only', 'weaken tests', 'unrun pass']) assert(entry.includes(phrase), phrase)
+  const seen = new Set()
+  function visit(name) {
+    if (seen.has(name)) return
+    seen.add(name)
+    const body = files.get(name)
+    assert(body?.trim(), name)
+    assert(!/overdrive|autonomy_grant|forge-hook|forge overdrive|^name: /im.test(name === 'SKILL.md' ? body.split('---')[2] : body), name)
+    for (const [,link] of body.matchAll(/\]\(([^)]+\.md)\)/g))
+      visit(posix.join(posix.dirname(name),link))
+  }
+  visit('SKILL.md')
+  assert.equal(seen.size, files.size, 'unreachable notes')
+  for (const [key,tool] of Object.entries(routes)) {
+    const path = 'references/'+key+'.md'
+    assert(entry.includes(']('+path+')'),path)
+    const note = files.get(path)
+    assert(note.includes(tool),tool)
+    for (const section of ['Detect','Static checks','Exercise','Failure example','Boundary'])
+      assert.match(note,new RegExp('## '+section+'\\n[^#\\n].{20}'),key+' '+section)
+  }
+}
+
+test('install one portable skill into clean host locations', t => {
+  const root = mkdtempSync(join(tmpdir(),'forge install '))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  assert.deepEqual(readdirSync('skills'),['forge'])
+  assert.deepEqual(readdirSync('.agents/skills'),['forge'])
+  const source = bundle('skills/forge')
+  assert.deepEqual(bundle('.agents/skills/forge'),source)
+  for (const host of ['.agents','.github','.claude']) {
+    const dir = join(root,host,'skills','forge')
+    cpSync('skills/forge',dir,{recursive:true})
+    validate(bundle(dir))
+  }
+})
+test('host manifests have only skill registration',()=>{
+  for (const prefix of ['', '.claude-plugin/', '.codex-plugin/', '.antigravity-plugin/']) {
+    const manifest = JSON.parse(read(prefix+'plugin.json'))
+    assert.equal(manifest.version,'7.0.0')
+    assert.equal(manifest.name,'forge-harness')
+    assert.equal(manifest.skills ?? (prefix === '.claude-plugin/' && './skills/'),
+      prefix ? './skills/' : 'skills/')
+    for (const key of Object.keys(manifest))
+      assert(['$schema','version','name','description','license','skills'].includes(key),key)
+  }
+  for (const path of ['bin','hooks','agents','src','native','package.json','forge-manifest.json',
+    '.forge/hooks','.claude/settings.json','.codex/hooks.json','.agents/hooks.json','.github/hooks',
+    '.claude/commands','.github/prompts','.codex/agents','.github/agents','.agents/agents'])
+    assert(!existsSync(path),path)
+})
+test('reject missing routes, lost failure guidance and extra registration',()=>{
+  for (const key of Object.keys(routes)) {
+    const files = bundle('skills/forge')
+    const path = 'references/'+key+'.md'
+    files.set(path,files.get(path).replace('## Failure example',''))
+    assert.throws(()=>validate(files),{code:'ERR_ASSERTION'})
+    files.delete(path)
+    assert.throws(()=>validate(files),{code:'ERR_ASSERTION'})
+  }
+  const files = bundle('skills/forge')
+  files.set('other/SKILL.md',files.get('SKILL.md'))
+  assert.throws(()=>validate(files),/unreachable/)
+})

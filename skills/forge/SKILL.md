@@ -61,3 +61,32 @@ report the failing or unverified result, the exact obstacle and next safe check.
 
 Finish with scope, changed paths, observed before/after, checks and remaining risks.
 For a handoff include revision, local changes and next step. Redact sensitive output.
+
+## Select internal guidance on demand
+
+Match the changed files and their consumers to the nearest manifest and CI job.
+Open only applicable notes and follow their links only for the risk under test.
+Examples assume existing trusted tooling and disposable inputs. Check scripts,
+plugins, network and credentials before execution. Never install dependencies,
+change settings or contact a service without authority. Report versions, selected
+targets, collected and skipped counts, and gaps. A zero-test run is inconclusive.
+For a negative control, change only a disposable copy and check the failure reason.
+
+- [Python](references/python.md) — pyproject.toml, requirements, .py
+- [JavaScript / TypeScript](references/typescript.md) — package.json, tsconfig
+- [Web UI](references/web.md) — HTML, browser routes, Playwright
+- [Go](references/go.md) — go.mod, go.work
+- [Rust](references/rust.md) — Cargo.toml
+- [Java / Kotlin](references/jvm.md) — pom.xml, Gradle
+- [C# / .NET](references/dotnet.md) — .sln, .csproj
+- [C / C++](references/cpp.md) — CMakeLists.txt, Makefile
+- [Ruby](references/ruby.md) — Gemfile
+- [PHP](references/php.md) — composer.json
+- [Swift](references/swift.md) — Package.swift, Xcode
+- [Shell / PowerShell](references/scripts.md) — shebang, .sh, .ps1
+- [SQL](references/sql.md) — migrations, .sql
+- [Terraform / OpenTofu](references/terraform.md) — .tf, .tofu
+- [Bicep / ARM](references/azure.md) — .bicep, deploymentTemplate
+- [AWS CDK / CloudFormation](references/aws.md) — cdk.json, AWS:: resources
+- [Kubernetes / Helm](references/kubernetes.md) — apiVersion, Chart.yaml
+- [CI](references/ci.md) — workflow YAML, pipeline definitions

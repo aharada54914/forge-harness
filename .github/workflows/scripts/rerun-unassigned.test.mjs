@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { parseYaml } from '../../../src/packs/yaml.ts';
+import { parseYaml } from './yaml.ts';
 import { rerunUnassigned } from './rerun-unassigned.mjs';
 
 const NOW = Date.parse('2026-12-25T09:00:00Z');

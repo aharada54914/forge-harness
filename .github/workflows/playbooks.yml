@@ -21,12 +21,19 @@ jobs:
         with:
           node-version: "24.22.3"
           package-manager-cache: false
-      - run: npm ci --ignore-scripts
+      - name: Check out the pinned v6 consumer for the bridge test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 5a94f7de4f27fbf7c6b6991d0697a34a3909eca2
+          path: v6-consumer
+      - working-directory: v6-consumer
+        run: npm ci --ignore-scripts
       - working-directory: extensions/forge-playbooks
         run: |
           npm ci --ignore-scripts
           npm test
-          node qa/harness.mjs ../..
+          node qa/harness.mjs ../../v6-consumer
           node qa/live.mjs "$(command -v google-chrome)"
           pack=$(npm pack --silent)
           scratch=$(mktemp -d)

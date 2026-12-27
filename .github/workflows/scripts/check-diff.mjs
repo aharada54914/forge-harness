@@ -2,7 +2,7 @@
 // Reads both commits as data. Run it from a checkout of the base branch, so that a pull request cannot change the rules.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { APPROVALS, checkDiff } from '../../../src/security/diff-guard.ts';
+import { APPROVALS, checkDiff } from './guard.mjs';
 
 const [target, head, ...rest] = process.argv.slice(2);
 const commit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
