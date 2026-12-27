@@ -27,6 +27,7 @@ jobs:
           node-version: "24.22.3"
           package-manager-cache: false
       - run: node --test tests/*.test.mjs .github/workflows/scripts/*.test.mjs
+      - run: python3 tests/recipes.py
   matrix-posix:
     name: POSIX tests (${{ matrix.os }})
     strategy:

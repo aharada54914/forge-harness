@@ -14,3 +14,5 @@ A logical ID rename yields Add and Remove instead of Modify. Flag replacements, 
 
 ## Boundary
 Synthesis runs code. Separate PR synthesis, attestation, OIDC preview without ExecuteChangeSet and approved deployment of the same ARN. Check events before retrying unknown outcomes.
+
+[Detailed checks and failure modes](aws-risks.md)

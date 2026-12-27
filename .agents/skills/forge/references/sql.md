@@ -14,3 +14,5 @@ A new UNIQUE constraint passes on empty data but rejects case-folded duplicates.
 
 ## Boundary
 No shared writes or live migration without explicit authority. SQLite results cover SQLite only.
+
+[Detailed checks and failure modes](sql-risks.md)

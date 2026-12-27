@@ -17,3 +17,5 @@ Inspect least privilege, network exposure, cost, drift and replacement risk.
 Prefer offline validation such as Bicep build or CDK synthesis after checking
 for live lookups. Review authorized previews for deletes and rollback. A plan
 does not prove deployment success or authorize apply.
+
+[Detailed checks and failure modes](domains-risks.md)

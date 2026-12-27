@@ -14,3 +14,5 @@ A changed resource name creates a second endpoint. Check identities and treat un
 
 ## Boundary
 Keep PR build separate from attestation, OIDC preview and protected deployment. Bind the reviewed template digest and parameters. Never deploy during preview or retry an uncertain deployment before checking status.
+
+[Detailed checks and failure modes](azure-risks.md)

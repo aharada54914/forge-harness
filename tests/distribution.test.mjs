@@ -91,3 +91,21 @@ test('reject missing routes, lost failure guidance and extra registration',()=>{
   files.set('other/SKILL.md',files.get('SKILL.md'))
   assert.throws(()=>validate(files),/unreachable/)
 })
+
+test('one repository entry, with no implicit launchers or secondary commands',()=>{
+  const allowed = new Set(['.agents/skills/forge/SKILL.md','skills/forge/SKILL.md'])
+  for (const dir of ['.agents','.github','.claude','.codex','.agent','.cursor','skills','commands','.forge']) {
+    if (!existsSync(dir)) continue
+    for (const rel of readdirSync(dir,{recursive:true})) {
+      const path = dir+'/'+rel.replaceAll('\\','/')
+      if (lstatSync(path).isDirectory()) continue
+      if (/\/skill\.md$/i.test(path)) assert(allowed.delete(path),path)
+      assert(!/\/(?:commands|hooks|agents|prompts)\/|\/(?:hooks|settings)\.json$/i.test(path),path)
+    }
+  }
+  assert.equal(allowed.size,0)
+  for (const file of ['AGENTS.md',...bundle('skills/forge').keys()].map(name=>
+    name === 'AGENTS.md' ? name : 'skills/forge/'+name)) {
+    assert.doesNotMatch(read(file),/\b(?:autonomy_grant|overdrive|sandbox-exec|bwrap)\b|\bforge (?:init|doctor|plan|verify|change|manifest|cloud|gate)\b|\/forge-[a-z]/i,file)
+  }
+})
