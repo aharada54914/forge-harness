@@ -28,6 +28,21 @@ jobs:
           package-manager-cache: false
       - run: node --test tests/*.test.mjs .github/workflows/scripts/*.test.mjs
       - run: python3 tests/recipes.py
+      - name: Verify Bicep compilation and provider-free OpenTofu plans
+        shell: bash
+        run: |
+          tools=$(mktemp -d)
+          (
+            cd "$tools"
+            curl -fsSL --retry 3 https://github.com/Azure/bicep/releases/download/v0.34.44/bicep-linux-x64 -o bicep
+            echo 'dcc869edf53652303d4822b650d727419eeac33bce80cfb61f8ccc5cd2ccee47  bicep' | sha256sum --check
+            chmod +x bicep
+            curl -fsSL --retry 3 https://github.com/opentofu/opentofu/releases/download/v1.9.1/tofu_1.9.1_linux_amd64.zip -o tofu.zip
+            echo '19eda43eaa45bef3e21d87c58f31a6df73e8534ea30e78619a463bdfdb889cd2  tofu.zip' | sha256sum --check
+            unzip -q tofu.zip tofu
+          )
+          python3 tests/iac.py "$tools/bicep" "$tools/tofu"
+
   matrix-posix:
     name: POSIX tests (${{ matrix.os }})
     strategy:

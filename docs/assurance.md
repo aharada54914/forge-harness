@@ -24,4 +24,6 @@ Codex CLI 0.172.0-alpha.2 の app-server で initialize 後に skills/list を�
 2. double(3) が期待値 6 に対して 7 を返し、node check.cjs が終了値 1 となりました。余分な加算を除いた後に同じコマンドが 0 となり、負数でも確認しました。
 3. double(0) に 1 を期待する意図的な失敗例は実測 0、終了値 1 でした。
 
+OpenTofu 1.9.1 は外部プロバイダーなしで validate と plan のテストを行い、正常例は成功、未宣言変数と誤った期待値はそれぞれ終了値 1 でした。Ubuntu CI でも `python3 tests/iac.py <Bicep実行ファイル> <OpenTofu実行ファイル>` で次の Bicep の例と合わせて確認します。
+
 Bicep 0.34.44 の build --no-restore はローカル例を ARM に変換し、整数出力への文字列代入は BCP033 で拒否しました。actionlint 1.7.7 は正常な workflow を受理し、runs-onn を拒否しました。どちらも正常例 0、失敗例 1 です。Helm の取得は HTTP 403 でした。他の言語や IaC の専門手順、実クラウドのプレビュー・反映、実モデルによる一連の操作は未検証です。
