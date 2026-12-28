@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Keep one advisory hook envelope oracle for the fuzz target and the test helper",
+    "check_commands": [
+      "node --test tests/unit/hook-oracle.test.ts"
+    ]
+  },
+  "playbook": "auto"
+}

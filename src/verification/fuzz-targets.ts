@@ -8,6 +8,7 @@ import { validateAgainstSchemaFile } from '../pure/schema-validator.ts';
 import { evaluatePreToolHook, scanAntiAlibi } from '../security/hook-guard.ts';
 import { analyzeAiAntiPatterns } from '../security/plankton-hook.ts';
 import { fuzzGen, mutateJson, mutateString, type FuzzTarget } from './fuzzer.ts';
+import { checkedAdvisoryHook } from './hook-oracle.ts';
 import { constant, elements, frequency, int, jsonEqual, oneOf, tuple } from './pbt-engine.ts';
 
 function payload(host: HostId, name: string, args: Record<string, string>): string {
@@ -20,13 +21,7 @@ function payload(host: HostId, name: string, args: Record<string, string>): stri
 }
 
 function checkHook(host: HostId, raw: string, expectWarning = false) {
-  const result = evaluatePreToolHook(raw, { forceHost: host, cwd: import.meta.dirname, env: {} });
-  assert.equal(result.allowed, true);
-  assert.ok(HOST_IDS.includes(result.detectedHost));
-  assert.equal(result.exitCode, 0);
-  assert.equal(result.stdout, host === 'antigravity' ? '{"decision":"allow"}\n' : '');
-  assert.equal(result.stderr, result.code ? 'forge warning: ' + result.code + '\n' : '');
-  if (expectWarning) assert.ok(result.code, host + ' missed a protected operation');
+  checkedAdvisoryHook(evaluatePreToolHook(raw, { forceHost: host, cwd: import.meta.dirname, env: {} }), host, expectWarning);
 }
 
 const hook: FuzzTarget<string> = {
