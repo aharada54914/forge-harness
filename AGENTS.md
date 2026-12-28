@@ -14,7 +14,7 @@ Never access secrets, infer approval or report an unobserved result.
 | Manifests share name and version, including `.cursor-plugin/` | `tests/pstack-compat.test.mjs` |
 | `/forge` reads project instruction files and host skill paths | `tests/pstack-compat.test.mjs` |
 | Playbooks writes `verify-<app>` into host skill folders | Playbooks `test/pstack-skill-paths.test.mjs` |
-| Generated skills stay non-deliverable until an end-to-end run | `tests/gardening.test.mjs` |
+| Generated skills stay non-deliverable until an end-to-end run | Playbooks `test/pstack-skill-paths.test.mjs` |
 | This repository keeps `verify-forge` on host skill paths | `tests/gardening.test.mjs` |
 | Active docs do not present retired v6 CLI commands | `tests/gardening.test.mjs` |
 | Shipped skill files stay Markdown | `tests/os-independence.test.mjs` |
