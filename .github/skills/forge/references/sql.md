@@ -15,4 +15,9 @@ A new UNIQUE constraint passes on empty data but rejects case-folded duplicates.
 ## Boundary
 No shared writes or live migration without explicit authority. SQLite results cover SQLite only.
 
+## Test design
+Follow [verification](verification.md) for coverage planning. Inventory tables, constraints and `*.sql` migration files.
+Smoke an empty schema and a migration from the previous version on a disposable engine.
+Check constraint invariants as property cases.
+
 [Detailed checks and failure modes](sql-risks.md)

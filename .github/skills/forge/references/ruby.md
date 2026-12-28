@@ -14,3 +14,8 @@ A leaked global timezone makes a date test depend on order. Reverse the pair and
 
 ## Boundary
 Check the test database target before booting Rails or running tasks.
+
+## Test design
+Follow [verification](verification.md) for coverage planning. Inventory routes with `rails routes`.
+Smoke request specs and system specs for each in-scope route or screen.
+Use an installed property-based tool when present. Never install a missing tool.

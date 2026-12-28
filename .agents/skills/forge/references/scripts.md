@@ -15,6 +15,11 @@ A pipeline masks the first failure or PowerShell ignores $LASTEXITCODE. Verify t
 ## Boundary
 Stub deletion and external operations first. Compare declared shells and versions only.
 
+## Test design
+Follow [verification](verification.md) for coverage planning. Inventory scripts and subcommands from `--help` output.
+Exercise success and failure paths in a temporary directory with `bash` or `pwsh`.
+Property and fuzz checks do not apply.
+
 ## Further recipes
 - [pwsh](scripts/pwsh.md)
 - [shell](scripts/shell.md)
