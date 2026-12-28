@@ -1,0 +1,22 @@
+title: Keep one shared hook fixture helper for project setup and hook decisions
+living_spec_refs:
+  - layer: system-spec
+    path: changes/CHG-036/exit-predicate.json
+    baseline_sha256: e54afbb6b569e85cb3f578b67b5d1ff3079031bfa78b0effd147fb49f5e002f2
+blast_radius:
+  affected_contexts: []
+  affected_layers:
+    - tests
+  breaking_change: false
+  stale_artifacts: []
+compatibility:
+  strategy: backward-compatible
+  characterization_tests_required: true
+rollback_plan: Revert the implementation commit and rerun the recorded exit predicate.
+schema: forge-change-request/v1
+change_id: CHG-036
+execution_mode: overdrive
+change_kind: refactor
+risk_tier: tier-1
+status: Open
+decision_trail_path: changes/CHG-036/decisions.tsv

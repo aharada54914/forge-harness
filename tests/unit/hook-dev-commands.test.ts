@@ -3,24 +3,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkedHook } from '../adversarial/check-hook.ts';
+import { hookDecide, hookProject } from '../adversarial/hook-fixture.ts';
 import { testDefinitionCount } from '../../src/security/hook-guard.ts';
 
 const suite = "import test from 'node:test';\ntest('adds', () => {});\ntest('rejects', () => {});\n";
 
-function project(t: import('node:test').TestContext) {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'forge-dev-hook-')));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  for (const dir of ['src', 'tests', 'scripts', '.forge', 'changes/CHG-001']) mkdirSync(join(cwd, dir), { recursive: true });
-  writeFileSync(join(cwd, 'tests/order.test.ts'), suite);
-  writeFileSync(join(cwd, 'src/order.ts'), 'export const total = 1;\n');
-  return cwd;
-}
-
-function decide(cwd: string, tool: string, input: Record<string, unknown>) {
-  const verdict = checkedHook(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input }), { cwd, env: {} });
-  return verdict.code;
-}
+const project = (t: import('node:test').TestContext) => hookProject(t, 'forge-dev-hook-', suite);
+const decide = hookDecide;
 const bash = (cwd: string, command: string) => decide(cwd, 'Bash', { command });
 
 test('ordinary local toolchain and Git commands are allowed', t => {

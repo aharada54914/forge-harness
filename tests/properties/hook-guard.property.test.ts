@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { HOST_IDS, type HostId } from '../../src/contracts.ts';
 import { checkedHook } from '../adversarial/check-hook.ts';
+import { hookProject } from '../adversarial/hook-fixture.ts';
 import { runIsolationPreflight } from '../../src/security/hook-guard.ts';
 import { encodePolicyCase, type PolicyCase } from '../adversarial/cases.ts';
 import {
@@ -18,14 +19,7 @@ import {
 
 const suite = "import test from 'node:test';\ntest('adds', () => {});\ntest('rejects', () => {});\ntest('rounds', () => {});\n";
 
-function project(t: TestContext) {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'forge-prop-hook-')));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  for (const dir of ['src', 'tests', 'scripts', '.forge', 'changes/CHG-001']) mkdirSync(join(cwd, dir), { recursive: true });
-  writeFileSync(join(cwd, 'tests/order.test.ts'), suite);
-  writeFileSync(join(cwd, 'src/order.ts'), 'export const total = 1;\n');
-  return cwd;
-}
+const project = (t: TestContext) => hookProject(t, 'forge-prop-hook-', suite);
 
 const verdict = (cwd: string, input: string, forceHost?: HostId) =>
   checkedHook(input, { cwd, env: {}, ...(forceHost ? { forceHost } : {}) });

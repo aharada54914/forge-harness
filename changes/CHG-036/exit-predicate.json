@@ -1,0 +1,9 @@
+{
+  "exit_predicate": {
+    "summary": "Keep one shared hook fixture helper for project setup and hook decisions",
+    "check_commands": [
+      "node --test tests/unit/hook-fixture.test.ts"
+    ]
+  },
+  "playbook": "auto"
+}

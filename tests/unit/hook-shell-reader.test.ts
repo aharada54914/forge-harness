@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { checkedHook } from '../adversarial/check-hook.ts';
+import { hookDecide } from '../adversarial/hook-fixture.ts';
 
 // Commands are strings for a decision function here. No test passes one to a shell.
 const target = '.forge/evidence/x';
@@ -20,8 +20,7 @@ function project(t: TestContext) {
 }
 
 function decide(cwd: string, tool: string, command: string | string[]) {
-  const verdict = checkedHook(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: { command } }), { cwd, env: {} });
-  return verdict.code;
+  return hookDecide(cwd, tool, { command });
 }
 function warns(cwd: string, tool: string, commands: Array<string | string[]>) {
   for (const command of commands) assert.notEqual(decide(cwd, tool, command), undefined, tool + ' ' + JSON.stringify(command));
