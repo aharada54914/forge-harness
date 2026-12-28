@@ -21,6 +21,8 @@ Write a rule or lesson only when the user asks to record it, and only with autho
 2. If the lesson is judgment no check can decide, add a short paragraph to `AGENTS.md`, or to the host rule file the project already uses.
 3. Never bulk-overwrite an existing `AGENTS.md`, `CLAUDE.md` or rule file. Append or edit the smallest section that records the lesson.
 4. Do not add explanatory comments to product code. Prefer a better name or a test.
+5. To change a skill that lives in a plugin cache, copy it to the host skill
+   folder in [hosts](hosts.md) and edit the copy. Never edit the cache in place.
 
 This repository's own `CLAUDE.md` and rule files stay absent so the forge plugin
 does not inject a second instruction channel. That ban applies to the forge

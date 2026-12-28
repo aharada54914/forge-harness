@@ -25,9 +25,12 @@ push or merge. Ask only for the missing authority or decision. Never grant yours
 Discover an existing verification skill by location and content: a project-local
 skill named `verify-*` whose body has Launch and Drive sections and a `features/`
 map, usually under `.cursor/skills/`, `.claude/skills/`, `.agents/skills/` or
-`.github/skills/`. Also read `.forge-pb/skills/<app>/current.json` when present.
-Several candidates: ask which one. None: offer to create one with
-[verification skill](references/verification-skill.md).
+`.github/skills/`. Treat `.forge-pb/skills/<app>/` as a Playbooks version store,
+not as the skill hosts auto-discover. Several candidates: ask which one. None:
+offer to create one with [verification skill](references/verification-skill.md).
+Find a personal mode skill as `*-mode` under those same host skill folders.
+Find a formal verification skill by behavior: it runs a model checker, prover
+or other verifier against named code.
 
 ## Choose by intent
 
@@ -70,9 +73,12 @@ Discover commands from project docs, CI and tests. Use [verification recipes](re
 to plan coverage, choose a driver and assess review corrections. Exercise the actual user interface with safe disposable data,
 compare expected and actual results and capture exit status or equivalent evidence.
 When a project verification skill exists, follow its Launch, Doctor, Drive, Evidence
-and Cleanup steps and cover mapped features. Run relevant existing tests and the
-broader project checks when feasible. Never delete, skip or weaken tests, change
-expectations to fit output, or claim an unrun pass.
+and Cleanup steps and cover mapped features. A generated verification skill stays a
+draft until that run has happened once and the evidence still exists after Cleanup.
+Run relevant existing tests and the broader project checks when feasible. Never
+delete, skip or weaken tests, change expectations to fit output, or claim an unrun
+pass. Do not hand off a generated skill, playbook output or generator result that
+has not been driven.
 
 On failure record the input, first error and status. Separate product faults from
 missing prerequisites and pre-existing failures. Test one hypothesis, correct it

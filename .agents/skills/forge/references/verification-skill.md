@@ -9,7 +9,8 @@ empirical skill. Formal models use [formal verification](formal-verification.md)
 Find `verify-*` skills under `.cursor/skills/`, `.claude/skills/`, `.agents/skills/`
 and `.github/skills/`. Keep a candidate when `SKILL.md` has Launch and Drive
 sections and a `features/` directory. If Playbooks wrote `.forge-pb/skills/<app>/`,
-treat that as a draft store and still publish the host skill.
+treat that as a version store only. Publish the host skill; hosts do not
+auto-discover `.forge-pb/`.
 
 ## Create
 
@@ -27,10 +28,12 @@ kills by process name and never deletes evidence. Helpers show the invocation.
 
 Then run the generated skill once: launch, doctor, drive one mapped feature,
 capture evidence, clean up, and confirm the evidence still exists. A skill that
-was never executed is a draft.
+was never executed is a draft, not a deliverable. Do not finish the request until
+that run has completed.
 
 Playbooks `forge-pb skill draft --app <app> --write` writes the same host layout
-and keeps the versioned JSON under `.forge-pb/skills/<app>/`.
+and keeps the versioned JSON under `.forge-pb/skills/<app>/`. The write result
+stays `DRAFT` with `deliverable: false` until `/forge` completes the run above.
 
 ## Maintain
 

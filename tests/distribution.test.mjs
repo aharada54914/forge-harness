@@ -51,7 +51,7 @@ test('install one portable skill into clean host locations', t => {
   const root = mkdtempSync(join(tmpdir(),'forge install '))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   assert.deepEqual(readdirSync('skills'),['forge'])
-  assert.deepEqual(readdirSync('.agents/skills'),['forge'])
+  assert.deepEqual(readdirSync('.agents/skills').sort(),['forge','verify-forge','verify-forge-model'])
   const source = bundle('skills/forge')
   assert.deepEqual(bundle('.agents/skills/forge'),source)
   for (const host of ['.agents','.github','.claude','.cursor']) {
@@ -105,7 +105,11 @@ test('reject implicit instructions, secondary commands and missing linked notes'
 })
 
 test('one repository entry, with no implicit launchers or secondary commands',()=>{
-  const allowed = new Set(['.agents/skills/forge/SKILL.md','skills/forge/SKILL.md'])
+  const allowed = new Set(['.agents/skills/forge/SKILL.md','skills/forge/SKILL.md',
+    '.agents/skills/verify-forge/SKILL.md','.claude/skills/verify-forge/SKILL.md',
+    '.cursor/skills/verify-forge/SKILL.md','.github/skills/verify-forge/SKILL.md',
+    '.agents/skills/verify-forge-model/SKILL.md','.claude/skills/verify-forge-model/SKILL.md',
+    '.cursor/skills/verify-forge-model/SKILL.md','.github/skills/verify-forge-model/SKILL.md'])
   for (const dir of ['.agents','.github','.claude','.codex','.agent','.cursor','skills','commands','.forge']) {
     if (!existsSync(dir)) continue
     for (const rel of readdirSync(dir,{recursive:true})) {

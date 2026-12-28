@@ -39,7 +39,9 @@ test('verification and formal-verification notes name pstack sections and discov
   assert(formal.includes('sync commit'))
   const instructions = read('skills/forge/references/instructions.md')
   assert(instructions.includes('Never bulk-overwrite an existing `AGENTS.md`'))
-  assert(instructions.includes('forge'))
+  assert(instructions.includes('plugin cache'))
+  const hosts = read('skills/forge/references/hosts.md')
+  assert(hosts.includes('<handle>-mode'))
 })
 
 test('this repository still has no implicit instruction files of its own', () => {

@@ -5,23 +5,35 @@ import {draft,maintain,validate,renderSkill,renderFeature,renderFeatureIndex,jso
 
 export const HOST_SKILL_ROOTS=[['.cursor','skills'],['.claude','skills'],['.agents','skills'],['.github','skills']]
 
-function writeNew(path,content){
+function hostFiles(skill){
+  const files=new Map([['SKILL.md',renderSkill(skill)],['features/README.md',renderFeatureIndex(skill)]])
+  for(const scenario of skill.scenarios) files.set('features/'+scenario.id+'.md',renderFeature(skill,scenario.id))
+  return files
+}
+
+function writeHost(path,content,previous){
   const current=lstatSync(path,{throwIfNoEntry:false})
   if(current){
-    if(!current.isFile()||readFileSync(path,'utf8')!==content)throw Error('HOST_SKILL_EXISTS')
-    return
+    if(!current.isFile())throw Error('HOST_SKILL_EXISTS')
+    const body=readFileSync(path,'utf8')
+    if(body===content)return
+    if(typeof previous==='string'&&body===previous){
+      writeFileSync(path,content)
+      return
+    }
+    throw Error('HOST_SKILL_EXISTS')
   }
   writeFileSync(path,content,{flag:'wx'})
 }
 
-export function publishHostSkill(root,app,skill){
+export function publishHostSkill(root,app,skill,previousSkill=null){
   const published=[]
+  const next=hostFiles(skill)
+  const prior=previousSkill?hostFiles(previousSkill):null
   for(const parts of HOST_SKILL_ROOTS){
     const folder=dir(root,...parts,'verify-'+app)
-    const features=dir(folder,'features')
-    writeNew(join(folder,'SKILL.md'),renderSkill(skill))
-    writeNew(join(features,'README.md'),renderFeatureIndex(skill))
-    for(const scenario of skill.scenarios) writeNew(join(features,scenario.id+'.md'),renderFeature(skill,scenario.id))
+    dir(folder,'features')
+    for(const [rel,content] of next) writeHost(join(folder,rel),content,prior?.get(rel)??null)
     published.push(parts.join('/')+'/verify-'+app)
   }
   return published
@@ -79,13 +91,14 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
   const folder=join('.forge-pb','skills',app)
   const pointer=join(folder,'current.json')
   let result={skill:generated,conflicts:[],reverify:generated.scenarios.map(x=>x.id)}
-  let prior=null, priorSkill=null
+  let prior=null, priorSkill=null, priorPublished=null
   if(refresh){
     prior=local(root,pointer)
     if(!/^[a-f0-9]{64}$/.test(prior.version))throw Error('INVALID_VERSION')
     const f=join(folder,prior.version)
     const base=validate('skill',local(root,join(f,'generated.json')))
     const ours=validate('skill',local(root,join(f,'skill.json')))
+    priorPublished=ours
     priorSkill=digest(ours)
     const oldProject=validate('project',local(root,join(f,'project.json')))
     if(digest(base)!==prior.base||digest(oldProject)!==prior.project)throw Error('BASE_CHANGED')
@@ -94,7 +107,7 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
   }
   const skill=validate('skill',result.skill)
   const version=digest({generated,skill,project})
-  const out={...result,project,version,status:result.conflicts.length?'BLOCKED':'DRAFT',written:false}
+  const out={...result,project,version,status:result.conflicts.length?'BLOCKED':'DRAFT',written:false,deliverable:false}
   if(result.conflicts.length||!write)return out
   const location=dir(root,'.forge-pb','skills',app)
   const lock=join(location,'write.lock')
@@ -115,6 +128,7 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
       for(const [name,content] of Object.entries(files))writeFileSync(join(staging,name),content,{flag:'wx'})
       renameSync(staging,target)
     }
+    out.published=publishHostSkill(root,app,skill,priorPublished)
     const next={version,base:digest(generated),project:digest(project),skill:digest(skill)}
     if(digest(next)!==digest(prior)){
       const tmp=join(location,'current-'+randomUUID())
@@ -122,7 +136,7 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
       renameSync(tmp,join(root,pointer));out.written=true
     }
     out.folder=join(folder,version)
-    out.published=publishHostSkill(root,app,skill)
+    out.deliverable=false
     return out
   }finally{unlinkSync(lock)}
 }

@@ -15,11 +15,12 @@ read-only and evidence model; other `formal/*.tla` files are historical.
 
 Choose the target from the code. Prefer TLA+ for ordering questions. Prefer a
 code-level verifier when the property is about the implementation. Write a
-project-local skill with frontmatter, the property in one sentence, the run
-command, covered files and functions, the sync commit, bounds and assumptions.
-Prove the skill on a scratch change that breaks the property, then revert.
-A skill that was never run is a draft. If the check is TLA+, tell the next agent
-to read results with `/statechart` by name and copy none of its commands.
+project-local skill under the host skill folder from [hosts](hosts.md), with
+frontmatter, the property in one sentence, the run command, covered files and
+functions, the sync commit, bounds and assumptions. Prove the skill on a scratch
+change that breaks the property, then revert. A skill that was never run is a
+draft, not a deliverable. If the check is TLA+, tell the next agent to read
+results with `/statechart` by name and copy none of its commands.
 
 ## Maintain
 

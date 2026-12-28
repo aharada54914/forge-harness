@@ -33,3 +33,45 @@ test('skills/forge and .agents/skills/forge stay identical', () => {
   const walk = dir => readFileSync(dir, 'utf8')
   assert.equal(walk('skills/forge/SKILL.md'), walk('.agents/skills/forge/SKILL.md'))
 })
+
+test('Playbooks --write publishes host skills and stays non-deliverable', async () => {
+  const {mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync} = await import('node:fs')
+  const {tmpdir} = await import('node:os')
+  const {join} = await import('node:path')
+  const {generate, HOST_SKILL_ROOTS} = await import('../extensions/forge-playbooks/src/workspace.mjs')
+  assert.deepEqual(HOST_SKILL_ROOTS.map(parts => parts.join('/')).sort(),
+    ['.agents/skills', '.claude/skills', '.cursor/skills', '.github/skills'])
+  const root = mkdtempSync(join(tmpdir(), 'forge-garden-'))
+  try {
+    mkdirSync(join(root, 'api'))
+    writeFileSync(join(root, 'api/a.ts'), '')
+    const created = generate(root, 'sample', {write: true})
+    assert.equal(created.status, 'DRAFT')
+    assert.equal(created.deliverable, false)
+    for (const parts of HOST_SKILL_ROOTS) {
+      const skill = join(root, ...parts, 'verify-sample', 'SKILL.md')
+      assert.equal(existsSync(skill), true, skill)
+      const body = readFileSync(skill, 'utf8')
+      for (const section of ['## Launch', '## Doctor', '## Drive', '## Evidence', '## Cleanup', '## Helpers'])
+        assert(body.includes(section), section)
+      assert.equal(existsSync(join(root, ...parts, 'verify-sample', 'features', 'README.md')), true)
+    }
+  } finally {
+    rmSync(root, {recursive: true, force: true})
+  }
+})
+
+test('this repository keeps project verification skills on host paths', () => {
+  for (const host of ['.cursor', '.claude', '.agents', '.github']) {
+    for (const name of ['verify-forge', 'verify-forge-model']) {
+      const skill = `${host}/skills/${name}/SKILL.md`
+      assert.equal(existsSync(skill), true, skill)
+    }
+    const empirical = read(`${host}/skills/verify-forge/SKILL.md`)
+    for (const section of ['## Launch', '## Doctor', '## Drive', '## Evidence', '## Cleanup', '## Helpers'])
+      assert(empirical.includes(section), host + ' ' + section)
+    assert.equal(existsSync(`${host}/skills/verify-forge/features/README.md`), true)
+    assert.equal(read(`${host}/skills/verify-forge/SKILL.md`), read('.agents/skills/verify-forge/SKILL.md'))
+    assert.equal(read(`${host}/skills/verify-forge-model/SKILL.md`), read('.agents/skills/verify-forge-model/SKILL.md'))
+  }
+})

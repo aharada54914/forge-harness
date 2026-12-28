@@ -1,6 +1,6 @@
 # 案件の検証スキルを作成・更新する
 
-`forge-pb skill draft --app orders`で下書きを確認し、保存する場合だけ`--write`を付けます。検出したファイル名やテスト名を手掛かりに作成した候補なので、実際の業務要件と照らし合わせてください。DRAFTは検証済みという意味ではありません。保存先は `.forge-pb/skills/<app>/` の版管理と、ホストスキルフォルダの `verify-<app>/SKILL.md` および `features/` です。
+`forge-pb skill draft --app orders`で下書きを確認し、保存する場合だけ`--write`を付けます。検出したファイル名やテスト名を手掛かりに作成した候補なので、実際の業務要件と照らし合わせてください。`--write` の結果は `DRAFT` かつ `deliverable: false` です。ホストが自動発見するのは `verify-<app>/SKILL.md` と `features/` です。`.forge-pb/skills/<app>/` は版管理用であり、成果物ではありません。`/forge` で Launch、Doctor、一つの機能の Drive、Evidence、Cleanup を一度実行し、証跡が Cleanup 後も残るまで引き渡してはなりません。
 
 生成物は検証の候補です。例えばAPIの二重実行を確認する候補は、作成系のAPIを想定します。読み取り専用APIなら、対象の操作を実際の仕様に照らして選び直してください。合格には検証対象の実行と観測結果が必要です。
 

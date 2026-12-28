@@ -25,6 +25,26 @@ test('skill draft --write publishes a pstack-equivalent host skill and keeps the
   }
   assert.deepEqual(discoverVerificationSkills(root).sort(),
     HOST_SKILL_ROOTS.map(parts => parts.join('/') + '/verify-sample').sort())
+  assert.equal(created.status, 'DRAFT')
+  assert.equal(created.deliverable, false)
+})
+
+test('refresh updates unmodified host skills and refuses a hand edit', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pb-pstack-refresh-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  mkdirSync(join(root, 'api'))
+  writeFileSync(join(root, 'api/a.ts'), '')
+  generate(root, 'sample', {write: true})
+  mkdirSync(join(root, 'jobs'))
+  writeFileSync(join(root, 'jobs/queue.mjs'), '')
+  const refreshed = generate(root, 'sample', {refresh: true, write: true, paths: ['jobs/queue.mjs']})
+  assert.equal(refreshed.written, true)
+  const body = readFileSync(join(root, '.cursor/skills/verify-sample/SKILL.md'), 'utf8')
+  assert.match(body, /job\.retry/)
+  writeFileSync(join(root, '.cursor/skills/verify-sample/SKILL.md'), body + '\nmanual edit\n')
+  mkdirSync(join(root, 'sql'))
+  writeFileSync(join(root, 'sql/schema.sql'), '')
+  assert.throws(() => generate(root, 'sample', {refresh: true, write: true, paths: ['sql/schema.sql']}), /HOST_SKILL_EXISTS/)
 })
 
 test('draft without --write does not create host skills or the version store', t => {

@@ -103,7 +103,7 @@ node bin/forge-pb.mjs components file-upload
 
 ## [案件別スキルの生成と保守](SKILL-GENERATION.md)
 
-`forge-pb skill draft --app orders`で下書きを確認し、保存する場合だけ`--write`を付けます。検出したファイル名やテスト名を手掛かりに作成した候補なので、実際の業務要件と照らし合わせてください。DRAFTは検証済みという意味ではありません。`--write`は版管理用の`.forge-pb/skills/orders/`に加え、ホストのスキルフォルダへ pstack と同じ `verify-orders/`（Launch / Doctor / Drive / Evidence / Cleanup / Helpers と `features/`）を書きます。既存の異なる `SKILL.md` は上書きしません。
+`forge-pb skill draft --app orders`で下書きを確認し、保存する場合だけ`--write`を付けます。検出したファイル名やテスト名を手掛かりに作成した候補なので、実際の業務要件と照らし合わせてください。`--write` の結果は `DRAFT` かつ `deliverable: false` です。ホストのスキルフォルダへ pstack と同じ `verify-orders/`（Launch / Doctor / Drive / Evidence / Cleanup / Helpers と `features/`）を書きます。`.forge-pb/skills/orders/` は版管理用です。前回生成した内容のままのホストスキルは refresh で更新し、手で変えた `SKILL.md` は上書きしません。
 
 ```sh
 npm exec -- forge-pb skill draft --app orders
@@ -125,7 +125,7 @@ v7 の入口は `/forge` です。案件の検証スキルは `--write` 後に�
 npm exec -- forge-pb skill draft --app orders --write
 ```
 
-生成物は下書きです。`/forge` で Launch、Doctor、一つの機能の Drive、Evidence、Cleanup を一度実行し、証跡が Cleanup 後も残ることを確認するまで成果物にしません。
+生成物は下書きです。`/forge` で Launch、Doctor、一つの機能の Drive、Evidence、Cleanup を一度実行し、証跡が Cleanup 後も残ることを確認するまで引き渡してはなりません。
 
 ### CLI の入力と出力
 
