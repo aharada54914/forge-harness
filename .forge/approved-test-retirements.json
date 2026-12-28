@@ -142,5 +142,14 @@
     "negative_parity_verified": true,
     "approved_by": "pending-human-review",
     "expires_at": "2027-01-28T00:00:00Z"
+  },
+  {
+    "path": "extensions/forge-playbooks/qa/harness.mjs",
+    "git_blob_sha": "7d9de5dc7e5fb6e105826799aac70522e4f1e337",
+    "reason": "v7 pstack alignment: Playbooks --write now publishes host verify-<app> skills. The v6 bridge called forge verify-skill init, which refuses those host files with SKILL_ALREADY_EXISTS. The bridge now asserts host publication and keeps the v6 plan/revise checks.",
+    "replacement_ref": "extensions/forge-playbooks/qa/harness.mjs host-skill assertions and Playbooks test/pstack-skill-paths.test.mjs",
+    "negative_parity_verified": true,
+    "approved_by": "pending-human-review",
+    "expires_at": "2027-01-28T00:00:00Z"
   }
 ]
