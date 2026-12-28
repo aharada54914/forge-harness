@@ -45,6 +45,19 @@ test('refresh updates unmodified host skills and refuses a hand edit', t => {
   mkdirSync(join(root, 'sql'))
   writeFileSync(join(root, 'sql/schema.sql'), '')
   assert.throws(() => generate(root, 'sample', {refresh: true, write: true, paths: ['sql/schema.sql']}), /HOST_SKILL_EXISTS/)
+  assert.equal(JSON.parse(readFileSync(join(root, '.forge-pb/skills/sample/current.json'), 'utf8')).version, refreshed.version)
+})
+
+test('a conflicting host skill does not advance the version pointer', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pb-pstack-conflict-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  mkdirSync(join(root, 'api'))
+  writeFileSync(join(root, 'api/a.ts'), '')
+  mkdirSync(join(root, '.claude/skills/verify-sample'), {recursive: true})
+  writeFileSync(join(root, '.claude/skills/verify-sample/SKILL.md'), 'manual skill\n')
+  assert.throws(() => generate(root, 'sample', {write: true}), /HOST_SKILL_EXISTS/)
+  assert.equal(existsSync(join(root, '.forge-pb/skills/sample/current.json')), false)
+  assert.equal(existsSync(join(root, '.cursor/skills/verify-sample/SKILL.md')), false)
 })
 
 test('draft without --write does not create host skills or the version store', t => {

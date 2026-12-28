@@ -11,22 +11,38 @@ function hostFiles(skill){
   return files
 }
 
+function hostWritable(path,content,previous){
+  const current=lstatSync(path,{throwIfNoEntry:false})
+  if(!current)return
+  if(!current.isFile())throw Error('HOST_SKILL_EXISTS')
+  const body=readFileSync(path,'utf8')
+  if(body===content)return
+  if(typeof previous==='string'&&body===previous)return
+  throw Error('HOST_SKILL_EXISTS')
+}
+
 function writeHost(path,content,previous){
+  hostWritable(path,content,previous)
   const current=lstatSync(path,{throwIfNoEntry:false})
   if(current){
-    if(!current.isFile())throw Error('HOST_SKILL_EXISTS')
-    const body=readFileSync(path,'utf8')
-    if(body===content)return
-    if(typeof previous==='string'&&body===previous){
-      writeFileSync(path,content)
-      return
-    }
-    throw Error('HOST_SKILL_EXISTS')
+    if(readFileSync(path,'utf8')===content)return
+    writeFileSync(path,content)
+    return
   }
   writeFileSync(path,content,{flag:'wx'})
 }
 
+function preflightHostSkill(root,app,skill,previousSkill=null){
+  const next=hostFiles(skill)
+  const prior=previousSkill?hostFiles(previousSkill):null
+  for(const parts of HOST_SKILL_ROOTS){
+    const folder=join(root,...parts,'verify-'+app)
+    for(const [rel,content] of next) hostWritable(join(folder,rel),content,prior?.get(rel)??null)
+  }
+}
+
 export function publishHostSkill(root,app,skill,previousSkill=null){
+  preflightHostSkill(root,app,skill,previousSkill)
   const published=[]
   const next=hostFiles(skill)
   const prior=previousSkill?hostFiles(previousSkill):null
@@ -115,6 +131,7 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
   try{
     if(!refresh&&lstatSync(join(root,pointer),{throwIfNoEntry:false}))throw Error('EXISTS_USE_REFRESH')
     if(refresh&&(digest(local(root,pointer))!==digest(prior)||digest(local(root,join(folder,prior.version,'skill.json')))!==priorSkill))throw Error('STALE')
+    preflightHostSkill(root,app,skill,priorPublished)
     const files={'project.json':json(project),'generated.json':json(generated),'skill.json':json(skill),'SKILL.md':renderSkill(skill)}
     const target=join(location,version)
     if(lstatSync(target,{throwIfNoEntry:false})){
