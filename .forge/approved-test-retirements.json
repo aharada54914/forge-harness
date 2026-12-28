@@ -43,5 +43,77 @@
     "negative_parity_verified": true,
     "approved_by": "aharada54914",
     "expires_at": "2026-12-27T09:05:00Z"
+  },
+  {
+    "path": ".agents/hooks.json",
+    "git_blob_sha": "7dad969726e83a7b843b947d15f500aa282ffad6",
+    "reason": "PR #44: Remove v6 host hooks from the v7 skill. Retain drift checks in the pinned v6 CI checkout.",
+    "replacement_ref": "adbdedcbc961967abd6451741a1cfaec201b3b11:tests/stage-v6.mjs, tests/distribution.test.mjs and .github/workflows/ci.yml (v6 at 5a94f7d)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-29T07:00:00Z"
+  },
+  {
+    "path": ".claude/settings.json",
+    "git_blob_sha": "5501e48fe0e5927feb97ab5995ea6d35c11a252c",
+    "reason": "PR #44: Remove v6 host hooks from the v7 skill. Retain drift checks in the pinned v6 CI checkout.",
+    "replacement_ref": "adbdedcbc961967abd6451741a1cfaec201b3b11:tests/stage-v6.mjs, tests/distribution.test.mjs and .github/workflows/ci.yml (v6 at 5a94f7d)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-29T07:00:00Z"
+  },
+  {
+    "path": ".codex/hooks.json",
+    "git_blob_sha": "3365b3fe07dda323e4cb231f0b4d748160f4d305",
+    "reason": "PR #44: Remove v6 host hooks from the v7 skill. Retain drift checks in the pinned v6 CI checkout.",
+    "replacement_ref": "adbdedcbc961967abd6451741a1cfaec201b3b11:tests/stage-v6.mjs, tests/distribution.test.mjs and .github/workflows/ci.yml (v6 at 5a94f7d)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-29T07:00:00Z"
+  },
+  {
+    "path": ".github/hooks/forge-hooks.json",
+    "git_blob_sha": "5ca10d4690387ba7c9fd86df9de33254e58194ee",
+    "reason": "PR #44: Remove v6 host hooks from the v7 skill. Retain drift checks in the pinned v6 CI checkout.",
+    "replacement_ref": "adbdedcbc961967abd6451741a1cfaec201b3b11:tests/stage-v6.mjs, tests/distribution.test.mjs and .github/workflows/ci.yml (v6 at 5a94f7d)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-29T07:00:00Z"
+  },
+  {
+    "path": ".forge/hooks/entry.mjs",
+    "git_blob_sha": "1cc1984183618ee3984cdaa1e381c6c0d23cc63d",
+    "reason": "PR #44: Remove v6 host hooks from the v7 skill. Retain drift checks in the pinned v6 CI checkout.",
+    "replacement_ref": "adbdedcbc961967abd6451741a1cfaec201b3b11:tests/stage-v6.mjs, tests/distribution.test.mjs and .github/workflows/ci.yml (v6 at 5a94f7d)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-29T07:00:00Z"
+  },
+  {
+    "path": ".forge/hooks/plugin-entry.mjs",
+    "git_blob_sha": "63607f6642a01262f4f547132b168455a6d6d694",
+    "reason": "PR #44: Remove v6 host hooks from the v7 skill. Retain drift checks in the pinned v6 CI checkout.",
+    "replacement_ref": "adbdedcbc961967abd6451741a1cfaec201b3b11:tests/stage-v6.mjs, tests/distribution.test.mjs and .github/workflows/ci.yml (v6 at 5a94f7d)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-29T07:00:00Z"
+  },
+  {
+    "path": ".forge/hooks/trust.json",
+    "git_blob_sha": "c062869d1732023d3dfcc0871a63db9cb870ef10",
+    "reason": "PR #44: Remove v6 host hooks from the v7 skill. Retain drift checks in the pinned v6 CI checkout.",
+    "replacement_ref": "adbdedcbc961967abd6451741a1cfaec201b3b11:tests/stage-v6.mjs, tests/distribution.test.mjs and .github/workflows/ci.yml (v6 at 5a94f7d)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-29T07:00:00Z"
+  },
+  {
+    "path": "package.json",
+    "git_blob_sha": "078ce9c1dd7e54bd7d5eaecc68b7993b1b961540",
+    "reason": "PR #44: Retire the v6 root CLI. Its five npm test stages continue in the pinned v6 CI checkout.",
+    "replacement_ref": "adbdedcbc961967abd6451741a1cfaec201b3b11:tests/stage-v6.mjs, tests/distribution.test.mjs and .github/workflows/ci.yml (v6 at 5a94f7d)",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2026-12-29T07:00:00Z"
   }
 ]
