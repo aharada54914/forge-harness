@@ -28,6 +28,11 @@ jobs:
           package-manager-cache: false
       - run: node --test tests/*.test.mjs .github/workflows/scripts/*.test.mjs
       - run: python3 tests/recipes.py
+      - name: Synthesize a local CDK stack and detect a missing protection
+        working-directory: tests/cdk
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node verify.cjs
       - name: Verify Bicep compilation and provider-free OpenTofu plans
         shell: bash
         run: |
@@ -60,7 +65,7 @@ jobs:
         with:
           node-version: "24.22.3"
           package-manager-cache: false
-      - run: node --test tests/*.test.mjs
+      - run: node --test tests/*.test.mjs .github/workflows/scripts/*.test.mjs
 
   tlc-formal-proofs:
     name: TLC formal proofs
@@ -94,6 +99,6 @@ jobs:
           node-version: "24.22.3"
           package-manager-cache: false
       - shell: powershell
-        run: node --test "tests/*.test.mjs"
+        run: node --test "tests/*.test.mjs" ".github/workflows/scripts/*.test.mjs"
       - shell: pwsh
-        run: node --test "tests/*.test.mjs"
+        run: node --test "tests/*.test.mjs" ".github/workflows/scripts/*.test.mjs"

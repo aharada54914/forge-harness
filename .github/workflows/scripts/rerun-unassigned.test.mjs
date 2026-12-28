@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { parseYaml } from './yaml.ts';
 import { rerunUnassigned } from './rerun-unassigned.mjs';
@@ -65,6 +65,13 @@ test('a run on a later page is rerun', async () => {
 });
 
 test('the end of a CI run starts the check, by the name that ci.yml has', () => {
-  const [rerun, ci] = ['rerun-unassigned.yml', 'ci.yml'].map(file => parseYaml(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')));
+  const dir = new URL('../', import.meta.url);
+  const workflows = new Map();
+  for (const file of readdirSync(dir).filter(name => /\.ya?ml$/.test(name))) {
+    const workflow = parseYaml(readFileSync(new URL(file, dir), 'utf8'));
+    assert.ok(workflow.on && Object.keys(workflow.jobs).length, file);
+    workflows.set(file, workflow);
+  }
+  const rerun = workflows.get('rerun-unassigned.yml'), ci = workflows.get('ci.yml');
   assert.deepEqual(rerun.on.workflow_run, { workflows: [ci.name], types: ['completed'] });
 });

@@ -35,7 +35,7 @@ function validate(files) {
     const body = files.get(name)
     assert(body?.trim(), name)
     assert(!/overdrive|autonomy_grant|forge-hook|forge overdrive|^name: /im.test(name === 'SKILL.md' ? body.replace(/^---\n[\s\S]*?\n---\n/, '') : body), name)
-    for (const [,link] of body.matchAll(/\]\(([^)]+\.md)\)/g))
+    for (const [,link] of body.matchAll(/\]\((?!https?:\/\/)([^)#\s]+\.md)(?:#[^)]*)?\)/gi))
       visit(posix.join(posix.dirname(name),link))
   }
   visit('SKILL.md')
@@ -73,7 +73,7 @@ test('host manifests have only skill registration',()=>{
     for (const key of Object.keys(manifest))
       assert(['$schema','version','name','description','license','skills'].includes(key),key)
   }
-  for (const path of ['bin','hooks','agents','src','native','package.json','forge-manifest.json',
+  for (const path of ['bin','hooks','agents','commands','prompts','CLAUDE.md','.cursorrules','src','native','package.json','forge-manifest.json',
     '.forge/hooks','.claude/settings.json','.codex/hooks.json','.agents/hooks.json','.github/hooks',
     '.claude/commands','.github/prompts','.codex/agents','.github/agents','.agents/agents'])
     assert(!existsSync(path),path)
@@ -92,6 +92,21 @@ test('reject missing routes, lost failure guidance and extra registration',()=>{
   assert.throws(()=>validate(files),/unreachable/)
 })
 
+function checkEntry(path) {
+  assert(!/(?:^|\/)(?:commands|hooks|agents|prompts|instructions|rules)\/|^(?:\.agent|\.agents)\/workflows\/|(?:^|\/)(?:hooks\.json|settings(?:\.local)?\.json|copilot-instructions\.md|CLAUDE\.md|\.cursorrules)$|^\.codex\/config\.toml$/i.test(path),path)
+}
+
+test('reject implicit instructions, secondary commands and missing linked notes',()=>{
+  for (const path of ['commands/forge-extra.md','.github/copilot-instructions.md',
+    '.github/instructions/extra.instructions.md','CLAUDE.md','.claude/CLAUDE.md',
+    '.cursor/rules/extra.mdc','.agent/workflows/extra.md','.agent/rules/extra.md',
+    '.codex/config.toml','.claude/settings.local.json'])
+    assert.throws(()=>checkEntry(path),{code:'ERR_ASSERTION'})
+  const files = bundle('skills/forge')
+  files.set('SKILL.md',files.get('SKILL.md')+'\n[broken](missing.md#section)\n')
+  assert.throws(()=>validate(files),/missing\.md/)
+})
+
 test('one repository entry, with no implicit launchers or secondary commands',()=>{
   const allowed = new Set(['.agents/skills/forge/SKILL.md','skills/forge/SKILL.md'])
   for (const dir of ['.agents','.github','.claude','.codex','.agent','.cursor','skills','commands','.forge']) {
@@ -100,7 +115,7 @@ test('one repository entry, with no implicit launchers or secondary commands',()
       const path = dir+'/'+rel.replaceAll('\\','/')
       if (lstatSync(path).isDirectory()) continue
       if (/\/skill\.md$/i.test(path)) assert(allowed.delete(path),path)
-      assert(!/\/(?:commands|hooks|agents|prompts)\/|\/(?:hooks|settings)\.json$/i.test(path),path)
+      checkEntry(path)
     }
   }
   assert.equal(allowed.size,0)

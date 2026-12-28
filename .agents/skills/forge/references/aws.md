@@ -4,7 +4,9 @@
 Locate cdk.json, context, stack entry and AWS:: resources in templates.
 
 ## Static checks
-Inspect app code first. For authorized execution use local `cdk synth --no-lookups --output <fresh-temp-dir>` with cached context in a disposable copy, then run cfn-lint on the template. For read-only work inspect existing files only. Review IAM wildcards and removal policies.
+For read-only work inspect existing files only. Review IAM wildcards and removal policies. Inspect the app command, context, plugins and bundling before authorized execution.
+
+Use a disposable copy with existing pinned dependencies, no credentials, an isolated home and CDK_HOME, and blocked network access. Set CDK_DISABLE_CLI_TELEMETRY=true. Use the project's installed CLI (for example `./node_modules/.bin/cdk synth --no-lookups --no-notices --no-version-reporting --quiet --output <fresh-temp-dir>`). Use cached context and a local app command. Stop if dependencies are missing or npx would fetch packages. Flags alone cannot isolate app code. Verify that templates exist, then run cfn-lint on each `*.template.json` in the assembly, excluding manifests and asset metadata.
 
 ## Exercise
 Test the synthesized stack with CDK assertions. Only with authority create and inspect an unexecuted change set for the target account and region. Check stack events and endpoint behavior after authorized rollout.

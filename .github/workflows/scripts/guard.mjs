@@ -34,6 +34,8 @@ export function checkDiff({root, base, head, approvals, now}) {
           refuse('Invalid approval entries')
           continue
         }
+        // A new list has no prior schema. Its entries cannot authorize this change.
+        if (status === 'A') continue
         // Remove only the new suffix before comparing the entire document, including metadata.
         list.splice(entries.length)
         if (JSON.stringify(parsed) !== JSON.stringify(approvals)) refuse('Approvals are append-only')

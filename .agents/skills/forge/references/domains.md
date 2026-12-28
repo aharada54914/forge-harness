@@ -14,8 +14,8 @@ destructive DDL. Never run migrations on shared data without explicit permission
 ## Cloud
 Confirm target account, region and ownership without printing credentials.
 Inspect least privilege, network exposure, cost, drift and replacement risk.
-Prefer offline validation such as Bicep build or CDK synthesis after checking
-for live lookups. Review authorized previews for deletes and rollback. A plan
+For read-only work inspect existing files only. For authorized offline checks
+follow the [Bicep](azure.md) or [CDK](aws.md) instructions. Review authorized previews for deletes and rollback. A plan
 does not prove deployment success or authorize apply.
 
 [Detailed checks and failure modes](domains-risks.md)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {execFileSync} from 'node:child_process'
+import {execFileSync,spawnSync} from 'node:child_process'
 import {mkdirSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -59,3 +59,31 @@ for (const wrapped of [false,true]) {
       assert.deepEqual(check(text),[APPROVALS])
   })
 }
+
+test('CLI checks the merged tree, including first approvals and conflicts', t=>{
+  const {root,git,snapshot} = fixture(t)
+  const commit = (files, parent) => git('-c','user.name=Fixture','-c','user.email=test@example.invalid',
+    'commit-tree',snapshot(files),'-m','fixture',...(parent ? ['-p',parent] : []))
+  const cli = join(import.meta.dirname,'../.github/workflows/scripts/check-diff.mjs')
+  const check = (base,head,status=0)=>{
+    const result = spawnSync(process.execPath,[cli,base,head],{cwd:root,encoding:'utf8'})
+    assert.equal(result.status,status,result.stdout+result.stderr)
+    return result.stdout
+  }
+  const path = 'tests/x%,a.mjs'
+  const base = commit({[path]:'original'})
+  const entry = {path,git_blob_sha:git('rev-parse',base+':'+path),approved_by:'fixture',
+    reason:'fixture',replacement_ref:'new',negative_parity_verified:true,expires_at:'2099-01-01T00:00:00Z'}
+  for (const doc of [[entry], {version:1,retirements:[entry]}]) {
+    const approvals = {[APPROVALS]:JSON.stringify(doc)}
+    const initial = commit({...approvals,[path]:'original'},base)
+    assert.match(check(base,initial),/0 refused/)
+    const changed = commit({...approvals,[path]:'weakened'},base)
+    assert.match(check(base,changed,1),/::error file=tests\/x%25%2Ca.mjs::CONTROL_PLANE_TAMPERING/)
+    assert.match(check(initial,changed),/0 refused/)
+    const other = commit({...approvals,[path]:'conflict'},base)
+    assert.match(check(other,changed,1),/conflict with the base/)
+  }
+  const malformed = commit({[path]:'original',[APPROVALS]:'{"retirements":[{}]}'},base)
+  assert.match(check(base,malformed,1),/Invalid approval entries/)
+})
