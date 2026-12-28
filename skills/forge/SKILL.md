@@ -48,7 +48,7 @@ only for the affected section.
 ## Verify changes
 
 Discover commands from project docs, CI and tests. Use [verification recipes](references/verification.md)
-when choosing a driver. Exercise the actual user interface with safe disposable data,
+to plan coverage, choose a driver and assess review corrections. Exercise the actual user interface with safe disposable data,
 compare expected and actual results and capture exit status or equivalent evidence.
 Run relevant existing tests and the broader project checks when feasible. Never
 delete, skip or weaken tests, change expectations to fit output, or claim an unrun pass.
