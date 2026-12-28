@@ -2,5 +2,6 @@
   "name": "forge-harness",
   "version": "7.0.0",
   "description": "Use /forge to investigate, design, implement, review and verify changes.",
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "skills": "./skills/"
 }

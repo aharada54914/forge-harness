@@ -38,10 +38,16 @@ try{
   function round(action){
     const d=cli(pb,'skill',action,'--app','orders','--write')
     assert.equal(d.status,'DRAFT')
-    const files=cli(forge,'verify-skill','init','orders','--project').files
-    assert.equal(files.length,2)
-    const md=readFileSync(join(cwd,files[0]),'utf8')
-    assert.match(md,/orders\/current.json/);assert.doesNotMatch(md,/4173/)
+    assert.equal(d.deliverable,false)
+    for(const host of ['.cursor','.claude','.agents','.github']){
+      const md=readFileSync(join(cwd,host,'skills','verify-orders','SKILL.md'),'utf8')
+      for(const section of ['## Launch','## Doctor','## Drive','## Evidence','## Cleanup','## Helpers'])
+        assert.match(md,new RegExp(section))
+      assert.doesNotMatch(md,/4173/)
+      const features=readFileSync(join(cwd,host,'skills','verify-orders','features','README.md'),'utf8')
+      assert.match(features,/## Features/)
+    }
+    assert.equal(JSON.parse(readFileSync(join(cwd,'.forge-pb/skills/orders/current.json'),'utf8')).version,d.version)
     const plan=cli(pb,'plan','--input',put('input.json',{goal,base,project:d.project,skill:d.skill}))
     const bindings=plan.checks.map(c=>({check:c.id,covers:['save']}))
     const revision=cli(pb,'revise','--input',put('proposal.json',{goal,plan,previous,bindings,observations:['API integration'],reason:action}))
@@ -72,5 +78,5 @@ try{
   assert.equal(second.active.selection.parent,first.digest)
   assert.equal(second.checks.length,3)
   assert.match(call(process.execPath,'--test','test/save.test.mjs','test/retry.test.mjs'),/pass 2/)
-  console.log('PASS: API discovery, host skill import, job drift, 2 planning revisions, stale-writer rejection, 2 fixture tests. No Overdrive grant or deployment.')
+  console.log('PASS: API discovery, host skill publication, job drift, 2 planning revisions, stale-writer rejection, 2 fixture tests. No Overdrive grant or deployment.')
 }finally{rmSync(cwd,{recursive:true,force:true})}

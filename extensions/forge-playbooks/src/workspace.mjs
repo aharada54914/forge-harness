@@ -1,7 +1,76 @@
-import {unlinkSync,readFileSync,lstatSync,realpathSync,renameSync,writeFileSync,mkdirSync,mkdtempSync} from 'node:fs'
+import {unlinkSync,readFileSync,lstatSync,realpathSync,renameSync,writeFileSync,mkdirSync,mkdtempSync,readdirSync} from 'node:fs'
 import {resolve,join,relative,sep,isAbsolute} from 'node:path'
 import {randomUUID,createHash} from 'node:crypto'
-import {draft,maintain,validate,renderSkill,json} from './index.mjs'
+import {draft,maintain,validate,renderSkill,renderFeature,renderFeatureIndex,json} from './index.mjs'
+
+export const HOST_SKILL_ROOTS=[['.cursor','skills'],['.claude','skills'],['.agents','skills'],['.github','skills']]
+
+function hostFiles(skill){
+  const files=new Map([['SKILL.md',renderSkill(skill)],['features/README.md',renderFeatureIndex(skill)]])
+  for(const scenario of skill.scenarios) files.set('features/'+scenario.id+'.md',renderFeature(skill,scenario.id))
+  return files
+}
+
+function hostWritable(path,content,previous){
+  const current=lstatSync(path,{throwIfNoEntry:false})
+  if(!current)return
+  if(!current.isFile())throw Error('HOST_SKILL_EXISTS')
+  const body=readFileSync(path,'utf8')
+  if(body===content)return
+  if(typeof previous==='string'&&body===previous)return
+  throw Error('HOST_SKILL_EXISTS')
+}
+
+function writeHost(path,content,previous){
+  hostWritable(path,content,previous)
+  const current=lstatSync(path,{throwIfNoEntry:false})
+  if(current){
+    if(readFileSync(path,'utf8')===content)return
+    writeFileSync(path,content)
+    return
+  }
+  writeFileSync(path,content,{flag:'wx'})
+}
+
+function preflightHostSkill(root,app,skill,previousSkill=null){
+  const next=hostFiles(skill)
+  const prior=previousSkill?hostFiles(previousSkill):null
+  for(const parts of HOST_SKILL_ROOTS){
+    const folder=join(root,...parts,'verify-'+app)
+    for(const [rel,content] of next) hostWritable(join(folder,rel),content,prior?.get(rel)??null)
+  }
+}
+
+export function publishHostSkill(root,app,skill,previousSkill=null){
+  preflightHostSkill(root,app,skill,previousSkill)
+  const published=[]
+  const next=hostFiles(skill)
+  const prior=previousSkill?hostFiles(previousSkill):null
+  for(const parts of HOST_SKILL_ROOTS){
+    const folder=dir(root,...parts,'verify-'+app)
+    dir(folder,'features')
+    for(const [rel,content] of next) writeHost(join(folder,rel),content,prior?.get(rel)??null)
+    published.push(parts.join('/')+'/verify-'+app)
+  }
+  return published
+}
+
+export function discoverVerificationSkills(root){
+  const found=[]
+  for(const parts of HOST_SKILL_ROOTS){
+    const base=join(root,...parts)
+    if(!lstatSync(base,{throwIfNoEntry:false}))continue
+    for(const name of readdirSync(base)){
+      if(!/^verify-[a-z][a-z0-9-]{0,62}$/.test(name))continue
+      const skill=join(base,name,'SKILL.md')
+      const features=join(base,name,'features')
+      if(!lstatSync(skill,{throwIfNoEntry:false})||!lstatSync(features,{throwIfNoEntry:false}))continue
+      const body=readFileSync(skill,'utf8')
+      if(body.includes('## Launch')&&body.includes('## Drive'))found.push(parts.join('/')+'/'+name)
+    }
+  }
+  return found
+}
 
 const digest=x=>createHash('sha256').update(json(x)).digest('hex')
 function dir(root,...parts){
@@ -38,13 +107,14 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
   const folder=join('.forge-pb','skills',app)
   const pointer=join(folder,'current.json')
   let result={skill:generated,conflicts:[],reverify:generated.scenarios.map(x=>x.id)}
-  let prior=null, priorSkill=null
+  let prior=null, priorSkill=null, priorPublished=null
   if(refresh){
     prior=local(root,pointer)
     if(!/^[a-f0-9]{64}$/.test(prior.version))throw Error('INVALID_VERSION')
     const f=join(folder,prior.version)
     const base=validate('skill',local(root,join(f,'generated.json')))
     const ours=validate('skill',local(root,join(f,'skill.json')))
+    priorPublished=ours
     priorSkill=digest(ours)
     const oldProject=validate('project',local(root,join(f,'project.json')))
     if(digest(base)!==prior.base||digest(oldProject)!==prior.project)throw Error('BASE_CHANGED')
@@ -53,7 +123,7 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
   }
   const skill=validate('skill',result.skill)
   const version=digest({generated,skill,project})
-  const out={...result,project,version,status:result.conflicts.length?'BLOCKED':'DRAFT',written:false}
+  const out={...result,project,version,status:result.conflicts.length?'BLOCKED':'DRAFT',written:false,deliverable:false}
   if(result.conflicts.length||!write)return out
   const location=dir(root,'.forge-pb','skills',app)
   const lock=join(location,'write.lock')
@@ -61,6 +131,7 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
   try{
     if(!refresh&&lstatSync(join(root,pointer),{throwIfNoEntry:false}))throw Error('EXISTS_USE_REFRESH')
     if(refresh&&(digest(local(root,pointer))!==digest(prior)||digest(local(root,join(folder,prior.version,'skill.json')))!==priorSkill))throw Error('STALE')
+    preflightHostSkill(root,app,skill,priorPublished)
     const files={'project.json':json(project),'generated.json':json(generated),'skill.json':json(skill),'SKILL.md':renderSkill(skill)}
     const target=join(location,version)
     if(lstatSync(target,{throwIfNoEntry:false})){
@@ -74,6 +145,7 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
       for(const [name,content] of Object.entries(files))writeFileSync(join(staging,name),content,{flag:'wx'})
       renameSync(staging,target)
     }
+    out.published=publishHostSkill(root,app,skill,priorPublished)
     const next={version,base:digest(generated),project:digest(project),skill:digest(skill)}
     if(digest(next)!==digest(prior)){
       const tmp=join(location,'current-'+randomUUID())
@@ -81,6 +153,7 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
       renameSync(tmp,join(root,pointer));out.written=true
     }
     out.folder=join(folder,version)
+    out.deliverable=false
     return out
   }finally{unlinkSync(lock)}
 }

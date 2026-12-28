@@ -1,6 +1,6 @@
 # 案件の検証スキルを作成・更新する
 
-`forge-pb skill draft --app orders`で下書きを確認し、保存する場合だけ`--write`を付けます。検出したファイル名やテスト名を手掛かりに作成した候補なので、実際の業務要件と照らし合わせてください。DRAFTは検証済みという意味ではありません。
+`forge-pb skill draft --app orders`で下書きを確認し、保存する場合だけ`--write`を付けます。検出したファイル名やテスト名を手掛かりに作成した候補なので、実際の業務要件と照らし合わせてください。`--write` の結果は `DRAFT` かつ `deliverable: false` です。ホストが自動発見するのは `verify-<app>/SKILL.md` と `features/` です。`.forge-pb/skills/<app>/` は版管理用であり、成果物ではありません。`/forge` で Launch、Doctor、一つの機能の Drive、Evidence、Cleanup を一度実行し、証跡が Cleanup 後も残るまで引き渡してはなりません。
 
 生成物は検証の候補です。例えばAPIの二重実行を確認する候補は、作成系のAPIを想定します。読み取り専用APIなら、対象の操作を実際の仕様に照らして選び直してください。合格には検証対象の実行と観測結果が必要です。
 
@@ -10,7 +10,7 @@
 
 - `inspect(root)` は対象の種類、相対パス、テスト候補、検出根拠と走査の打ち切り状況を返します。
 - `draft(root, app)` は `project` と `skill` を返します。前者は実行先・担当分野、後者は機能別の操作、観測、検出すべき不具合を表します。各JSONの構造は `contracts` を参照してください。
-- `renderSkill(skill)` は、要求・実行先・観測キーへの索引を含むMarkdownを返します。既存の索引の上書きやホストへの登録は行いません。
+- `renderSkill(skill)` は Launch / Doctor / Drive / Evidence / Cleanup / Helpers と `features/` への索引を含むMarkdownを返します。この関数自体はファイルを書きません。`--write` は同じ本文をホストの `verify-<app>/` へ登録し、版管理用の JSON を `.forge-pb/skills/<app>/` に残します。手で変えたホストの `SKILL.md` は上書きしません。
 
 | 検出した対象 | 下書きの例 |
 |---|---|

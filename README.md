@@ -16,10 +16,13 @@
 
 [skills/forge](skills/forge) ディレクトリを **references ごと**、利用先プロジェクトの次の場所のうち一つにコピーします。既存ファイルがある場合は先に[移行手順](docs/migration.md)を確認してください。Forge 用の Node.js、Python、OS 別セットアップは不要です。対象プロジェクトのビルドや試験には、そのプロジェクトのツールが必要です。
 
+- Cursor は `.cursor/skills/forge/SKILL.md` を使用します。プラグイン導入時は `.cursor-plugin/plugin.json` を使います。このリポジトリには同じ内容を配置済みです。
 - Codex は `.agents/skills/forge/SKILL.md` を使用します。このリポジトリには同じ内容を配置済みです。
-- Claude Code は `.claude/skills/forge/SKILL.md` を使用します。プロジェクトスキルとして導入すると名前は `forge` です。
-- GitHub Copilot の Agent Skills 対応環境では `.github/skills/forge/SKILL.md` を使用します。
+- Claude Code は `.claude/skills/forge/SKILL.md` を使用します。プロジェクトスキルとして導入すると名前は `forge` です。このリポジトリには同じ内容を配置済みです。
+- GitHub Copilot の Agent Skills 対応環境では `.github/skills/forge/SKILL.md` を使用します。このリポジトリには同じ内容を配置済みです。
 - Google Antigravity は `.agents/skills/forge/SKILL.md` を使用します。
+
+ホストごとのスキル、規則、指示ファイルの対応は [hosts](skills/forge/references/hosts.md) にあります。`/forge` は利用先の `AGENTS.md`、`CLAUDE.md`、`.cursor/rules/*.mdc` を読み、検証スキルは `verify-<app>/` としてホストのスキルフォルダへ置きます。
 
 新しいセッションでスキル一覧を確認します。ホストがスラッシュ入力を予約している場合は、スキル選択機能で forge を選び、通常のメッセージとして「依頼文は『/forge …』です」と渡します。Codex のスキル選択では `$forge` を使えます。この本体を直接開いた Codex CLI では `forge-harness:forge` のように名前空間が付きました。プロジェクト配置とプラグインの二重導入は避けてください。
 
@@ -29,6 +32,6 @@
 
 v7 はホスト上で読む Markdown です。権限の強制、隔離、常駐実行、承認発行、監査台帳の自動更新、外部モデルによる独立レビューは提供しません。権限はホストと利用先の規則に従います。[監査と検証範囲](docs/assurance.md)を参照してください。
 
-参考にした [pstack](https://github.com/cursor/plugins/tree/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack) は複数の公開スキルを持ち、既定の入口は poteto-mode です。依頼による手順選択と create-verification-skill の実動作確認の考え方を参考に、Forge では一つの公開スキルにまとめました。
+参考にした [pstack](https://github.com/cursor/plugins/tree/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack) は複数の公開スキルを持ち、既定の入口は poteto-mode です。依頼による手順選択と create-verification-skill の実動作確認の考え方を参考に、Forge では一つの公開スキルにまとめました。検証スキルと形式検証スキルの生成・保守、指示ファイルの読込は `/forge` の手順に含めています。
 
 [Forge Playbooks](extensions/forge-playbooks) は独立した拡張です。旧版の資料は [docs/v6](docs/v6)、過去の証跡は changes、reports、benchmarks、examples に残しています。

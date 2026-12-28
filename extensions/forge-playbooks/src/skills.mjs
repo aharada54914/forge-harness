@@ -219,15 +219,57 @@ export function maintain(base,ours,theirs,changedPaths=[]){
 
 export function renderSkill(skill){
   const rows=index(skill)
-  const out=['---','name: verify-'+skill.app,'description: '+skill.app+' の機能別検証で対象シナリオを選ぶ。','---','',
-    '# '+skill.app+' の検証候補','',
-    'この索引は実行結果を含みません。業務要件と照合し、対象シナリオを隔離環境で実証してください。','',
-    '| シナリオ | 要求 | 実行先 | 観測 |','|---|---|---|---|']
-  for(const id of sorted(rows.keys())){
+  const features=sorted(rows.keys())
+  const out=['---','name: verify-'+skill.app,'description: Drive '+skill.app+' the way a user does and capture evidence.','---','',
+    '# Verify '+skill.app,'',
+    'This skill is a draft until Launch, Doctor, Drive of one mapped feature, Evidence and Cleanup have run once and the evidence still exists after cleanup.','',
+    '## Launch','',
+    'Start '+skill.app+' with the project documented local command. Ready means a usable state, not only a live process. Tear down only the instance this run started.','',
+    '## Doctor','',
+    'Run one read-only check: process or fixture is up, the expected build is in use, and this run owns the instance.','',
+    '## Drive','',
+    'Drive one mapped feature from features/ using the project harness. Prefer stable handles over coordinates.','',
+    '| Scenario | Requirement | Driver | Probe |','|---|---|---|---|']
+  for(const id of features){
     const s=rows.get(id)
     const cells=[id,s.requirement,s.driver,...s.assertions.map(a=>a.probe)]
     if(cells.some(x=>typeof x!=='string'||!validId.test(x)))throw Error('INVALID_SKILL_LABEL')
     out.push('| '+[id,s.requirement,s.driver,cells.slice(3).join(', ')].join(' | ')+' |')
   }
+  out.push('','## Evidence','',
+    'Record the action and the resulting state. Keep proof artifacts in a named location that Cleanup does not delete.','',
+    '## Cleanup','',
+    'Stop only instances this run started. Never kill by process name. Never delete evidence.','',
+    '## Helpers','',
+    'No helper script ships with this draft. If a later edit adds one, make it executable and show the invocation here.','',
+    '## Features','')
+  for(const id of features) out.push('- ['+id+'](features/'+id+'.md)')
   return out.join('\n')+'\n'
+}
+
+export function renderFeature(skill,id){
+  const s=index(skill).get(id)
+  if(!s)throw Error('INVALID_OR_DUPLICATE_ID')
+  return ['# '+id,'',
+    s.feature+' for '+skill.app+'.','',
+    '## Sub-features','',
+    '- '+id+': '+s.requirement,'',
+    '## How to get to it (user POV)','',
+    '- Use the project surface named by '+s.feature+'.','',
+    '## Driving it with '+s.driver,'',
+    'Preconditions: isolated fixture and synthetic data.','',
+    '- Run '+s.steps[0].action+' with '+s.steps[0].fixture+' and observe '+s.assertions.map(a=>a.probe).join(', ')+'.','',
+    '## Gotchas','',
+    '- A generated draft is unverified until this journey has been driven once.',
+    '- Do not weaken the journey to make it pass.',
+    ''].join('\n')
+}
+
+export function renderFeatureIndex(skill){
+  const ids=sorted(index(skill).keys())
+  return ['# '+skill.app+' verification map','',
+    'Read this index before driving the app, then use the matching feature file.','',
+    '## Features','',
+    ...ids.map(id=>'- ['+id+'](./'+id+'.md)'),
+    ''].join('\n')
 }
