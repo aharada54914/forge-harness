@@ -10,7 +10,8 @@ Forge ships Markdown. Hosts differ by folder name, not by a runtime.
 | Always-on rules | `.cursor/rules/*.mdc` | `CLAUDE.md`, or `AGENTS.md` when no `CLAUDE.md` exists; `.claude/rules/*.md` | `AGENTS.md` | `AGENTS.md`, `.github/copilot-instructions.md` |
 
 Install `skills/forge` with its `references/` into one project skill folder.
-This repository keeps `skills/forge` and `.agents/skills/forge` identical.
+This repository keeps `skills/forge` identical on `.cursor/skills/forge`,
+`.claude/skills/forge`, `.agents/skills/forge` and `.github/skills/forge`.
 
 Generated verification skills use `verify-<app>/SKILL.md` plus `features/` under
 the host skill folder. Cursor writes `.cursor/skills/verify-<app>/`. Other hosts

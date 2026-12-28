@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {lstatSync, readdirSync, readFileSync} from 'node:fs'
 import {join} from 'node:path'
 
-const shipped = ['skills/forge', '.agents/skills/forge']
+const shipped = ['skills/forge', '.agents/skills/forge', '.claude/skills/forge',
+  '.cursor/skills/forge', '.github/skills/forge']
 
 test('shipped forge skill files are Markdown with portable relative links', () => {
   for (const root of shipped) {

@@ -29,9 +29,21 @@ test('CI workflow is Ubuntu-first and does not re-run the v6 OS matrix', () => {
   assert.match(ci, /node tests\/stage-v6\.mjs/)
 })
 
-test('skills/forge and .agents/skills/forge stay identical', () => {
+test('skills/forge stays identical on every host skill path', () => {
   const walk = dir => readFileSync(dir, 'utf8')
-  assert.equal(walk('skills/forge/SKILL.md'), walk('.agents/skills/forge/SKILL.md'))
+  for (const host of ['.agents', '.claude', '.cursor', '.github'])
+    assert.equal(walk('skills/forge/SKILL.md'), walk(host + '/skills/forge/SKILL.md'), host)
+})
+
+test('Playbooks plugin manifests register the skills folder', () => {
+  for (const path of [
+    'extensions/forge-playbooks/.claude-plugin/plugin.json',
+    'extensions/forge-playbooks/.codex-plugin/plugin.json',
+    'extensions/forge-playbooks/.cursor-plugin/plugin.json'
+  ]) {
+    const manifest = JSON.parse(read(path))
+    assert.equal(manifest.skills, './skills/', path)
+  }
 })
 
 test('Playbooks host skill roots stay on the four discoverable folders', () => {

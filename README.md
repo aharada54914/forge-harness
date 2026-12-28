@@ -16,10 +16,10 @@
 
 [skills/forge](skills/forge) ディレクトリを **references ごと**、利用先プロジェクトの次の場所のうち一つにコピーします。既存ファイルがある場合は先に[移行手順](docs/migration.md)を確認してください。Forge 用の Node.js、Python、OS 別セットアップは不要です。対象プロジェクトのビルドや試験には、そのプロジェクトのツールが必要です。
 
-- Cursor は `.cursor/skills/forge/SKILL.md` を使用します。プラグイン導入時は `.cursor-plugin/plugin.json` を使います。
+- Cursor は `.cursor/skills/forge/SKILL.md` を使用します。プラグイン導入時は `.cursor-plugin/plugin.json` を使います。このリポジトリには同じ内容を配置済みです。
 - Codex は `.agents/skills/forge/SKILL.md` を使用します。このリポジトリには同じ内容を配置済みです。
-- Claude Code は `.claude/skills/forge/SKILL.md` を使用します。プロジェクトスキルとして導入すると名前は `forge` です。
-- GitHub Copilot の Agent Skills 対応環境では `.github/skills/forge/SKILL.md` を使用します。
+- Claude Code は `.claude/skills/forge/SKILL.md` を使用します。プロジェクトスキルとして導入すると名前は `forge` です。このリポジトリには同じ内容を配置済みです。
+- GitHub Copilot の Agent Skills 対応環境では `.github/skills/forge/SKILL.md` を使用します。このリポジトリには同じ内容を配置済みです。
 - Google Antigravity は `.agents/skills/forge/SKILL.md` を使用します。
 
 ホストごとのスキル、規則、指示ファイルの対応は [hosts](skills/forge/references/hosts.md) にあります。`/forge` は利用先の `AGENTS.md`、`CLAUDE.md`、`.cursor/rules/*.mdc` を読み、検証スキルは `verify-<app>/` としてホストのスキルフォルダへ置きます。
