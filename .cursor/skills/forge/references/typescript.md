@@ -15,6 +15,11 @@ A type assertion accepts malformed JSON. Pass invalid input and require rejectio
 ## Boundary
 Inspect lifecycle scripts and avoid implicit npx downloads. Check unhandled rejections and focused tests.
 
+## Coverage
+Follow [verification](verification.md). Inventory the framework route table, OpenAPI spec, and `package.json` `exports` and `bin` with `node -p "require('./package.json').exports"`.
+Import public exports as a consumer and smoke each HTTP route.
+Use `fast-check` and `Jazzer.js` from [recipes](typescript/recipes.md) only when already installed; otherwise report the missing tool.
+
 ## Further recipes
 - [recipes](typescript/recipes.md)
 - [supply-chain](typescript/supply-chain.md)
