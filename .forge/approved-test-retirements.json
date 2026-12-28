@@ -115,5 +115,32 @@
     "negative_parity_verified": true,
     "approved_by": "aharada54914",
     "expires_at": "2026-12-29T07:00:00Z"
+  },
+  {
+    "path": "tests/distribution.test.mjs",
+    "git_blob_sha": "7fc3c19ae3c03f9824667a8669536dd34bd11e51",
+    "reason": "v7 pstack alignment: replace Markdown phrase matching with structural distribution, host-path and generated-copy checks. Phrase lists fail on rewording that keeps behavior.",
+    "replacement_ref": "tests/distribution.test.mjs (structural checks) and tests/pstack-compat.test.mjs",
+    "negative_parity_verified": true,
+    "approved_by": "pending-human-review",
+    "expires_at": "2027-01-28T00:00:00Z"
+  },
+  {
+    "path": "tests/test-guidance.test.mjs",
+    "git_blob_sha": "4fa885f15df6a60969666d2b8e448ea4186b1904",
+    "reason": "v7 pstack alignment: retire exact-term checks of guidance Markdown (unvisited, generation-time, Japanese playbook phrases). Coverage belongs in behavioral and structural tests.",
+    "replacement_ref": "tests/pstack-compat.test.mjs and tests/gardening.test.mjs",
+    "negative_parity_verified": true,
+    "approved_by": "pending-human-review",
+    "expires_at": "2027-01-28T00:00:00Z"
+  },
+  {
+    "path": ".github/workflows/ci.yml",
+    "git_blob_sha": "73c262181769ab224b62ae2da558f0aef3924029",
+    "reason": "v7 ships Markdown only. Drop POSIX/Windows matrix jobs that re-run v7 node tests and the pinned v6 mutation gates. Keep Ubuntu quality, TLC, Playbooks v6 bridge, and the v6 file pin.",
+    "replacement_ref": ".github/workflows/ci.yml Ubuntu quality + TLC; tests/stage-v6.mjs pin; extensions Playbooks workflow",
+    "negative_parity_verified": true,
+    "approved_by": "pending-human-review",
+    "expires_at": "2027-01-28T00:00:00Z"
   }
 ]
