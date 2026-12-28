@@ -14,7 +14,7 @@ Run this when `package.json`, a lockfile, `.npmrc`, a CI install step or an `ove
 4. `npm audit signatures`. It verifies registry signatures and provenance attestations of the installed packages.
 5. `npm audit --audit-level=high`, or the level the project uses. It needs the lockfile and network access.
 6. Knip, if the project has it, to prove that the new package is used and that a removed one is gone.
-7. Steps 1 to 4 of the main table again. A dependency change can alter types.
+7. Repeat the [TypeScript checks](../typescript.md) including type checking, lint and package tests. A dependency change can alter types.
 
 ## What each check does not say
 

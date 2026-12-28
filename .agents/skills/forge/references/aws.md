@@ -4,7 +4,7 @@
 Locate cdk.json, context, stack entry and AWS:: resources in templates.
 
 ## Static checks
-Inspect app code first. Use local cdk synth --no-lookups with cached context and cfn-lint on the template. Review IAM wildcards and removal policies.
+Inspect app code first. For authorized execution use local `cdk synth --no-lookups --output <fresh-temp-dir>` with cached context in a disposable copy, then run cfn-lint on the template. For read-only work inspect existing files only. Review IAM wildcards and removal policies.
 
 ## Exercise
 Test the synthesized stack with CDK assertions. Only with authority create and inspect an unexecuted change set for the target account and region. Check stack events and endpoint behavior after authorized rollout.

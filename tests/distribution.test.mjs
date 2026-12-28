@@ -34,7 +34,7 @@ function validate(files) {
     seen.add(name)
     const body = files.get(name)
     assert(body?.trim(), name)
-    assert(!/overdrive|autonomy_grant|forge-hook|forge overdrive|^name: /im.test(name === 'SKILL.md' ? body.split('---')[2] : body), name)
+    assert(!/overdrive|autonomy_grant|forge-hook|forge overdrive|^name: /im.test(name === 'SKILL.md' ? body.replace(/^---\n[\s\S]*?\n---\n/, '') : body), name)
     for (const [,link] of body.matchAll(/\]\(([^)]+\.md)\)/g))
       visit(posix.join(posix.dirname(name),link))
   }
@@ -107,5 +107,13 @@ test('one repository entry, with no implicit launchers or secondary commands',()
   for (const file of ['AGENTS.md',...bundle('skills/forge').keys()].map(name=>
     name === 'AGENTS.md' ? name : 'skills/forge/'+name)) {
     assert.doesNotMatch(read(file),/\b(?:autonomy_grant|overdrive|sandbox-exec|bwrap)\b|\bforge (?:init|doctor|plan|verify|change|manifest|cloud|gate)\b|\/forge-[a-z]/i,file)
+  }
+})
+
+test('scan the entire skill after frontmatter, including horizontal rules',()=>{
+  for (const forbidden of ['forge-hook','name: secondary']) {
+    const files = bundle('skills/forge')
+    files.set('SKILL.md',files.get('SKILL.md')+'\n---\n'+forbidden+'\n')
+    assert.throws(()=>validate(files),/SKILL\.md/)
   }
 })

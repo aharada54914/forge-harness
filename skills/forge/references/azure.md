@@ -4,7 +4,7 @@
 Find .bicep, .bicepparam, ARM deploymentTemplate schema, AVM versions and targetScope.
 
 ## Static checks
-Use bicep build --no-restore with local modules. Inspect emitted ARM resource types, scopes, secure parameters and public networking.
+For authorized builds with local modules use `bicep build --no-restore --stdout main.bicep` in a disposable copy to avoid overwriting main.json. Inspect emitted ARM resource types, scopes, secure parameters and public networking. For read-only work inspect existing files only.
 
 ## Exercise
 With explicit read and what-if authority use az deployment group what-if at the approved scope. Compare create, delete and modify against the built template. After separately authorized deployment verify provisioning state and service response.
