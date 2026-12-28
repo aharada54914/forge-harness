@@ -53,6 +53,35 @@ test('Playbooks host skill roots stay on the four discoverable folders', () => {
   assert.match(source, /publishHostSkill/)
 })
 
+test('Playbooks generation notes publish host skills and stay non-deliverable', () => {
+  const notes = read('extensions/forge-playbooks/SKILL-GENERATION.md')
+  assert.match(notes, /verify-<app>/)
+  assert.match(notes, /deliverable: false/)
+  assert.doesNotMatch(notes, /ホストへの登録は行いません/)
+  assert.match(notes, /Launch \/ Doctor \/ Drive \/ Evidence \/ Cleanup \/ Helpers/)
+})
+
+test('this repository keeps the Playbooks skill on host paths', () => {
+  const plugin = read('extensions/forge-playbooks/skills/forge-playbooks/SKILL.md')
+  assert.match(plugin, /verify-<app>/)
+  assert.match(plugin, /DRAFT/)
+  for (const path of [
+    'extensions/forge-playbooks/plugin.json',
+    'extensions/forge-playbooks/.claude-plugin/plugin.json',
+    'extensions/forge-playbooks/.codex-plugin/plugin.json',
+    'extensions/forge-playbooks/.cursor-plugin/plugin.json'
+  ]) {
+    assert.equal(JSON.parse(read(path)).skills, './skills/', path)
+  }
+  const host = read('.agents/skills/forge-playbooks/SKILL.md')
+  assert.match(host, /extensions\/forge-playbooks\/SKILL-GENERATION\.md/)
+  for (const folder of ['.cursor', '.claude', '.agents', '.github']) {
+    const skill = `${folder}/skills/forge-playbooks/SKILL.md`
+    assert.equal(existsSync(skill), true, skill)
+    assert.equal(read(skill), host, skill)
+  }
+})
+
 test('this repository keeps project verification skills on host paths', () => {
   for (const host of ['.cursor', '.claude', '.agents', '.github']) {
     for (const name of ['verify-forge', 'verify-forge-model']) {

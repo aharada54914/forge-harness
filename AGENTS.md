@@ -17,5 +17,7 @@ Never access secrets, infer approval or report an unobserved result.
 | Playbooks writes `verify-<app>` into host skill folders | Playbooks `test/pstack-skill-paths.test.mjs` |
 | Generated skills stay non-deliverable until an end-to-end run | Playbooks `test/pstack-skill-paths.test.mjs` |
 | This repository keeps `verify-forge` on host skill paths | `tests/gardening.test.mjs` |
+| This repository keeps `forge-playbooks` on host skill paths | `tests/gardening.test.mjs` |
+| Playbooks generation notes publish host skills | `tests/gardening.test.mjs` |
 | Active docs do not present retired v6 CLI commands | `tests/gardening.test.mjs` |
 | Shipped skill files stay Markdown | `tests/os-independence.test.mjs` |

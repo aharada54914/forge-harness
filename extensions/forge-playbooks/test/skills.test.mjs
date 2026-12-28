@@ -51,7 +51,12 @@ test('cloud, jobs, SQL, Power Apps, device and integration are distinct',t=>{
   assert.equal(project.routes.length,5)
   assert.equal(new Set(project.drivers.map(x=>x.id)).size,skill.scenarios.length)
   assert.deepEqual(project.routes.flatMap(x=>x.scenarios).sort(),skill.scenarios.map(x=>x.id).sort())
-  assert.match(renderSkill(skill),/powerapps.recover/)
+  const rendered=renderSkill(skill)
+  assert.match(rendered,/powerapps.recover/)
+  for(const section of ['## Launch','## Doctor','## Drive','## Evidence','## Cleanup','## Helpers'])
+    assert.match(rendered,new RegExp(section.replace('/','\\/')))
+  assert.match(rendered,/features\//)
+  assert.match(rendered,/draft until Launch/)
 })
 test('manual strengthening survives independent generated operation changes',t=>{
   const [base,ours,theirs]=triple(t)

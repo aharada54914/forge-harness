@@ -10,7 +10,7 @@
 
 - `inspect(root)` は対象の種類、相対パス、テスト候補、検出根拠と走査の打ち切り状況を返します。
 - `draft(root, app)` は `project` と `skill` を返します。前者は実行先・担当分野、後者は機能別の操作、観測、検出すべき不具合を表します。各JSONの構造は `contracts` を参照してください。
-- `renderSkill(skill)` は、要求・実行先・観測キーへの索引を含むMarkdownを返します。既存の索引の上書きやホストへの登録は行いません。
+- `renderSkill(skill)` は Launch / Doctor / Drive / Evidence / Cleanup / Helpers と `features/` への索引を含むMarkdownを返します。この関数自体はファイルを書きません。`--write` は同じ本文をホストの `verify-<app>/` へ登録し、版管理用の JSON を `.forge-pb/skills/<app>/` に残します。手で変えたホストの `SKILL.md` は上書きしません。
 
 | 検出した対象 | 下書きの例 |
 |---|---|
