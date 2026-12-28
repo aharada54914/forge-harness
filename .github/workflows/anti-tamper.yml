@@ -29,7 +29,6 @@ jobs:
         with:
           node-version: "24.22.3"
           package-manager-cache: false
-      - run: npm ci --ignore-scripts
       - name: Compare the pull request with its base
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}

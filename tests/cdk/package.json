@@ -1,0 +1,1 @@
+{"name":"forge-cdk-fixture","private":true,"version":"1.0.0","dependencies":{"aws-cdk":"2.1152.0","aws-cdk-lib":"2.279.0","constructs":"10.8.1"}}

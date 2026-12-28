@@ -1,20 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "forge-harness",
-  "version": "6.0.0",
-  "description": "Forge Harness: overdrive autonomous verification factory with DDD/SQL/Cloud packs and advisory pre-tool hooks.",
+  "version": "7.0.0",
+  "description": "Use /forge to investigate, design, implement, review and verify changes.",
   "license": "Apache-2.0",
-  "skills": "skills/",
-  "agents": ".github/agents/",
-  "hooks": ".github/hooks/forge-hooks.json",
-  "extensions": {
-    "com.openai": {
-      "agents": ".codex/agents/",
-      "hooks": ".codex/hooks.json"
-    },
-    "com.github.copilot": {
-      "agents": ".github/agents/",
-      "hooks": ".github/hooks/forge-hooks.json"
-    }
-  }
+  "skills": "skills/"
 }
