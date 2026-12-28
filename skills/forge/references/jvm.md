@@ -14,3 +14,8 @@ Missing JUnit engine yields zero tests. Confirm the named class ran and its null
 
 ## Boundary
 Check build plugins and integration profiles before running. Avoid wrapper downloads or shared databases.
+
+## Coverage
+Follow [verification](verification.md). Inventory Spring request mappings, OpenAPI, and Gradle or Maven modules.
+List modules with `mvn -o -q help:evaluate` or `gradle --offline projects`, then smoke each endpoint with `MockMvc` or a booted local server.
+Use `jqwik` only when it is already installed; otherwise report the missing tool.

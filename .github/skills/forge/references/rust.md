@@ -15,6 +15,11 @@ An inclusive bound accepts index len. Exercise empty and last-valid inputs and r
 ## Boundary
 Inspect build.rs and procedural macros. Record ignored tests and exploration limits.
 
+## Coverage
+Follow [verification](verification.md). Inventory router registrations such as `axum`, `clap` subcommands, and the public API.
+Smoke each entry with `cargo test --locked --offline --tests` under `tests/`.
+Use `proptest`, `cargo-fuzz` and `Kani` from [recipes](rust/recipes.md) only when already installed; otherwise report the missing tool.
+
 ## Further recipes
 - [recipes](rust/recipes.md)
 - [tools](rust/tools.md)

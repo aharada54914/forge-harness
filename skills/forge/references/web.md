@@ -15,6 +15,11 @@ A stale response overwrites a newer search. Force reversed completion and assert
 ## Boundary
 Use local synthetic accounts and redact traces. Never capture a real user session.
 
+## Coverage
+Follow [verification](verification.md). Inventory the route table as the denominator.
+Keep the Browser test order. Pin or stub images, external assets, animations and dev overlays before visual or E2E runs.
+Keep existing UI property tests. Run `npx --no-install playwright test` when that harness is already present.
+
 ## Further recipes
 - [accessibility](web/accessibility.md)
 - [recipes](web/recipes.md)
