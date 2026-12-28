@@ -1,6 +1,6 @@
 # Tools and supply chain for Python
 
-Version cells updated 2026-12-25; the behaviour notes keep the read date of this file.
+Version cells updated 2026-12-28; the behaviour notes keep the read date of this file.
 
 Versions and behaviour were read on 2026-12-23 from PyPI and the linked official documentation. Recheck any row when that date is more than six months old, and prefer the version in the project's lockfile.
 
@@ -21,11 +21,11 @@ A tool in this table is not permission to install it. Use what the project has. 
 | pytest-randomly | 5.1.0 | Loads by itself | Order dependence | Needs several seeds | All; active |
 | pytest-run-parallel | Not recorded | `--parallel-threads=N` | Thread races in tests | Rare orders | Repository active in October 2026 |
 | hypothesis | 6.179.0 (2026-12-25) | In a test | Broken invariants, with a small example | Properties you did not write | All; active |
-| coverage | 7.18.0 | `RUN coverage run -m pytest` | Lines and branches never run | Missing assertions | `patch = execv` is not available on Windows |
+| coverage | 7.18.1 | `RUN coverage run -m pytest` | Lines and branches never run | Missing assertions | `patch = execv` is not available on Windows |
 | mutmut | 3.10.0 (2026-12-02) | `RUN mutmut run --exit-code PATTERN` | Tests that do not notice a change | Code outside functions | All, slower on Windows; beta |
-| cosmic-ray | 8.9.0 (2026-11-10) | Its own session file | As mutmut | Equivalent mutants | Beta |
+| cosmic-ray | 8.10.0 (2026-12-27) | Its own session file | As mutmut | Equivalent mutants | Beta |
 | atheris | 3.1.0 (2026-06-17) | `RUN python FUZZ_FILE -atheris_runs=N` | Crashes in Python and native code | Wrong answers without an oracle | Linux and macOS, Python 3.11 to 3.14; not Windows |
-| crosshair-tool | 0.0.118 (2026-12-11) | `RUN crosshair check FILE` | Counterexamples to contracts | Anything it cannot solve in time | Alpha: treat silence as unknown |
+| crosshair-tool | 0.0.119 (2026-12-28) | `RUN crosshair check FILE` | Counterexamples to contracts | Anything it cannot solve in time | Alpha: treat silence as unknown |
 | schemathesis | 4.36.5 (2026-12-22) | `RUN schemathesis run SCHEMA` | API answers that break the OpenAPI schema | Business rules. It sends real requests: use a test server only | Active |
 | bandit | 1.9.4 (2026-02-25) | `RUN bandit -r src` | Risky calls | Data flow | Overlaps with Ruff `S` |
 | semgrep | 1.190.0 (2026-12-17) | `RUN semgrep scan --config RULES --error` | Patterns you describe | Rules you did not load | Windows support was not confirmed here. Registry rules need network access |

@@ -1,6 +1,6 @@
 # Tools for TypeScript and JavaScript on Node
 
-Version cells updated 2026-12-25; the behaviour notes keep the read date of this file.
+Version cells updated 2026-12-28; the behaviour notes keep the read date of this file.
 
 Versions and behaviour were read on 2026-12-23 from the npm registry and the linked official documentation. Recheck any row when that date is more than six months old, and always prefer the version in the project's lockfile. Print it with `npm ls PACKAGE`.
 
@@ -12,14 +12,14 @@ A tool in this table is not permission to install it. Use what the project has. 
 |---|---|---|---|---|
 | typescript | 7.1.2 (2026-12-17) | `npx --no-install tsc -p TSCONFIG --noEmit` | Type errors in the files of one project | Runtime values, `any`, casts, files outside `include` |
 | @typescript/typescript6 | 6.0.2 (2026-07-06) | `npx --no-install tsc6 --noEmit` | The same, with the TypeScript 6 programmatic API for tools | Same |
-| typescript-eslint | 8.77.0 (2026-12-21) | `npx --no-install eslint . --max-warnings 0` | Floating promises, unsafe `any`, misused promises with typed rules | Files outside the typed project |
-| oxlint | 1.99.0 (2026-12-21) | `npx --no-install oxlint --deny-warnings` | Fast syntactic rules; 60 of 62 typescript-eslint typed rules with `--type-aware` | Typed rules without `oxlint-tsgolint` or `tsrs` |
+| typescript-eslint | 8.79.0 (2026-12-28) | `npx --no-install eslint . --max-warnings 0` | Floating promises, unsafe `any`, misused promises with typed rules | Files outside the typed project |
+| oxlint | 1.100.0 (2026-12-28) | `npx --no-install oxlint --deny-warnings` | Fast syntactic rules; 60 of 62 typescript-eslint typed rules with `--type-aware` | Typed rules without `oxlint-tsgolint` or `tsrs` |
 | @biomejs/biome | 2.6.12 | `npx --no-install biome ci .` | Format and lint in one pass | Whether it covers a typed rule depends on version and domain: plant a case |
 
 ### Which compiler is running
 
 - TypeScript 7.0 shipped without a programmatic API. The announcement expects a new and different one in 7.1. This skill did not confirm that it is stable. TypeScript 7.0.2 exposes it only under `typescript/unstable/*`.
-- typescript-eslint 8.77.0 declares `typescript >=4.8.4 <6.1.0`. A project on TypeScript 7 therefore needs a second compiler package for typed lint.
+- typescript-eslint 8.79.0 declares `typescript >=4.8.4 <6.1.0`. A project on TypeScript 7 therefore needs a second compiler package for typed lint. From 8.78.0, `projectService: { EXPERIMENTAL_backend: 'tsgo' }` can take types from TypeScript 7.1.2 or later, but TypeScript 6 must still be installed as `typescript`.
 - The documented pairing is `"typescript": "npm:@typescript/typescript6@^6.0.2"` plus `"@typescript/native": "npm:typescript@^7.0.2"`. Then `tsc` is version 7 and `import 'typescript'` is version 6. Print both before you trust either.
 - If both compilers are in use, a type error may appear in only one. Report which one CI runs. That one decides.
 - typescript-eslint only logs a warning for an unsupported compiler, unless its parser option `onUnsupportedTypeScriptVersion` makes it an error.
@@ -61,11 +61,11 @@ A tool in this table is not permission to install it. Use what the project has. 
 |---|---|---|---|---|
 | fast-check | 5.0.1 (2026-12-17), Node 22.12+ | Broken invariants, with a shrunk example | Properties you did not write | All; active |
 | @fast-check/vitest | 0.6.2 (2026-12-08) | Same, as Vitest tests | Same | Vitest 4.1 or 5 |
-| @stryker-mutator/core | 10.2.0 (2026-12-18), Node 22+ | Tests that do not notice a change | Equivalent mutants need a human | All; active |
+| @stryker-mutator/core | 10.3.0 (2026-12-27), Node 22+ | Tests that do not notice a change | Equivalent mutants need a human | All; active |
 | @jazzer.js/core | 4.0.0 (2026-04-15) | Crashes, hangs, some injection patterns | Wrong answers without an oracle | Linux x64, macOS x64 and arm64, Windows x64; other hosts are not listed |
 | publint | 0.3.25 (2026-10-01) | Broken `exports`, files missing from the package | Types | All; active |
 | @arethetypeswrong/cli | 0.18.6 | Types that resolve wrongly for some consumers | Runtime behaviour | `--pack` supports npm only; pack with pnpm or yarn first |
-| knip | 6.58.0 | Unused files, exports and dependencies | Dynamic imports it cannot see | All; active |
+| knip | 6.59.0 | Unused files, exports and dependencies | Dynamic imports it cannot see | All; active |
 | npm | 12.2.3 (2026-11-18) | Lock mismatch, advisories, bad signatures | Unknown malware | All |
 
 ## Platform notes
@@ -79,7 +79,7 @@ A tool in this table is not permission to install it. Use what the project has. 
 ## Sources
 
 - TypeScript 7: https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/
-- typescript-eslint support range: https://github.com/typescript-eslint/typescript-eslint/blob/main/docs/users/Dependency_Versions.mdx
+- typescript-eslint support range: https://github.com/typescript-eslint/typescript-eslint/blob/main/docs/users/Dependency_Versions.mdx and https://typescript-eslint.io/blog/native-typescript-backends
 - Oxlint: https://oxc.rs/docs/guide/usage/linter/cli and https://oxc.rs/docs/guide/usage/linter/type-aware
 - Node: https://github.com/nodejs/node/blob/main/doc/api/test.md, `cli.md` and `typescript.md` beside it
 - Vitest: https://github.com/vitest-dev/vitest/tree/main/docs/config and https://github.com/vitest-dev/vitest/blob/main/docs/guide/testing-types.md
