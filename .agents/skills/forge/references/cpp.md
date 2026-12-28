@@ -14,3 +14,8 @@ One extra byte at the end of a buffer triggers an AddressSanitizer report even w
 
 ## Boundary
 Inspect custom targets and FetchContent. Avoid installation or privileged device access.
+
+## Test design
+Follow [verification](verification.md) for coverage planning. Inventory CLI options from `--help` and public headers.
+Run the binary on boundary-sized inputs with ASan and UBSan.
+Use `libFuzzer` only when existing fuzz configuration is present; otherwise report the gap. Never install it.

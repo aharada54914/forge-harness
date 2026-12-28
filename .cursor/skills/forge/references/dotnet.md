@@ -14,3 +14,8 @@ A missing adapter discovers no tests. Inspect executed counts and assert cancell
 
 ## Boundary
 MSBuild targets can execute scripts. Avoid restore against private feeds without approval.
+
+## Test design
+Follow [verification](verification.md) for coverage planning. Inventory ASP.NET endpoints and CLI commands as the denominator.
+Smoke each endpoint with `WebApplicationFactory` and each CLI command on success and failure.
+Run `FsCheck` only when it is already installed; otherwise report the gap. Never install it.
