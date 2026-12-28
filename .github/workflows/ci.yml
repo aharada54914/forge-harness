@@ -32,7 +32,7 @@ jobs:
         working-directory: tests/cdk
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          node verify.cjs
+          env PATH=/usr/bin:/bin "$(command -v node)" verify.cjs
       - name: Verify Bicep compilation and provider-free OpenTofu plans
         shell: bash
         run: |
@@ -122,6 +122,13 @@ jobs:
         run: node --test "tests/*.test.mjs" ".github/workflows/scripts/rerun-unassigned.test.mjs"
       - shell: pwsh
         run: node --test "tests/*.test.mjs" ".github/workflows/scripts/rerun-unassigned.test.mjs"
+      - name: Check CDK synthesis with an isolated Windows profile
+        working-directory: tests/cdk
+        shell: pwsh
+        run: |
+          npm.cmd ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node verify.cjs
 
   windows-native-isolation:
     name: Windows 11 native isolation
