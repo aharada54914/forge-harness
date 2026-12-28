@@ -4,6 +4,19 @@ import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync}
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {generate, discoverVerificationSkills, HOST_SKILL_ROOTS} from '../src/workspace.mjs'
+import {draft, renderSkill} from '../src/skills.mjs'
+
+test('renderSkill includes the pstack verification sections', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pb-pstack-render-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  mkdirSync(join(root, 'api'))
+  writeFileSync(join(root, 'api/a.ts'), '')
+  const rendered = renderSkill(draft(root, 'sample').skill)
+  for (const section of ['## Launch', '## Doctor', '## Drive', '## Evidence', '## Cleanup', '## Helpers'])
+    assert(rendered.includes(section), section)
+  assert.match(rendered, /features\//)
+  assert.match(rendered, /draft until Launch/)
+})
 
 test('skill draft --write publishes a pstack-equivalent host skill and keeps the version store', t => {
   const root = mkdtempSync(join(tmpdir(), 'pb-pstack-'))
