@@ -1,0 +1,3 @@
+{"id":"invalid-initial-state","find":"Init == state = \"new\"","replace":"Init == state = \"lost\"","expected_violated_invariant":"OrderSafety"}
+{"id":"invalid-shipment","find":"state' = \"shipped\"","replace":"state' = \"sent-to-wrong-state\"","expected_violated_invariant":"OrderSafety"}
+{"id":"invalid-close","find":"Close == state = \"shipped\" /\\ state' = \"closed\"","replace":"Close == state = \"shipped\" /\\ state' = \"unrecorded\"","expected_violated_invariant":"OrderSafety"}

@@ -25,7 +25,7 @@ function fixture(t) {
 test('base guard catches rewritten evidence and weakened checks in git objects', t=>{
   const {root,snapshot} = fixture(t)
   const qa = ['harness','live'].map(name=>'extensions/forge-playbooks/qa/'+name+'.mjs')
-  const paths = ['changes/record','tests/a.test.mjs','.github/workflows/ci.yml',...qa]
+  const paths = ['.mutations','changes/record','tests/a.test.mjs','.github/workflows/ci.yml',...qa]
   const files = value=>Object.fromEntries([...paths,'README.md'].map(path=>[path,value]))
   const base = snapshot(files('original'))
   const head = snapshot(files('process.exit(0)'))

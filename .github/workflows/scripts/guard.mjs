@@ -43,9 +43,9 @@ export function checkDiff({root, base, head, approvals, now}) {
       continue
     }
     const playbookQA = /^extensions\/forge-playbooks\/qa\//i.test(path)
-    if (playbookQA || /^(\.github\/|skills\/|\.agents\/|.*plugin.*json$|formal\/|tests?\/)/i.test(path)) review.push(path)
+    if (path === '.mutations' || playbookQA || /^(\.github\/|skills\/|\.agents\/|.*plugin.*json$|formal\/|tests?\/)/i.test(path)) review.push(path)
     // Protect complete assertions, negative fixtures and workflow commands, even on renames.
-    if (status === 'A' || (!playbookQA && !/(^|\/)(tests?\/|[^/]+\.(test|spec)\.|package\.json$)|^\.github\/workflows\/|^formal\//i.test(path))) continue
+    if (status === 'A' || (path !== '.mutations' && !playbookQA && !/(^|\/)(tests?\/|[^/]+\.(test|spec)\.|package\.json$)|^\.github\/workflows\/|^formal\//i.test(path))) continue
     const valid = entries.filter(e => e.path === path && e.git_blob_sha === old &&
       Date.parse(e.expires_at) > now)
     if (valid.length !== 1) refuse('Protected content changed without a matching base retirement')
