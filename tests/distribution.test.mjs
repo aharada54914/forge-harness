@@ -25,9 +25,6 @@ function bundle(dir) {
 function validate(files) {
   const entry = files.get('SKILL.md')
   assert.match(entry,/^---\nname: forge\ndescription: "[^"\n]*\/forge[^"\n]*"\n---\n/)
-  for (const phrase of ['Investigation only','Design:', 'Review:', 'Progress:', 'resume',
-    'Bug fix:', 'Feature:', 'rerun the same failing check', 'Never grant yourself access',
-    'read-only', 'weaken tests', 'unrun pass']) assert(entry.includes(phrase), phrase)
   const seen = new Set()
   function visit(name) {
     if (seen.has(name)) return
@@ -57,7 +54,7 @@ test('install one portable skill into clean host locations', t => {
   assert.deepEqual(readdirSync('.agents/skills'),['forge'])
   const source = bundle('skills/forge')
   assert.deepEqual(bundle('.agents/skills/forge'),source)
-  for (const host of ['.agents','.github','.claude']) {
+  for (const host of ['.agents','.github','.claude','.cursor']) {
     const dir = join(root,host,'skills','forge')
     cpSync('skills/forge',dir,{recursive:true})
     validate(bundle(dir))

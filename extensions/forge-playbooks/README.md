@@ -33,7 +33,7 @@ node extensions/forge-playbooks/qa/live.mjs /path/to/chrome
 
 ## 別のプロジェクトへの導入
 
-プラグインのフォルダで`npm pack`を実行してtgzアーカイブを作り、利用先のNode.jsプロジェクトにローカルファイルとして開発用に追加します。以下の例のパスは作成したtgzファイルの場所へ書き換えてください。npmレジストリへ公開する必要はなく、`forge`と`forge-pb`は別コマンドとして扱います。文中の`forge`はForge HarnessのCLIが`PATH`に通っている前提の書き方で、`forge-pb`は`npm exec -- forge-pb`でも実行できます。
+プラグインのフォルダで`npm pack`を実行してtgzアーカイブを作り、利用先のNode.jsプロジェクトにローカルファイルとして開発用に追加します。以下の例のパスは作成したtgzファイルの場所へ書き換えてください。npmレジストリへ公開する必要はなく、`/forge`と`forge-pb`は別の入口として扱います。`forge-pb`は`npm exec -- forge-pb`でも実行できます。
 
 ```sh
 npm pack
@@ -50,7 +50,7 @@ npm exec -- forge-pb inspect
 
 [Forge Harness](../../README.md) · [Codex](../../.agents/plugins/marketplace.json) · [Claude Code](../../.claude-plugin/marketplace.json)
 
-ホストのCLIにプラグインを登録します。Forgeのフックは`codex`と`claude`のコマンドを拒否するため、`forge init`をしていないフォルダーで実行してください。`/path/to/forge-harness`はリポジトリの絶対パスに置き換えます。
+ホストのCLIにプラグインを登録します。`/path/to/forge-harness`はリポジトリの絶対パスに置き換えます。
 
 ### Codex（Bash）
 
@@ -103,7 +103,7 @@ node bin/forge-pb.mjs components file-upload
 
 ## [案件別スキルの生成と保守](SKILL-GENERATION.md)
 
-`forge-pb skill draft --app orders`で下書きを確認し、保存する場合だけ`--write`を付けます。検出したファイル名やテスト名を手掛かりに作成した候補なので、実際の業務要件と照らし合わせてください。DRAFTは検証済みという意味ではありません。
+`forge-pb skill draft --app orders`で下書きを確認し、保存する場合だけ`--write`を付けます。検出したファイル名やテスト名を手掛かりに作成した候補なので、実際の業務要件と照らし合わせてください。DRAFTは検証済みという意味ではありません。`--write`は版管理用の`.forge-pb/skills/orders/`に加え、ホストのスキルフォルダへ pstack と同じ `verify-orders/`（Launch / Doctor / Drive / Evidence / Cleanup / Helpers と `features/`）を書きます。既存の異なる `SKILL.md` は上書きしません。
 
 ```sh
 npm exec -- forge-pb skill draft --app orders
@@ -119,48 +119,13 @@ npm exec -- forge-pb skill refresh --app orders --path api/orders.ts --write
 
 ## Forge Harnessとの連携
 
-[入力例と処理の順序](qa/harness.mjs)
-
-次の各コマンドは対象プロジェクトのルートで実行します。`CHG-001`は`forge plan`が返した変更IDに、目標は登録した文面に置き換えてください。入力用のJSONはそれぞれの実行前に用意します。`forge-pb`はプロジェクトに導入したものを`npm exec`で呼び出します。
-
-従来の`forge verify-skill init orders`はWebの起動確認用ひな形を作ります。プロジェクトに合わせて先に下書きを保存しておき、`--project`を付けると、Forgeがその最新版を参照する入口を`.agents`と`.claude`に作ります。既存の異なるファイルは上書きしません。
+v7 の入口は `/forge` です。案件の検証スキルは `--write` 後にホストの `verify-<app>/` から見つかります。`/forge` はそのスキルの Launch / Drive と `features/` を読んで実画面や API を動かします。計画の JSON 連携（`plan` / `revise` / `bridge`）は Playbooks CLI のまま使えます。旧 CLI との橋渡し試験は [qa/harness.mjs](qa/harness.mjs) が固定した v6 に対してだけ実行します。
 
 ```sh
 npm exec -- forge-pb skill draft --app orders --write
-forge verify-skill init orders --project
 ```
 
-プロジェクトの`.forge-pb/gates.json`に`forge-pb/gates/v2`形式で目標、制約、実行先、チェックID、対応する検証コマンドを設定し、レビュー後にGitへコミットします。検証には変更着手時のコミット時点の登録簿を使い、`plan`に渡す目標文は登録簿の`goal.outcome`と一致させてください。
-
-```sh
-forge plan "Save orders using the API" --check "node --test"
-```
-
-当初の目標と権限を保ったまま、新しい事実に合わせて検証手順を変えられます。`forge plan show`で最新の版を読み、`forge plan revise`で変更理由と計画を登録してください。別の変更が先に登録された場合は最新版を読み直して計画を作り直し、登録後に再検証を行います。
-
-`plan`は変更の影響範囲から検証計画を作成し、`revise`は各検査と要件を対応付けて改訂案を作成し、`bridge`はその改訂案をForgeが取り込める形式へ変換します。三つのコマンドの`--input`には必要なデータを一つにまとめたJSONを指定し、具体的な組み立て方は`qa/harness.mjs`の`round`関数を参考にしてください。
-
-```sh
-forge plan show --change CHG-001 --json > state.json
-npm exec -- forge-pb plan --input input.json > plan.json
-npm exec -- forge-pb revise --input proposal.json > revision.json
-npm exec -- forge-pb bridge --input link.json > selection.json
-forge plan revise --change CHG-001 --file selection.json --json
-```
-
-計画の登録成功はテストの合格を意味しません。`forge gate-calibration`は事前に用意した不具合を検査で検出できるかを確認するため、ルートに`.mutations`の設定が必要です。`forge verify`で検査を実行しますが、配備後にしか分からない結果は別に確認し、実行先が不明なときや必要な証跡がない場合は合格扱いにしません。
-
-```sh
-forge gate-calibration
-forge verify --change CHG-001
-```
-
-取り込み時に別の変更も入ってコードが変わった場合、検証した版と取り込み後の版を照合して必要な検査を再実行します。1行目で表示された40桁を`MERGE_SHA`の位置に入れてください。従来のnpmプロジェクトに加えて、`package.json`を持たないプロジェクトでも、事前に定めたNode.jsやPythonの対応コマンドで試験でき、結果が空の場合は成功になりません。
-
-```sh
-git rev-parse HEAD
-forge verify --change CHG-001 --merged-sha MERGE_SHA
-```
+生成物は下書きです。`/forge` で Launch、Doctor、一つの機能の Drive、Evidence、Cleanup を一度実行し、証跡が Cleanup 後も残ることを確認するまで成果物にしません。
 
 ### CLI の入力と出力
 
@@ -168,7 +133,7 @@ forge verify --change CHG-001 --merged-sha MERGE_SHA
 |---|---|
 | plan --input FILE | goal、project、skill、base（Gitの基点SHA）、paths、books、mode、必要ならindependent。影響、操作、前段階への依存を返す |
 | revise --input FILE | goal、plan、bindings（checkとcoversの配列）、reason、observations、2回目からprevious。改訂案を返す |
-| bridge --input FILE | goal、project、skill、plan、revision、state（forge plan show の結果）、gates。Forgeへ渡す選択文書を返す |
+| bridge --input FILE | goal、project、skill、plan、revision、state、gates。選択文書を返す |
 | validate TYPE --input FILE | TYPEはgoal、project、skill、plan、revision、result。JSON Schemaの形を検査 |
 | assess BOOK --input FILE | 案件から取得した観測を領域別に検査。対象はcloud、data、app、ui、release |
 

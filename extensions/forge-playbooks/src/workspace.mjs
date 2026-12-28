@@ -1,7 +1,48 @@
-import {unlinkSync,readFileSync,lstatSync,realpathSync,renameSync,writeFileSync,mkdirSync,mkdtempSync} from 'node:fs'
+import {unlinkSync,readFileSync,lstatSync,realpathSync,renameSync,writeFileSync,mkdirSync,mkdtempSync,readdirSync} from 'node:fs'
 import {resolve,join,relative,sep,isAbsolute} from 'node:path'
 import {randomUUID,createHash} from 'node:crypto'
-import {draft,maintain,validate,renderSkill,json} from './index.mjs'
+import {draft,maintain,validate,renderSkill,renderFeature,renderFeatureIndex,json} from './index.mjs'
+
+export const HOST_SKILL_ROOTS=[['.cursor','skills'],['.claude','skills'],['.agents','skills'],['.github','skills']]
+
+function writeNew(path,content){
+  const current=lstatSync(path,{throwIfNoEntry:false})
+  if(current){
+    if(!current.isFile()||readFileSync(path,'utf8')!==content)throw Error('HOST_SKILL_EXISTS')
+    return
+  }
+  writeFileSync(path,content,{flag:'wx'})
+}
+
+export function publishHostSkill(root,app,skill){
+  const published=[]
+  for(const parts of HOST_SKILL_ROOTS){
+    const folder=dir(root,...parts,'verify-'+app)
+    const features=dir(folder,'features')
+    writeNew(join(folder,'SKILL.md'),renderSkill(skill))
+    writeNew(join(features,'README.md'),renderFeatureIndex(skill))
+    for(const scenario of skill.scenarios) writeNew(join(features,scenario.id+'.md'),renderFeature(skill,scenario.id))
+    published.push(parts.join('/')+'/verify-'+app)
+  }
+  return published
+}
+
+export function discoverVerificationSkills(root){
+  const found=[]
+  for(const parts of HOST_SKILL_ROOTS){
+    const base=join(root,...parts)
+    if(!lstatSync(base,{throwIfNoEntry:false}))continue
+    for(const name of readdirSync(base)){
+      if(!/^verify-[a-z][a-z0-9-]{0,62}$/.test(name))continue
+      const skill=join(base,name,'SKILL.md')
+      const features=join(base,name,'features')
+      if(!lstatSync(skill,{throwIfNoEntry:false})||!lstatSync(features,{throwIfNoEntry:false}))continue
+      const body=readFileSync(skill,'utf8')
+      if(body.includes('## Launch')&&body.includes('## Drive'))found.push(parts.join('/')+'/'+name)
+    }
+  }
+  return found
+}
 
 const digest=x=>createHash('sha256').update(json(x)).digest('hex')
 function dir(root,...parts){
@@ -81,6 +122,7 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
       renameSync(tmp,join(root,pointer));out.written=true
     }
     out.folder=join(folder,version)
+    out.published=publishHostSkill(root,app,skill)
     return out
   }finally{unlinkSync(lock)}
 }

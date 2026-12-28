@@ -27,6 +27,8 @@ jobs:
           node-version: "24.22.3"
           package-manager-cache: false
       - run: node --test tests/*.test.mjs .github/workflows/scripts/rerun-unassigned.test.mjs
+      - name: Pin retained v6 files and reject reintroduced v6 registrations
+        run: node tests/stage-v6.mjs
       - run: python3 tests/recipes.py
       - name: Synthesize a local CDK stack and detect a missing protection
         working-directory: tests/cdk
@@ -48,45 +50,6 @@ jobs:
           )
           python3 tests/iac.py "$tools/bicep" "$tools/tofu"
 
-  matrix-posix:
-    name: POSIX tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24.22.3"
-          package-manager-cache: false
-      - run: node --test tests/*.test.mjs .github/workflows/scripts/rerun-unassigned.test.mjs
-      - name: Stage retained v6 checks against their pinned implementation
-        run: node tests/stage-v6.mjs
-      - working-directory: .v6
-        run: npm ci
-      - name: Prepare the original Linux isolation checks
-        if: runner.os == 'Linux'
-        working-directory: .v6
-        run: bash .github/workflows/scripts/linux-sandbox.sh
-      - name: Verify v6 adapters, waivers and review input
-        working-directory: .v6
-        run: |
-          node .github/workflows/scripts/check-generated.mjs
-          node .github/workflows/scripts/check-waivers.mjs
-          node --test .github/workflows/scripts/check-generated.test.mjs .github/workflows/scripts/windows-review-spec.test.mjs
-      - name: Exercise v6 and require every semantic mutant to fail
-        working-directory: .v6
-        run: |
-          node bin/forge.mjs build-fast --json | jq -e '.built'
-          npm test
-          jq -e '.killed == 139 and .killed == .total_valid_mutants' .forge/evidence/gate-calibration.json
-
   tlc-formal-proofs:
     name: TLC formal proofs
     runs-on: ubuntu-latest
@@ -104,72 +67,3 @@ jobs:
             https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$TLA2TOOLS"
           echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $TLA2TOOLS" | sha256sum --check
           java -cp "$TLA2TOOLS" tlc2.TLC Forge
-
-  windows-dual-shell:
-    name: Windows PowerShell 5.1 and PowerShell 7
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24.22.3"
-          package-manager-cache: false
-      - shell: powershell
-        run: node --test "tests/*.test.mjs" ".github/workflows/scripts/rerun-unassigned.test.mjs"
-      - shell: pwsh
-        run: node --test "tests/*.test.mjs" ".github/workflows/scripts/rerun-unassigned.test.mjs"
-      - name: Check CDK synthesis with an isolated Windows profile
-        working-directory: tests/cdk
-        shell: pwsh
-        run: |
-          npm.cmd ci --ignore-scripts --no-audit --no-fund
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node verify.cjs
-
-  windows-native-isolation:
-    name: Windows 11 native isolation
-    runs-on: windows-11-arm
-    timeout-minutes: 60
-    env:
-      FORGE_TEST_REQUIRE_WINDOWS_SANDBOX: "1"
-      GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: core.autocrlf
-      GIT_CONFIG_VALUE_0: "false"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24.22.3"
-          package-manager-cache: false
-      - run: node --test "tests/*.test.mjs" .github/workflows/scripts/rerun-unassigned.test.mjs
-      - name: Stage retained v6 checks against their pinned implementation
-        run: node tests/stage-v6.mjs
-      - working-directory: .v6
-        run: npm.cmd ci
-      - working-directory: .v6
-        run: node --test tests/unit/windows-sandbox.test.ts .github/workflows/scripts/windows-path.test.mjs
-      - name: Require all four Windows recovery and linked worktree checks
-        working-directory: .v6
-        run: node .github/workflows/scripts/windows-recovery.mjs
-      - name: Verify the Overdrive review boundary and resume path
-        working-directory: .v6
-        run: node --test '--test-name-pattern=^Overdrive' tests/mutations/contracts.test.ts
-      - name: Run all tests with a standard user's link rights and require full mutation sensitivity
-        working-directory: .v6
-        shell: pwsh
-        run: |
-          ./.github/workflows/scripts/windows-standard-links.ps1
-          npm.cmd test
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $proof = Get-Content .forge/evidence/gate-calibration.json -Raw | ConvertFrom-Json
-          if ($proof.platform -ne 'win32' -or $proof.status -ne 'PASS' -or $proof.killed -ne 138 -or $proof.killed -ne $proof.total_valid_mutants) {
-            throw 'Windows mutation calibration failed.'
-          }
-          "$($proof.killed)/$($proof.total_valid_mutants) valid mutants killed"

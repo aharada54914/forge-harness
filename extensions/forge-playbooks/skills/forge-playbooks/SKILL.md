@@ -9,6 +9,6 @@ description: Cloud、データ、アプリ、UI、配備の変更を設計し、
 
 必要な資料を選ぶ。[Cloud](../../playbooks/cloud.md) / [Data](../../playbooks/data.md) / [App](../../playbooks/app.md) / [UI](../../playbooks/ui.md) / [Release](../../playbooks/release.md)。
 
-案件固有の操作と観測には [生成と保守](../../SKILL-GENERATION.md) と [実証](../../playbooks/proof.md) を参照。未実行の経路は未確認とする。合成例の成功は実環境の成功を意味しない。
+案件固有の操作と観測には [生成と保守](../../SKILL-GENERATION.md) と [実証](../../playbooks/proof.md) を参照。`--write` はホストの `verify-<app>/` に pstack 互換の検証スキルを置く。未実行の経路は未確認とする。合成例の成功は実環境の成功を意味しない。
 
 導入済みのpstackでは必要な設計や検証手法だけを利用する。実行権限・独立評価・マージ管理はForgeに一元化する。新しい確認事項は実効検査と対応づけ、成否不明の処理を再実行する前に保存先を照会する。
