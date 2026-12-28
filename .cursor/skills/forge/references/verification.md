@@ -28,15 +28,46 @@ driven again.
 ## Plan coverage and improve test design
 
 Before execution, map each acceptance condition to a user journey, observable
-result and failure case. Prioritize critical and frequent journeys. Derive the
-in-scope page and API inventories from the current router and contracts. Report
-distinct exercised IDs over that inventory, list unvisited IDs and separate
-mocked requests from real responses. If the inventory is unknown, report the
-gap. Cover branch boundaries and invariants with unit and property tests.
+result and failure case. Prioritize critical and frequent journeys.
+
+### Layer selection
+
+Choose the layer by what hurts if the surface breaks. The same split applies to
+CLI, public API, library and mobile work, not only to browsers.
+
+- User-facing entries (UI screens, CLI commands, public APIs): protect with
+  entry-level smoke and the core user journeys.
+- Contracts behind those entries: protect with integration tests.
+- Pure logic: protect with boundary cases and property-based testing.
+
+### Journey coverage
+
+Use the user journeys derived from acceptance criteria as the denominator.
+Report `reached / target` and list unreached journeys separately from page or
+API coverage. Derive in-scope page and API inventories from the current router
+and contracts. Report distinct exercised IDs over that inventory, list
+unvisited IDs and separate mocked requests from real responses. If a
+denominator is unknown, report the gap and never emit a percentage.
+
+### Exploratory findings
+
+Record newly discovered cases as candidates. Do not count a finding as proof
+until it is reproduced and fixed into an automated check or test.
+
+### Review-fix feedback
 
 After review, compare each correction with the generation-time requirements
-and rules. Separate omissions, changed requirements, test instability and
-uncertain causes. Keep unresolved cases visible. For a repeated mistake, add a
-failing check, type or lint and prove it catches the past case. Run the old and
-proposed checks on the same reference cases. Record fixes, regressions and cost.
-Ask before making a warning mandatory. Prefer a check over a new prose rule.
+and rules. Use the human fix commit's before/after diff as evidence, not review
+comments alone. Separate omissions, changed requirements, test instability and
+uncertain causes. Exclude mistakes already caught by lint, types or other
+static analysis. Keep unresolved cases visible.
+
+For a repeated mistake, prefer a failing check, type or lint and prove it
+catches the past case. Prefer updating an existing rule or check over adding a
+new one. When a prose rule is required, write the situation, the instruction
+and the reason, and omit feature-specific names. Keep one commit per rule or
+check proposal so a rejected proposal can be dropped with `git revert`.
+
+Run the old and proposed checks on the same reference cases. Classify each
+diff as an intended fix, a regression or a paraphrase, and record cost. Ask
+before making a warning mandatory. A human decides adoption.
