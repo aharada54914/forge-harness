@@ -5,7 +5,7 @@ procedure, including when the host delivers the request as plain text.
 
 Maintain skills/forge as the distribution source. Keep .agents/skills/forge,
 .claude/skills/forge, .cursor/skills/forge and .github/skills/forge identical.
-Run node --test tests/*.test.mjs before submitting changes. These are maintainer checks.
+Run node --test tests/*.test.mjs .github/workflows/scripts/rerun-unassigned.test.mjs before submitting changes. These are maintainer checks.
 Preserve existing work, historical changes/ records and independent Playbooks.
 Never access secrets, infer approval or report an unobserved result.
 
