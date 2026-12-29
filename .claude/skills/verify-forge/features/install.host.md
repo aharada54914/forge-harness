@@ -17,10 +17,9 @@ A user installs Forge by copying `skills/forge` with `references/` into one host
 
 ## Driving it with the host filesystem
 
-Preconditions: Doctor passed. `$HOST` is a fresh temporary directory. Evidence directory exists.
+Preconditions: Doctor passed. Launch already created `$HOST` and copied `skills/forge` to `$HOST/.cursor/skills/forge`. Evidence directory exists.
 
-- **Create host layout.** Run `mkdir -p "$HOST/.cursor/skills"`. The directory exists and is empty of forge.
-- **Install.** Run `cp -a skills/forge "$HOST/.cursor/skills/forge"`. `$HOST/.cursor/skills/forge/SKILL.md` exists, and `references/hosts.md` exists beside it.
+- **Reuse the Launch install.** Confirm `$HOST/.cursor/skills/forge/SKILL.md` exists, and `references/hosts.md` is beside it. Copy only when that path is missing: `cp -a skills/forge "$HOST/.cursor/skills/forge"`. Do not copy onto an existing destination.
 - **Read the entry.** Read `$HOST/.cursor/skills/forge/SKILL.md`. Frontmatter `name` is `forge`. The description names `/forge`. The body says to reply in the user's language.
 - **Sample inspect task.** Use the request `/forge 注文の合計がずれる原因を調査だけして。ファイル変更禁止。` Confirm the installed skill treats `/forge` text as the request and keeps investigation read-only when the user forbids file changes.
 - **Resolve links.** Every relative `.md` link in the installed `SKILL.md` opens a file under `$HOST/.cursor/skills/forge`.
@@ -30,6 +29,7 @@ Preconditions: Doctor passed. `$HOST` is a fresh temporary directory. Evidence d
 ## Gotchas
 
 - Copying `SKILL.md` without `references/` leaves a host that cannot follow the skill links.
+- Copying again after Launch nests `forge/forge`, because `cp` treats an existing directory as the parent. Reuse the Launch install.
 - Installing into this repository's own `.cursor/skills/forge` mutates the maintainer tree. Use `$HOST`.
 - Plugin install and folder copy are different entry points. This journey drives the folder copy the README documents. Plugin `skills/` registration is a Doctor check.
 - A generated draft is unverified until this journey has been driven once.

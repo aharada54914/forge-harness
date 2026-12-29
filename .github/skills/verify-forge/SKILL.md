@@ -49,7 +49,7 @@ Drive one mapped feature from `features/`. Prefer the documented install path ov
 
 | Scenario | Command |
 | --- | --- |
-| install.host | copy `skills/forge` into `$HOST/.cursor/skills/forge`, then read the installed `SKILL.md` as a host would |
+| install.host | reuse the Launch copy at `$HOST/.cursor/skills/forge`; copy only if that path is missing; then read the installed `SKILL.md` as a host would |
 | skill.bundle | `node --test tests/*.test.mjs` |
 | playbooks.suite | `npm test` in `extensions/forge-playbooks` |
 
