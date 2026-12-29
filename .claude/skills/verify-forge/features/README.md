@@ -1,4 +1,4 @@
-# forge-harness verification map
+# verify-forge features
 
 Read this index before driving the repository, then use the matching feature file.
 
@@ -7,8 +7,8 @@ Read this index before driving the repository, then use the matching feature fil
 - Work from the repository root of forge-harness.
 - Node 24 is on `PATH`.
 - `skills/forge/SKILL.md` and `plugin.json` are readable.
-- Each Drive uses a disposable host directory under `/tmp/verify-forge-host-*`.
-- Evidence goes to `evidence/verify-forge/` or `/opt/cursor/artifacts/verify-forge/`.
+- Each Drive uses a disposable host directory created with `mktemp -d` and stored in `FORGE_VERIFY_HOST`.
+- Evidence goes to `.forge/evidence/verify-forge/` or `/opt/cursor/artifacts/verify-forge/`.
 
 ## Features
 
