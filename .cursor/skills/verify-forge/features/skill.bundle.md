@@ -14,7 +14,7 @@ Maintainer checks for the `/forge` skill bundle.
 
 Preconditions: Node 24 and a clean checkout of this repository.
 
-- Run `node --test tests/*.test.mjs` and observe the pass count and exit status.
+- Run `node --test tests/*.test.mjs .github/workflows/scripts/rerun-unassigned.test.mjs` and observe the pass count and exit status.
 
 ## Gotchas
 
