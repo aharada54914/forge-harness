@@ -4,10 +4,9 @@ Forge PlaybooksはForge Harnessと組み合わせて使える独立した開発�
 
 ## 最初の動作確認
 
-Node.js 24.24.0で動作確認しました。リポジトリのルートで、Forge Harness側とForge Playbooks側の依存パッケージをそれぞれ入れたあと、`test`と`demo`で動作を確認します。
+Node.js 24.22.3で動作確認しました。Forge Harness v7 にルートの `package.json` はありません。リポジトリのルートで、Playbooks の依存パッケージを入れたあと、`test`と`demo`で動作を確認します。
 
 ```sh
-npm ci
 npm --prefix extensions/forge-playbooks ci --ignore-scripts
 npm --prefix extensions/forge-playbooks test
 npm --prefix extensions/forge-playbooks run demo
