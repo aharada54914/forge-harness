@@ -60,17 +60,52 @@ function copyFixture(t) {
   return root
 }
 
+function nextPatch(version) {
+  const [major, minor, patch] = version.split('.').map(Number)
+  return `${major}.${minor}.${patch + 1}`
+}
+
+function writeAllVersions(root, version) {
+  for (const file of files) {
+    const path = join(root, file)
+    if (file.endsWith('.json')) {
+      const doc = JSON.parse(readFileSync(path, 'utf8'))
+      if (file.endsWith('marketplace.json'))
+        doc.plugins.find(entry => entry.name === 'forge-playbooks').version = version
+      else if (file.endsWith('package-lock.json')) {
+        doc.version = version
+        doc.packages[''].version = version
+      } else doc.version = version
+      writeFileSync(path, JSON.stringify(doc, null, 2) + '\n')
+    } else {
+      writeFileSync(path, readFileSync(path, 'utf8')
+        .replace(/^# Forge Playbooks \S+/m, '# Forge Playbooks ' + version)
+        .replace(/forge-playbooks-\d+\.\d+\.\d+\.tgz/g, 'forge-playbooks-' + version + '.tgz'))
+    }
+  }
+}
+
 test('Playbooks version stays in lockstep across package, lockfile, manifests, marketplace and README', () => {
   assertLockstep('.')
 })
 
 test('lockstep check fails when one Playbooks version field drifts', t => {
   const root = copyFixture(t)
+  const expected = json(root, 'extensions/forge-playbooks/package.json').version
+  const drifted = nextPatch(expected)
   const marketplace = json(root, '.claude-plugin/marketplace.json')
-  marketplace.plugins.find(entry => entry.name === 'forge-playbooks').version = '0.1.2'
+  marketplace.plugins.find(entry => entry.name === 'forge-playbooks').version = drifted
   writeFileSync(join(root, '.claude-plugin/marketplace.json'), JSON.stringify(marketplace, null, 2) + '\n')
   assert.throws(
     () => assertLockstep(root),
-    /marketplace\.json must match package\.json version 0\.1\.1; update every Playbooks version field together/
+    new RegExp('marketplace\\.json must match package\\.json version ' + expected.replaceAll('.', '\\.') +
+      '; update every Playbooks version field together')
   )
+})
+
+test('coordinated Playbooks version bump keeps the lockstep check green', t => {
+  const root = copyFixture(t)
+  const next = nextPatch(json(root, 'extensions/forge-playbooks/package.json').version)
+  writeAllVersions(root, next)
+  assertLockstep(root)
 })
