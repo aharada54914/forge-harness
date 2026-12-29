@@ -4,48 +4,52 @@ import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:
 import {dirname, join} from 'node:path'
 import {tmpdir} from 'node:os'
 
+const pb = 'extensions/forge-playbooks/'
+const tarballPattern = /forge-playbooks-(\d[^\s/`'"]*?)\.tgz(?![.\w-])/g
+
 const files = [
-  'extensions/forge-playbooks/package.json',
-  'extensions/forge-playbooks/package-lock.json',
-  'extensions/forge-playbooks/plugin.json',
-  'extensions/forge-playbooks/.claude-plugin/plugin.json',
-  'extensions/forge-playbooks/.codex-plugin/plugin.json',
-  'extensions/forge-playbooks/.cursor-plugin/plugin.json',
+  pb + 'package.json',
+  pb + 'package-lock.json',
+  pb + 'plugin.json',
+  pb + '.claude-plugin/plugin.json',
+  pb + '.codex-plugin/plugin.json',
+  pb + '.cursor-plugin/plugin.json',
   '.claude-plugin/marketplace.json',
-  'extensions/forge-playbooks/README.md'
+  pb + 'README.md'
 ]
 
 const read = (root, file) => readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n')
 const json = (root, file) => JSON.parse(read(root, file))
 
 function versions(root) {
-  const lock = json(root, 'extensions/forge-playbooks/package-lock.json')
+  const lock = json(root, pb + 'package-lock.json')
+  assert(lock.packages && lock.packages[''], pb + 'package-lock.json packages[""]')
   const marketplace = json(root, '.claude-plugin/marketplace.json')
-  const plugin = marketplace.plugins.find(entry => entry.name === 'forge-playbooks')
-  assert(plugin, '.claude-plugin/marketplace.json forge-playbooks')
-  const readme = read(root, 'extensions/forge-playbooks/README.md')
-  const heading = readme.match(/^# Forge Playbooks (\S+)\n/)
-  const tarball = readme.match(/forge-playbooks-(\d+\.\d+\.\d+)\.tgz/)
-  assert(heading, 'extensions/forge-playbooks/README.md heading')
-  assert(tarball, 'extensions/forge-playbooks/README.md tarball')
+  const plugins = marketplace.plugins.filter(entry => entry.name === 'forge-playbooks')
+  assert.equal(plugins.length, 1, '.claude-plugin/marketplace.json must list forge-playbooks exactly once')
+  const readme = read(root, pb + 'README.md')
+  const heading = readme.match(/^# Forge Playbooks (\S+)[ \t]*(?:\n|$)/)
+  assert(heading, pb + 'README.md heading')
+  const tarballs = [...readme.matchAll(tarballPattern)]
+  assert(tarballs.length > 0, pb + 'README.md tarball')
   return {
-    'extensions/forge-playbooks/package.json': json(root, 'extensions/forge-playbooks/package.json').version,
-    'extensions/forge-playbooks/package-lock.json': lock.version,
-    'extensions/forge-playbooks/package-lock.json packages[""]': lock.packages[''].version,
-    'extensions/forge-playbooks/plugin.json': json(root, 'extensions/forge-playbooks/plugin.json').version,
-    'extensions/forge-playbooks/.claude-plugin/plugin.json': json(root, 'extensions/forge-playbooks/.claude-plugin/plugin.json').version,
-    'extensions/forge-playbooks/.codex-plugin/plugin.json': json(root, 'extensions/forge-playbooks/.codex-plugin/plugin.json').version,
-    'extensions/forge-playbooks/.cursor-plugin/plugin.json': json(root, 'extensions/forge-playbooks/.cursor-plugin/plugin.json').version,
-    '.claude-plugin/marketplace.json': plugin.version,
-    'extensions/forge-playbooks/README.md heading': heading[1],
-    'extensions/forge-playbooks/README.md tarball': tarball[1]
+    [pb + 'package.json']: json(root, pb + 'package.json').version,
+    [pb + 'package-lock.json']: lock.version,
+    [pb + 'package-lock.json packages[""]']: lock.packages[''].version,
+    [pb + 'plugin.json']: json(root, pb + 'plugin.json').version,
+    [pb + '.claude-plugin/plugin.json']: json(root, pb + '.claude-plugin/plugin.json').version,
+    [pb + '.codex-plugin/plugin.json']: json(root, pb + '.codex-plugin/plugin.json').version,
+    [pb + '.cursor-plugin/plugin.json']: json(root, pb + '.cursor-plugin/plugin.json').version,
+    '.claude-plugin/marketplace.json': plugins[0].version,
+    [pb + 'README.md heading']: heading[1],
+    ...Object.fromEntries(tarballs.map((match, index) => [pb + 'README.md tarball ' + (index + 1), match[1]]))
   }
 }
 
 function assertLockstep(root) {
   const found = versions(root)
-  const expected = found['extensions/forge-playbooks/package.json']
-  assert.match(expected, /^\d+\.\d+\.\d+$/, 'extensions/forge-playbooks/package.json')
+  const expected = found[pb + 'package.json']
+  assert.match(expected, /^\d+\.\d+\.\d+$/, pb + 'package.json')
   for (const [path, version] of Object.entries(found))
     assert.equal(version, expected, path + ' must match package.json version ' + expected + '; update every Playbooks version field together')
 }
@@ -80,32 +84,64 @@ function writeAllVersions(root, version) {
     } else {
       writeFileSync(path, readFileSync(path, 'utf8')
         .replace(/^# Forge Playbooks \S+/m, '# Forge Playbooks ' + version)
-        .replace(/forge-playbooks-\d+\.\d+\.\d+\.tgz/g, 'forge-playbooks-' + version + '.tgz'))
+        .replace(tarballPattern, 'forge-playbooks-' + version + '.tgz'))
     }
   }
 }
+
+const editJson = update => (text, version) => {
+  const doc = JSON.parse(text)
+  update(doc, version)
+  return JSON.stringify(doc, null, 2) + '\n'
+}
+
+const setVersion = editJson((doc, version) => { doc.version = version })
+const setMarketplaceVersion = editJson((doc, version) => {
+  doc.plugins.find(entry => entry.name === 'forge-playbooks').version = version
+})
+
+const driftCases = [
+  ['package-lock.json', pb + 'package-lock.json', pb + 'package-lock.json', setVersion],
+  ['package-lock.json packages[""]', pb + 'package-lock.json', pb + 'package-lock.json packages[""]',
+    editJson((doc, version) => { doc.packages[''].version = version })],
+  ...['plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.cursor-plugin/plugin.json']
+    .map(name => [name, pb + name, pb + name, setVersion]),
+  ['marketplace.json', '.claude-plugin/marketplace.json', '.claude-plugin/marketplace.json', setMarketplaceVersion],
+  ['README heading', pb + 'README.md', pb + 'README.md heading',
+    (text, version) => text.replace(/^# Forge Playbooks \S+/m, '# Forge Playbooks ' + version)],
+  ['first README tarball', pb + 'README.md', pb + 'README.md tarball 1',
+    (text, version) => text.replace(tarballPattern, 'forge-playbooks-' + version + '.tgz')],
+  ['additional README tarball', pb + 'README.md', pb + 'README.md tarball 2',
+    (text, version) => text + '\nnpm install /path/to/forge-playbooks-' + version + '.tgz\n']
+]
 
 test('Playbooks version stays in lockstep across package, lockfile, manifests, marketplace and README', () => {
   assertLockstep('.')
 })
 
-test('lockstep check fails when one Playbooks version field drifts', t => {
+for (const [name, file, label, edit] of driftCases) {
+  test('lockstep check fails when only ' + name + ' drifts', t => {
+    const root = copyFixture(t)
+    const expected = json(root, pb + 'package.json').version
+    const drifted = nextPatch(expected)
+    writeFileSync(join(root, file), edit(read(root, file), drifted))
+    assert.throws(
+      () => assertLockstep(root),
+      error => error.message.startsWith(label + ' must match package.json version ' + expected + '; update every Playbooks version field together')
+    )
+  })
+}
+
+test('coordinated Playbooks version bump keeps the lockstep check green and still catches drift', t => {
   const root = copyFixture(t)
-  const expected = json(root, 'extensions/forge-playbooks/package.json').version
-  const drifted = nextPatch(expected)
-  const marketplace = json(root, '.claude-plugin/marketplace.json')
-  marketplace.plugins.find(entry => entry.name === 'forge-playbooks').version = drifted
-  writeFileSync(join(root, '.claude-plugin/marketplace.json'), JSON.stringify(marketplace, null, 2) + '\n')
+  const next = nextPatch(json(root, pb + 'package.json').version)
+  writeAllVersions(root, next)
+  assert.equal(json(root, pb + 'package.json').version, next)
+  assertLockstep(root)
+  const drifted = nextPatch(next)
+  writeFileSync(join(root, '.claude-plugin/marketplace.json'), setMarketplaceVersion(read(root, '.claude-plugin/marketplace.json'), drifted))
   assert.throws(
     () => assertLockstep(root),
-    new RegExp('marketplace\\.json must match package\\.json version ' + expected.replaceAll('.', '\\.') +
-      '; update every Playbooks version field together')
+    error => error.message.startsWith('.claude-plugin/marketplace.json must match package.json version ' + next + '; update every Playbooks version field together')
   )
-})
-
-test('coordinated Playbooks version bump keeps the lockstep check green', t => {
-  const root = copyFixture(t)
-  const next = nextPatch(json(root, 'extensions/forge-playbooks/package.json').version)
-  writeAllVersions(root, next)
-  assertLockstep(root)
 })
