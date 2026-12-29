@@ -8,7 +8,18 @@ const active = [
   'extensions/forge-playbooks/README.md', 'extensions/forge-playbooks/SKILL-GENERATION.md',
   'extensions/forge-playbooks/skills/forge-playbooks/SKILL.md'
 ]
-const retired = /\bforge (?:init|doctor|plan|verify|verify-skill|gate-calibration|change|manifest|cloud|gate)\b/
+const retiredCommands = [
+  'help', 'windows-path', 'route', 'ping', 'init', 'build-fast', 'daemon', 'batch',
+  'doctor', 'manifest', 'plugin', 'hook', 'plan', 'change', 'reconcile', 'impact',
+  'worktree', 'retro', 'hotfix', 'ship', 'drift', 'spec-baseline', 'gate-calibration',
+  'overdrive', 'unblock', 'domain', 'adr', 'brief', 'sql', 'cloud', 'verify', 'eval',
+  'diagnose', 'prove-findings', 'fuzz', 'ui-pbt', 'oracle', 'check-comments',
+  'compare', 'measure', 'ablate', 'wfi', 'trail-audit', 'status', 'dashboard',
+  'verify-skill', '--help', '-h', '--version', '-V', '--warmup'
+]
+const retired = new RegExp(
+  String.raw`(?<![\w/$:-])(?:forge|(?:\./)?bin/forge\.mjs)\x60?\s+(?:--json\s+)*\x60?(?:${retiredCommands.join('|')})(?![\w-])`
+)
 
 test('active docs do not present retired v6 CLI commands as current steps', () => {
   for (const file of active) {
@@ -95,4 +106,22 @@ test('this repository keeps project verification skills on host paths', () => {
     assert.equal(read(`${host}/skills/verify-forge/SKILL.md`), read('.agents/skills/verify-forge/SKILL.md'))
     assert.equal(read(`${host}/skills/verify-forge-model/SKILL.md`), read('.agents/skills/verify-forge-model/SKILL.md'))
   }
+})
+
+test('gardening retired-CLI detector catches v6 invocations and allows v7 /forge prompts', () => {
+  for (const bad of [
+    'forge plan',
+    'forge init',
+    'forge status',
+    'forge --json compare',
+    'node bin/forge.mjs verify'
+  ])
+    assert.match(bad, retired, bad)
+  for (const ok of [
+    '/forge plan the migration',
+    '/forge verify the output',
+    'forge-pb plan',
+    'Forge SQL'
+  ])
+    assert.doesNotMatch(ok, retired, ok)
 })
