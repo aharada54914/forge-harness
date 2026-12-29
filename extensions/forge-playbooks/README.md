@@ -23,7 +23,7 @@ node extensions/forge-playbooks/qa/harness.mjs .
 
 ### ブラウザとHTTP API、SQLiteの連携試験
 
-依存パッケージを入れたあと、リポジトリのルートで`qa/live.mjs`にChromeまたはChromiumの実行ファイルのパスを渡して実行します。Linuxでは`which google-chrome`でパスを調べられます。ローカルのHTTPサーバーと一時的なSQLiteファイルを使い、権限別の保存、8件の同時再送、列追加と再起動後の読み戻し、応答消失時の結果照会を検証します。
+依存パッケージを入れたあと、リポジトリのルートで`extensions/forge-playbooks/qa/live.mjs`にChromeまたはChromiumの実行ファイルのパスを渡して実行します。Linuxでは`which google-chrome`でパスを調べられます。ローカルのHTTPサーバーと一時的なSQLiteファイルを使い、権限別の保存、8件の同時再送、列追加と再起動後の読み戻し、応答消失時の結果照会を検証します。
 
 ```sh
 node extensions/forge-playbooks/qa/live.mjs /path/to/chrome
