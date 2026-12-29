@@ -14,10 +14,18 @@ npm --prefix extensions/forge-playbooks run demo
 
 デモは5分野のサンプルと、二つの保存先のうち片方で失敗するケースや、古い版の完了通知が遅れて届くケースなどを合成データで試します。クラウドや実機には接続しません。実際の環境でも成功すると判断するには、対象環境での検証が必要です。
 
-`qa/harness.mjs`は一時的なGitリポジトリを作り、APIにジョブを追加する例で、検証手順の更新と古い版からの変更拒否を実際のCLIで試します。試験後に一時フォルダは削除されます。隔離した環境での全検査や本番配備は行いません。
+`qa/harness.mjs`は一時的なGitリポジトリを作り、APIにジョブを追加する例で、検証手順の更新と古い版からの変更拒否を実際のCLIで試します。v7 に `bin/forge.mjs` はありません。固定した v6 コミット `5a94f7de4f27fbf7c6b6991d0697a34a3909eca2` を別ディレクトリへ置き、そのパスを渡します。試験後に一時フォルダは削除されます。隔離した環境での全検査や本番配備は行いません。
 
 ```sh
-node extensions/forge-playbooks/qa/harness.mjs .
+(
+  set -eu
+  v6=$(mktemp -d)
+  trap 'rm -rf "$v6"' EXIT
+  git clone --filter=blob:none https://github.com/aharada54914/forge-harness.git "$v6"
+  git -C "$v6" checkout --detach 5a94f7de4f27fbf7c6b6991d0697a34a3909eca2
+  npm --prefix "$v6" ci --ignore-scripts
+  node extensions/forge-playbooks/qa/harness.mjs "$v6"
+)
 ```
 
 ### ブラウザとHTTP API、SQLiteの連携試験
