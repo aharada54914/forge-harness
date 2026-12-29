@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 
 const MAX_ATTEMPTS = 6;
+const MAX_PAGES = 50;
 const DAY = 24 * 60 * 60 * 1000;
 const PASSED = ['success', 'skipped', 'neutral'];
 
@@ -17,20 +18,39 @@ function newestPerBranch(runs) {
   return [...newest.values()];
 }
 
+async function allPages(api, buildPath, field) {
+  const items = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const body = await api('GET', buildPath(page));
+    const found = body[field];
+    items.push(...found);
+    if (found.length === 0) break;
+    if (typeof body.total_count === 'number') {
+      if (items.length >= body.total_count) break;
+    } else if (found.length < 100) {
+      break;
+    }
+  }
+  return items;
+}
+
 /** `api(method, path)` calls the REST API of this repository and returns the parsed body of a read. */
 export async function rerunUnassigned(api, now) {
   const since = encodeURIComponent('>=' + new Date(now - DAY).toISOString());
-  const runs = [];
-  for (let page = 1, count = 100; count === 100; page++) {
-    const { workflow_runs: found } = await api('GET', `/actions/workflows/ci.yml/runs?per_page=100&page=${page}&created=${since}`);
-    runs.push(...found);
-    count = found.length;
-  }
+  const runs = await allPages(
+    api,
+    page => `/actions/workflows/ci.yml/runs?per_page=100&page=${page}&created=${since}`,
+    'workflow_runs'
+  );
   const rerun = [];
   for (const run of newestPerBranch(runs)) {
     // A run that a person or a newer push stopped ends as `cancelled`, not as `failure`.
     if (run.status !== 'completed' || run.conclusion !== 'failure' || run.run_attempt >= MAX_ATTEMPTS) continue;
-    const { jobs } = await api('GET', `/actions/runs/${run.id}/jobs?per_page=100`);
+    const jobs = await allPages(
+      api,
+      page => `/actions/runs/${run.id}/jobs?per_page=100&page=${page}`,
+      'jobs'
+    );
     const unfinished = jobs.filter(job => !PASSED.includes(job.conclusion));
     if (!unfinished.length || !unfinished.every(neverStarted)) continue;
     await api('POST', `/actions/runs/${run.id}/rerun-failed-jobs`);
