@@ -151,5 +151,14 @@
     "negative_parity_verified": true,
     "approved_by": "pending-human-review",
     "expires_at": "2027-01-28T00:00:00Z"
+  },
+  {
+    "path": "tests/gardening.test.mjs",
+    "git_blob_sha": "4f425522dc8225df01fd59343e5a11b25b831746",
+    "reason": "Replace \\bforge regex that falsely rejects valid v7 /forge prompts (e.g. /forge plan) with the full pinned v6 src/cli.ts command detector aligned with tests/playbooks-retired-cli.test.mjs and tests/retired-cli-full-scan.test.mjs.",
+    "replacement_ref": "tests/gardening.test.mjs (full v6 CLI detector allowing /forge prompts), tests/playbooks-retired-cli.test.mjs, tests/retired-cli-full-scan.test.mjs",
+    "negative_parity_verified": true,
+    "approved_by": "pending-human-review",
+    "expires_at": "2027-01-30T00:00:00Z"
   }
 ]
