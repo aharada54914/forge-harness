@@ -32,12 +32,28 @@ function writeHost(path,content,previous){
   writeFileSync(path,content,{flag:'wx'})
 }
 
+function preflightDir(root,...parts){
+  let target=realpathSync.native(root)
+  for(const name of parts){
+    target=join(target,name)
+    const stat=lstatSync(target,{throwIfNoEntry:false})
+    if(!stat)return null
+    if(!stat.isDirectory()||realpathSync.native(target)!==target)throw Error('UNSAFE_DIRECTORY')
+  }
+  return target
+}
+
 function preflightHostSkill(root,app,skill,previousSkill=null){
   const next=hostFiles(skill)
   const prior=previousSkill?hostFiles(previousSkill):null
   for(const parts of HOST_SKILL_ROOTS){
-    const folder=join(root,...parts,'verify-'+app)
-    for(const [rel,content] of next) hostWritable(join(folder,rel),content,prior?.get(rel)??null)
+    const folder=preflightDir(root,...parts,'verify-'+app)
+    if(!folder)continue
+    const features=preflightDir(folder,'features')
+    for(const [rel,content] of next){
+      if(rel.startsWith('features/')&&!features)continue
+      hostWritable(join(folder,rel),content,prior?.get(rel)??null)
+    }
   }
 }
 

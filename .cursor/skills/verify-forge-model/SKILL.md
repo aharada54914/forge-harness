@@ -41,7 +41,7 @@ Sync commit: `d28d53a` (update only after re-verifying the model against `extens
 
 Past bug: `d28d53a` moved the host-skill preflight before the version pointer. Before that commit, `publishHostSkill` wrote hosts one by one, so a later conflict left an earlier host already written.
 
-Bounds and assumptions: two host roots, one static file conflict or none, one publish attempt. Parent-directory symlinks, mid-write I/O failures, and concurrent edits are out of scope of this model. TLC does not read the JavaScript. Pair it with `npm --prefix extensions/forge-playbooks test`.
+Bounds and assumptions: two host roots, one static file conflict or none, one publish attempt. preflightHostSkill also checks ancestor directories for symlinks and non-directories before writing; mid-write I/O failures and concurrent edits remain out of scope of this model. TLC does not read the JavaScript. Pair it with `npm --prefix extensions/forge-playbooks test`.
 
 ### Run
 
