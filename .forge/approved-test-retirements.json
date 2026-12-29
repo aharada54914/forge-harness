@@ -160,5 +160,23 @@
     "negative_parity_verified": true,
     "approved_by": "pending-human-review",
     "expires_at": "2027-01-30T00:00:00Z"
+  },
+  {
+    "path": "extensions/forge-playbooks/package.json",
+    "git_blob_sha": "f12ab10529318c514c10e94a5f2be755c169df91",
+    "reason": "Include plugin.json and .cursor-plugin in package.json files so npm pack ships all four host plugin manifests.",
+    "replacement_ref": "extensions/forge-playbooks/package.json (files list) and tests/playbooks-pack-manifests.test.mjs",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2027-01-30T00:00:00Z"
+  },
+  {
+    "path": ".github/workflows/scripts/rerun-unassigned.mjs",
+    "git_blob_sha": "59c99a327079fc14bd8094a2c1200d559da85f1c",
+    "reason": "Paginate /actions/runs/{id}/jobs across all pages and honor total_count so runs with >100 jobs never miss a failed or unassigned job.",
+    "replacement_ref": ".github/workflows/scripts/rerun-unassigned.mjs, .github/workflows/scripts/rerun-unassigned.test.mjs, and tests/rerun-unassigned-pagination.test.mjs",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2027-01-30T00:00:00Z"
   }
 ]
