@@ -54,11 +54,21 @@ test('an unassigned job on page 2 triggers a rerun when page 1 jobs all passed',
   assert.equal(calls.filter(path => path.includes('/jobs?')).length, 2)
 })
 
-test('jobs pagination stops after page 1 when total_count equals the first page length', async () => {
+test('under-reported total_count on a full page still reads page 2 and catches a failed job', async () => {
   const page1 = [...Array.from({length: 99}, () => passed), unassigned]
   const {result, calls} = await runWithPagedJobs([page1, [failed]], 100)
-  assert.deepEqual(result, [42])
-  assert.equal(calls.filter(path => path.includes('/jobs?')).length, 1)
+  assert.deepEqual(result, [])
+  assert.equal(calls.filter(path => path.includes('/jobs?')).length, 2)
+})
+
+test('truncated job pagination (short total_count or page cap) refuses to rerun fail-safe', async () => {
+  const truncated = await runWithPagedJobs([[unassigned], []], 2)
+  assert.deepEqual(truncated.result, [])
+
+  const cappedPages = Array.from({length: 51}, (_, idx) => [idx === 50 ? failed : unassigned])
+  const capped = await runWithPagedJobs(cappedPages, 51)
+  assert.deepEqual(capped.result, [])
+  assert.equal(capped.calls.filter(path => path.includes('/jobs?')).length, 50)
 })
 
 test('jobs pagination follows total_count even when page 1 returns fewer than 100 items', async () => {
@@ -67,4 +77,27 @@ test('jobs pagination follows total_count even when page 1 returns fewer than 10
   const {result, calls} = await runWithPagedJobs([page1, page2], 51)
   assert.deepEqual(result, [])
   assert.equal(calls.filter(path => path.includes('/jobs?')).length, 2)
+})
+
+test('workflow_runs pagination respects GitHub 10-page cap without requesting page 11', async () => {
+  const runPagesRequested = []
+  const result = await rerunUnassigned(async (method, path) => {
+    if (method === 'POST') throw new Error('unexpected POST')
+    const query = new URL(path, 'https://api.example').searchParams
+    const page = Number(query.get('page'))
+    runPagesRequested.push(page)
+    assert.ok(page <= 10, 'must not request page > 10 for workflow_runs')
+    return {
+      total_count: 1500,
+      workflow_runs: Array.from({length: 100}, (_, i) => ({
+        ...run,
+        id: page * 1000 + i,
+        run_number: page * 1000 + i,
+        head_branch: `b-${page}-${i}`,
+        conclusion: 'success'
+      }))
+    }
+  }, NOW)
+  assert.deepEqual(result, [])
+  assert.equal(runPagesRequested.length, 10)
 })

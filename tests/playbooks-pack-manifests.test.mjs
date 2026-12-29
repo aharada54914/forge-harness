@@ -17,9 +17,11 @@ function assertPackedManifests(paths) {
 }
 
 test('npm pack for Forge Playbooks includes all four host plugin manifests and SKILL.md', () => {
-  const out = execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['pack', '--dry-run', '--json'], {
+  const win = process.platform === 'win32'
+  const out = execFileSync(win ? 'npm.cmd' : 'npm', ['pack', '--dry-run', '--json'], {
     cwd: 'extensions/forge-playbooks',
-    encoding: 'utf8'
+    encoding: 'utf8',
+    shell: win
   })
   const [pkg] = JSON.parse(out)
   assertPackedManifests(pkg.files.map(entry => entry.path))
