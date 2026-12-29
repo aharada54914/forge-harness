@@ -8,8 +8,10 @@ than another unit test. Pair the model with a run of the real code.
 
 Find a project skill that runs a model checker, a prover, or another verifier
 against named code. There is no required folder name. Search the host skill
-folders in [hosts](hosts.md). This repository's `formal/Forge.tla` is the v7
-read-only and evidence model; other `formal/*.tla` files are historical.
+folders in [hosts](hosts.md). This repository's active models are `formal/Forge.tla` (v7 read-only and
+evidence) and `formal/PlaybooksPublish.tla` (Playbooks publish pointer, with
+`formal/PlaybooksPublishBroken.tla` as negative replay); other `formal/*.tla`
+files are historical.
 
 ## Create
 

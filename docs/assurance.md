@@ -5,7 +5,7 @@
 - Node.js 24 の `node --test tests/*.test.mjs .github/workflows/scripts/rerun-unassigned.test.mjs` でホスト設定、単一入口、導入用コピー、リンク到達性、専門手順の必須項目、Git 差分検査、ジョブ再実行条件を確認します。手順の欠落や余分なスキルを入れた負例も検出します。Markdown の構造検査でモデルの判断は保証できません。
 - Ubuntu の CI では一時ディレクトリへコピーし、配置と内容を検査します。v7 は Markdown のみなので、macOS と Windows の行列ジョブは置きません。実ホストを各 OS に導入する試験は含みません。
 - Ubuntu の `python3 tests/recipes.py` は Python、JavaScript、Bash、C、SQLite の小さな正常例と失敗例を実行します。対象プロジェクト固有の試験は別途必要です。
-- TLC は [Forge.tla](../formal/Forge.tla) で読取経路の非編集と、変更後に結果不明のまま報告しない条件を探索します。実際のエージェントを拘束する仕組みはありません。他の TLA+ 資料と PROOF_REPORT は旧版の記録です。
+- TLC は [Forge.tla](../formal/Forge.tla)（読取経路の非編集と結果不明のまま報告しない条件）と [PlaybooksPublish.tla](../formal/PlaybooksPublish.tla)（Playbooks の公開前 preflight と版ポインタ、負例 [PlaybooksPublishBroken.tla](../formal/PlaybooksPublishBroken.tla)）を探索します。実際のエージェントを拘束する仕組みはありません。他の TLA+ 資料と PROOF_REPORT は旧版の記録です。
 - Security のワークフロー監査と Playbooks のパッケージ、ブラウザ、旧版ブリッジ試験を継続します。旧テストは履歴として残し、[専用の準備処理](../tests/stage-v6.mjs)で固定した v6 と現行ツリーの一致、および旧フック・CLI の再混入を Ubuntu で検査します。v6 の npm test と変異検査は v7 の配布物を試験しないため、通常の CI からは外します。Playbooks の旧連携試験だけが固定コミット `5a94f7d` を使います。再現用の基点は[移行手順](migration.md)にあります。
 
 - CDK は tests/cdk で依存を固定し、CI で合成した S3 テンプレートとバージョニング欠落の負例を検査します。AWS への反映は行いません。

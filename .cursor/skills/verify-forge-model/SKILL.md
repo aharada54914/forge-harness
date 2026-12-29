@@ -9,7 +9,7 @@ This skill covers two models. A pass covers the named model under its bounds. It
 
 ## Inventory
 
-CI runs TLC on `formal/Forge.tla` only. Other historical modules remain under `formal/` as old records: `FencedEpochProtocol`, `HostHookAdvisory`, `IndexReceiptIdentity`, `InputScopeEquivalence`, `JcsCanonicalBijection`, `OverdriveWorkflow`, `SeatbeltPrivilegeLattice`, `SideEffectObservation`, `WaiverBranchOwnership`, `WindowsLaunchIdentity`. `docs/assurance.md` says those files are old records.
+CI runs TLC on two active models and one negative replay: `formal/Forge.tla` (`ci.yml`) plus `formal/PlaybooksPublish.tla` and `formal/PlaybooksPublishBroken.tla` (`tlc-playbooks-publish.yml`). Other modules under `formal/` remain as historical records: `FencedEpochProtocol`, `HostHookAdvisory`, `IndexReceiptIdentity`, `InputScopeEquivalence`, `JcsCanonicalBijection`, `OverdriveWorkflow`, `SeatbeltPrivilegeLattice`, `SideEffectObservation`, `WaiverBranchOwnership`, `WindowsLaunchIdentity`. `docs/assurance.md` marks those remaining files as historical records.
 
 ## Forge read-only and evidence
 
@@ -19,7 +19,7 @@ Covered files: `formal/Forge.tla`, `formal/Forge.cfg`.
 
 Sync commit: the commit that last changed `formal/Forge.tla`.
 
-Bounds and assumptions: TLC explores the finite state space in `formal/Forge.cfg`. Pair it with `node --test tests/*.test.mjs`.
+Bounds and assumptions: TLC explores the finite state space in `formal/Forge.cfg`. Pair it with `node --test tests/*.test.mjs .github/workflows/scripts/rerun-unassigned.test.mjs`.
 
 ### Run
 
@@ -37,18 +37,18 @@ Harm: a half-published host skill leaves a retry looking published on one host a
 
 Covered files and functions: `extensions/forge-playbooks/src/workspace.mjs` (`preflightHostSkill`, `publishHostSkill`, `generate`), `formal/PlaybooksPublish.tla`, `formal/PlaybooksPublish.cfg`. The broken replay is `formal/PlaybooksPublishBroken.tla`.
 
-Sync commit: the commit that last changed `formal/PlaybooksPublish.tla` or `workspace.mjs`.
+Sync commit: `d28d53a` (update only after re-verifying the model against `extensions/forge-playbooks/src/workspace.mjs`).
 
 Past bug: `d28d53a` moved the host-skill preflight before the version pointer. Before that commit, `publishHostSkill` wrote hosts one by one, so a later conflict left an earlier host already written.
 
-Bounds and assumptions: two host roots, one conflicting host or none, one publish attempt. TLC does not read the JavaScript. Pair it with `npm --prefix extensions/forge-playbooks test`.
+Bounds and assumptions: two host roots, one static file conflict or none, one publish attempt. Parent-directory symlinks, mid-write I/O failures, and concurrent edits are out of scope of this model. TLC does not read the JavaScript. Pair it with `npm --prefix extensions/forge-playbooks test`.
 
 ### Run
 
-From `formal/`, run TLC on module `PlaybooksPublish` with the same pinned jar. `.github/workflows/tlc-playbooks-publish.yml` runs that check. Read results with `/statechart` by name when that skill is installed.
+From `formal/`, run TLC on module `PlaybooksPublish` and negative replay `PlaybooksPublishBroken` with the same pinned jar. `.github/workflows/tlc-playbooks-publish.yml` runs both checks. Read results with `/statechart` by name when that skill is installed.
 
 ### Prove
 
-Run TLC on `PlaybooksPublishBroken`. It must fail `NoHalfPublish`: one host is published, then the conflicting host fails. Then run TLC on `PlaybooksPublish` and confirm both invariants hold.
+Run TLC on `PlaybooksPublishBroken` and confirm exit code `12` with `Invariant NoHalfPublish is violated`: one host is published, then the conflicting host fails. Then run TLC on `PlaybooksPublish` and confirm all three invariants (`NoHalfPublish`, `PointerImpliesAllHosts`, `ConflictPreventsPublish`) hold. On scratch copies of `PlaybooksPublish.tla`, changing `Preflight` to always enter `"publish"` must violate `ConflictPreventsPublish`, and advancing `pointer` before all hosts are published must violate `PointerImpliesAllHosts`.
 
 A skill that was never run is a draft, not a deliverable.

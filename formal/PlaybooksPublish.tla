@@ -38,4 +38,9 @@ Next == Preflight \/ PublishOne \/ AdvancePointer \/ Halt
 \* A conflicting host file must fail before current.json moves and before any host skill appears.
 NoHalfPublish == phase = "failed" => published = {} /\ pointer = "old"
 PointerImpliesAllHosts == pointer = "new" => published = Hosts
+ConflictPreventsPublish ==
+  conflict # "none" =>
+    /\ published = {}
+    /\ pointer = "old"
+    /\ phase \in {"start", "failed"}
 ====
