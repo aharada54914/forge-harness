@@ -53,6 +53,9 @@ write caches or start services, and leave the workspace unchanged.
   failure matches the symptom. If it does not, investigate the mismatch first.
   Add a regression case when needed, fix the root cause of the first wrong decision
   and rerun the identical reproduction. Check adjacent cases and the existing suite.
+  Record where the root cause lives (requirement, design or code) and the evidence
+  for that location. If the cause is upstream in the requirement or design, propose
+  a spec or design fix rather than only patching code.
 - Feature: derive success, boundary and rejection cases from the contract. Exercise
   the current interface, implement the smallest complete path and verify all cases.
 - Failed check or retry: use the failure procedure below even for a prior session.
@@ -87,6 +90,8 @@ similar failures challenge the shared assumption with a different probe. If bloc
 report the failing or unverified result, the exact obstacle and next safe check.
 
 Finish with scope, changed paths, observed before/after, checks and remaining risks.
+In that report, separate verified results, unverified items with the reason, and
+out-of-scope items. A check that was not run is never reported as a pass.
 For a handoff include revision, local changes and next step. Redact sensitive output.
 
 ## Select internal guidance on demand

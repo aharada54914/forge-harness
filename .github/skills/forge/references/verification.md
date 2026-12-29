@@ -21,6 +21,11 @@ Record the command or action, fixture, expected observation, actual observation
 and status for each decisive check. If no driver exists, use a minimal manual
 reproduction and state what remains untested.
 
+Tests the agent writes in the same session as the implementation are supporting
+evidence only. Combine them with an acceptance-derived observation of the real
+UI, CLI or API result, or with the independent review. If a test was rewritten
+to match the implementation, say so in the report.
+
 If a project verification skill exists, follow it. Create one with
 [verification skill](verification-skill.md) when the same surface will be
 driven again.
@@ -29,6 +34,10 @@ driven again.
 
 Before execution, map each acceptance condition to a user journey, observable
 result and failure case. Prioritize critical and frequent journeys.
+
+Before editing, list affected consumers, callers and adjacent features, choose
+the regression scope (minimal, targeted or full) and state what will not be
+checked.
 
 ### Layer selection
 
@@ -71,3 +80,8 @@ check proposal so a rejected proposal can be dropped with `git revert`.
 Run the old and proposed checks on the same reference cases. Classify each
 diff as an intended fix, a regression or a paraphrase, and record cost. Ask
 before making a warning mandatory. A human decides adoption.
+
+Record each recurring past defect in one consistent shape: symptom, trigger
+condition, root-cause location, fix, and recurrence prevention (rule or test).
+Keep the record in the report or an existing project note. Do not maintain an
+auto-updated ledger.
