@@ -23,8 +23,10 @@ reproduction and state what remains untested.
 
 Tests the agent writes in the same session as the implementation are supporting
 evidence only. Combine them with an acceptance-derived observation of the real
-UI, CLI or API result, or with the independent review. If a test was rewritten
-to match the implementation, say so in the report.
+UI, CLI or API result, or with an independent review against the acceptance
+criteria. Review does not replace required interface checks. Never change
+expectations to fit output. If a test was rewritten to match the implementation,
+say so in the report.
 
 If a project verification skill exists, follow it. Create one with
 [verification skill](verification-skill.md) when the same surface will be
@@ -37,7 +39,8 @@ result and failure case. Prioritize critical and frequent journeys.
 
 Before editing, list affected consumers, callers and adjacent features, choose
 the regression scope (minimal, targeted or full) and state what will not be
-checked.
+checked. Minimal covers the changed behavior, targeted adds the listed items,
+and full runs the whole project suite.
 
 ### Layer selection
 
