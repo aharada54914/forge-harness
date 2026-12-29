@@ -20,3 +20,4 @@ Preconditions: Playbooks dependencies installed with `npm ci --ignore-scripts`.
 
 - A generated draft is unverified until this journey has been driven once.
 - Do not weaken the journey to make it pass.
+- This journey checks Playbooks tests. It does not replace `install.host`.

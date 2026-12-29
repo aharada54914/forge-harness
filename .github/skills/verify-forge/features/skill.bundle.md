@@ -20,3 +20,4 @@ Preconditions: Node 24 and a clean checkout of this repository.
 
 - A generated draft is unverified until this journey has been driven once.
 - Do not weaken the journey to make it pass.
+- This journey checks maintainer tests. It does not replace `install.host`.
