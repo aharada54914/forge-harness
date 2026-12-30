@@ -19,7 +19,7 @@ Never access secrets, infer approval or report an unobserved result.
 | Shipped and host `SKILL.md` files have valid YAML frontmatter | `tests/host-skill-frontmatter.test.mjs` |
 | Playbooks writes `verify-<app>` into host skill folders | Playbooks `test/pstack-skill-paths.test.mjs` |
 | Generated skills stay non-deliverable until an end-to-end run | Playbooks `test/pstack-skill-paths.test.mjs` |
-| Playbooks version, description, and npm pack manifests stay complete and in lockstep | `tests/playbooks-version-lockstep.test.mjs`, `tests/playbooks-description-lockstep.test.mjs`, `tests/playbooks-pack-manifests.test.mjs` |
+| Playbooks version, description, and npm pack manifests stay complete and in lockstep | `tests/playbooks-version-lockstep.test.mjs`, `tests/playbooks-description-lockstep.test.mjs`, `tests/playbooks-pack-manifests.test.mjs`, `tests/playbooks-pack-scope.test.mjs` |
 | Playbooks plugin `SKILL.md` matches every host copy after link rewrite | `tests/playbooks-skill-host-lockstep.test.mjs` |
 | Playbooks README install, pinned v6 harness, and live smoke paths stay runnable | `tests/playbooks-readme-install.test.mjs`, `tests/playbooks-harness-v6.test.mjs`, `tests/playbooks-live-path.test.mjs` |
 | This repository keeps `verify-forge` and its feature map identical on host paths | `tests/gardening.test.mjs`, `tests/verify-forge-features-lockstep.test.mjs` |
