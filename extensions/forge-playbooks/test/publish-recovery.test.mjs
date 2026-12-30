@@ -141,3 +141,32 @@ test('a symlink pretending to be a plain verification skill is ignored',t=>{
   fs.symlinkSync(join(root,'elsewhere'),join(dirname(hosts[0]),'verify'),'dir')
   assert.deepEqual(discoverVerificationSkills(root),[])
 })
+
+test('draft detects a host conflict before creating the version store',t=>{
+  const {root,hosts,run}=fixture(t,false)
+  fs.mkdirSync(hosts[0],{recursive:true})
+  fs.writeFileSync(join(hosts[0],'SKILL.md'),'user edits')
+  assert.throws(run,/HOST_SKILL_EXISTS/)
+  assert.equal(fs.existsSync(join(root,'.forge-pb')),false)
+})
+
+for(const refresh of [false,true]){
+  test((refresh?'refresh':'draft')+' distinguishes pointer cleanup from an incomplete publish',t=>{
+    const {pointer,run}=fixture(t,refresh)
+    const remove=fs.rmSync
+    fs.rmSync=(path,options)=>{
+      if(dirname(path)===dirname(pointer)&&basename(path).startsWith('.publish-'))throw Error('EIO')
+      return remove(path,options)
+    }
+    syncBuiltinESMExports()
+    try{
+      const result=run()
+      assert.equal(result.written,true)
+      assert.equal(JSON.parse(read(pointer)).version,result.version)
+      assert.equal(result.cleanupRequired.reason,'EIO')
+      assert.equal(dirname(result.cleanupRequired.stage),dirname(pointer))
+      remove(result.cleanupRequired.stage,{recursive:true})
+      assert.equal(fs.statSync(pointer).nlink,1)
+    }finally{fs.rmSync=remove;syncBuiltinESMExports()}
+  })
+}

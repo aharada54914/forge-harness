@@ -26,6 +26,7 @@ function publishFile(path,content,check){
   const parent=dirname(path)
   const stage=mkdtempSync(join(parent,'.publish-'))
   const tmp=join(stage,basename(path))
+  let committed=false
   try{
     const mode=lstatSync(path,{throwIfNoEntry:false})?.mode
     writeFileSync(tmp,content,{flag:'wx',mode})
@@ -35,7 +36,21 @@ function publishFile(path,content,check){
     if(action==='replace')renameSync(tmp,path)
     // An exclusive link also protects a new file created since preflight.
     if(action==='missing')linkSync(tmp,path)
-  }finally{rmSync(stage,{recursive:true,force:true})}
+    committed=action==='replace'||action==='missing'
+  }finally{
+    try{rmSync(stage,{recursive:true,force:true})}
+    catch(error){
+      if(!committed)throw error
+      throw new PublishedFileCleanup(stage,error)
+    }
+  }
+}
+
+class PublishedFileCleanup extends Error {
+  constructor(stage,error){
+    super('STAGE_CLEANUP_REQUIRED '+stage,{cause:error})
+    this.stage=stage
+  }
 }
 
 class IncompletePublication extends Error {
@@ -174,6 +189,7 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
   const version=digest({generated,skill,project})
   const out={...result,project,version,status:result.conflicts.length?'BLOCKED':'DRAFT',written:false,deliverable:false}
   if(result.conflicts.length||!write)return out
+  preflightHostSkill(root,app,skill,priorPublished)
   const location=dir(root,'.forge-pb','skills',app)
   const lock=join(location,'write.lock')
   writeFileSync(lock,randomUUID(),{flag:'wx'})
@@ -208,7 +224,8 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
         })
       }catch(error){
         if(error instanceof IncompletePublication)throw error
-        throw new IncompletePublication(pointer,error)
+        if(!(error instanceof PublishedFileCleanup))throw new IncompletePublication(pointer,error)
+        out.cleanupRequired={stage:error.stage,reason:error.cause.code||error.cause.message}
       }
       out.written=true
     }else verifyHosts(root,app,skill)
