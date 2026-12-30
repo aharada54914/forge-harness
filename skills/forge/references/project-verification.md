@@ -58,6 +58,10 @@ even when faster. A different instrument requires remeasurement for comparisons.
 Respect the project's integration rules. Select real operating systems from
 the support contract and impact. Shared code with uncertain impact requires
 all supported targets. Verify the same integration candidate on each, not the
-job label. On a base change regenerate and retest. Before authorized integration
+job label. On a base change regenerate and retest.
+For changes across repositories, verify the applied dependency revisions
+against the tested set before proceeding. After an ambiguous response,
+check the actual target before retrying. Hold dependent steps on mismatch
+or missing evidence. Before authorized integration
 confirm human permission. Compare the resulting tree with the tested tree
 before distribution and recheck artifacts that embed revision metadata.
