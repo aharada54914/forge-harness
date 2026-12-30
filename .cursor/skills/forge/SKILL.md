@@ -24,14 +24,20 @@ Stop before unauthorized writes, destructive actions, external transfers, deploy
 push or merge. Ask only for the missing authority or decision. Never grant yourself access.
 
 Discover an existing verification skill by location and content: a project-local
-skill named `verify-*` whose body has Launch and Drive sections and a `features/`
+skill named `verify` or `verify-*` whose body has Launch and Drive sections and a `features/`
 map, usually under `.cursor/skills/`, `.claude/skills/`, `.agents/skills/` or
 `.github/skills/`. Treat `.forge-pb/skills/<app>/` as a Playbooks version store,
-not as the skill hosts auto-discover. Several candidates: ask which one. None:
+not as the skill hosts auto-discover. Count byte-identical copies of the entire skill once.
+For distinct candidates ask which one. None:
 offer to create one with [verification skill](references/verification-skill.md).
 Find a personal mode skill as `*-mode` under those same host skill folders.
 Find a formal verification skill by behavior: it runs a model checker, prover
 or other verifier against named code.
+
+For shared work, project decisions or verification, consult the
+[project verification agreement](references/project-verification.md).
+In an SDD-managed task, respect its approved scope and hand evidence back
+without independently changing the specification or declaring Done.
 
 ## Choose by intent
 
