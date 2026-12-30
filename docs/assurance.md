@@ -33,3 +33,7 @@ Anti-tamper（`.github/workflows/scripts/check-diff.mjs` / `guard.mjs`）は基�
 - **作業セッションでの最小再現確認**: 読取調査前後でのハッシュ一致、`double(3)` が期待値 6 に対し 7 を返して終了値 1 → 修正後に終了値 0（負数含む）、および `double(0)` に 1 を期待する意図的な失敗例（実測 0、終了値 1）を確認しました。
 - **OpenTofu 1.9.1 / Bicep 0.34.44 / actionlint 1.7.7**: 外部プロバイダーなしの `validate` / `plan`、Bicep の `build --no-restore`（整数出力への文字列代入を `BCP033` で拒否）、actionlint の正常受理・`runs-onn` 拒否を確認済みです。Ubuntu CI でも `python3 tests/iac.py <Bicep実行ファイル> <OpenTofu実行ファイル>` を毎回実行します。
 - **未検証**: Helm の取得確認（環境都合により HTTP 403）、他の言語や IaC の全専門手順、実クラウドのプレビュー・反映は未検証です。
+
+## 変更の採否
+
+配布前の判断には[スキル変更の評価](skill-evaluation.md)を使います。

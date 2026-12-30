@@ -29,8 +29,9 @@ completion with the originating workflow. Do not automatically invoke a peer.
   action, expected and observed effects, and evidence location. Use `passed`
   only for matching execution evidence. Record a violation as `failed` and
   missing, skipped or inconclusive checks as `not-run` with the reason.
-  A required missing result holds the affected decision. Optional missing
-  results narrow the claim. A real violation counts even in an optional test.
+  A required missing result holds the affected decision. If an optional check cannot
+  run, record the gap, exclude it from the claim and explicitly continue
+  the work without requiring a rerun. A real violation counts even in an optional test.
 - For models and proofs check that mapped targets exist at the tested version.
   Record bounds, assumptions and tool version. After creation or material
   changes, run a baseline, detect a deliberate violation for the expected
