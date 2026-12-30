@@ -1,5 +1,5 @@
-import {unlinkSync,readFileSync,lstatSync,realpathSync,renameSync,writeFileSync,mkdirSync,mkdtempSync,readdirSync} from 'node:fs'
-import {resolve,join,relative,sep,isAbsolute} from 'node:path'
+import {linkSync,rmSync,unlinkSync,readFileSync,lstatSync,realpathSync,renameSync,writeFileSync,mkdirSync,mkdtempSync,readdirSync} from 'node:fs'
+import {basename,dirname,resolve,join,relative,sep,isAbsolute} from 'node:path'
 import {randomUUID,createHash} from 'node:crypto'
 import {draft,maintain,validate,renderSkill,renderFeature,renderFeatureIndex,json} from './index.mjs'
 
@@ -11,25 +11,37 @@ function hostFiles(skill){
   return files
 }
 
-function hostWritable(path,content,previous){
+function hostState(path,content,previous){
   const current=lstatSync(path,{throwIfNoEntry:false})
-  if(!current)return
-  if(!current.isFile())throw Error('HOST_SKILL_EXISTS')
-  const body=readFileSync(path,'utf8')
-  if(body===content)return
-  if(typeof previous==='string'&&body===previous)return
+  if(!current)return 'missing'
+  if(current.isFile()&&current.nlink===1){
+    const body=readFileSync(path,'utf8')
+    if(body===content)return 'ready'
+    if(body===previous)return 'replace'
+  }
   throw Error('HOST_SKILL_EXISTS')
 }
 
-function writeHost(path,content,previous){
-  hostWritable(path,content,previous)
-  const current=lstatSync(path,{throwIfNoEntry:false})
-  if(current){
-    if(readFileSync(path,'utf8')===content)return
-    writeFileSync(path,content)
-    return
+function publishFile(path,content,check){
+  const parent=dirname(path)
+  const stage=mkdtempSync(join(parent,'.publish-'))
+  const tmp=join(stage,basename(path))
+  try{
+    const mode=lstatSync(path,{throwIfNoEntry:false})?.mode
+    writeFileSync(tmp,content,{flag:'wx',mode})
+    if(realpathSync.native(tmp)!==tmp)throw Error('UNSAFE_DIRECTORY')
+    if(readFileSync(tmp,'utf8')!==content)throw Error('STAGED_CONTENT_MISMATCH')
+    const action=check()
+    if(action==='replace')renameSync(tmp,path)
+    // An exclusive link also protects a new file created since preflight.
+    if(action==='missing')linkSync(tmp,path)
+  }finally{rmSync(stage,{recursive:true,force:true})}
+}
+
+class IncompletePublication extends Error {
+  constructor(target,error){
+    super('PUBLISH_INCOMPLETE '+target+' '+(error.code||error.message),{cause:error})
   }
-  writeFileSync(path,content,{flag:'wx'})
 }
 
 function preflightDir(root,...parts){
@@ -52,7 +64,7 @@ function preflightHostSkill(root,app,skill,previousSkill=null){
     const features=preflightDir(folder,'features')
     for(const [rel,content] of next){
       if(rel.startsWith('features/')&&!features)continue
-      hostWritable(join(folder,rel),content,prior?.get(rel)??null)
+      hostState(join(folder,rel),content,prior?.get(rel)??null)
     }
   }
 }
@@ -63,24 +75,45 @@ export function publishHostSkill(root,app,skill,previousSkill=null){
   const next=hostFiles(skill)
   const prior=previousSkill?hostFiles(previousSkill):null
   for(const parts of HOST_SKILL_ROOTS){
-    const folder=dir(root,...parts,'verify-'+app)
-    dir(folder,'features')
-    for(const [rel,content] of next) writeHost(join(folder,rel),content,prior?.get(rel)??null)
-    published.push(parts.join('/')+'/verify-'+app)
+    const target=parts.join('/')+'/verify-'+app
+    try{
+      const folder=dir(root,...parts,'verify-'+app)
+      dir(folder,'features')
+      for(const [rel,content] of next){
+        const path=join(folder,rel)
+        const check=()=>hostState(path,content,prior?.get(rel))
+        if(check()!=='ready')publishFile(path,content,check)
+      }
+    }catch(error){throw new IncompletePublication(target,error)}
+    published.push(target)
   }
   return published
+}
+
+function verifyHosts(root,app,skill){
+  const next=hostFiles(skill)
+  for(const parts of HOST_SKILL_ROOTS){
+    try{
+      const folder=preflightDir(root,...parts,'verify-'+app)
+      if(!folder||!preflightDir(folder,'features'))throw Error('MISSING_DIRECTORY')
+      for(const [rel,content] of next){
+        if(hostState(join(folder,rel),content)!=='ready')throw Error('MISSING_HOST_FILE')
+      }
+    }catch(error){throw new IncompletePublication(parts.join('/')+'/verify-'+app,error)}
+  }
 }
 
 export function discoverVerificationSkills(root){
   const found=[]
   for(const parts of HOST_SKILL_ROOTS){
-    const base=join(root,...parts)
-    if(!lstatSync(base,{throwIfNoEntry:false}))continue
+    const base=preflightDir(root,...parts)
+    if(!base)continue
     for(const name of readdirSync(base)){
-      if(!/^verify-[a-z][a-z0-9-]{0,62}$/.test(name))continue
+      if(!/^verify(?:-[a-z][a-z0-9-]{0,62})?$/.test(name))continue
+      if(!lstatSync(join(base,name)).isDirectory())continue
       const skill=join(base,name,'SKILL.md')
       const features=join(base,name,'features')
-      if(!lstatSync(skill,{throwIfNoEntry:false})||!lstatSync(features,{throwIfNoEntry:false}))continue
+      if(!lstatSync(skill,{throwIfNoEntry:false})?.isFile()||!lstatSync(features,{throwIfNoEntry:false})?.isDirectory())continue
       const body=readFileSync(skill,'utf8')
       if(body.includes('## Launch')&&body.includes('## Drive'))found.push(parts.join('/')+'/'+name)
     }
@@ -145,8 +178,11 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
   const lock=join(location,'write.lock')
   writeFileSync(lock,randomUUID(),{flag:'wx'})
   try{
-    if(!refresh&&lstatSync(join(root,pointer),{throwIfNoEntry:false}))throw Error('EXISTS_USE_REFRESH')
-    if(refresh&&(digest(local(root,pointer))!==digest(prior)||digest(local(root,join(folder,prior.version,'skill.json')))!==priorSkill))throw Error('STALE')
+    function checkBase(){
+      if(!refresh&&lstatSync(join(root,pointer),{throwIfNoEntry:false}))throw Error('EXISTS_USE_REFRESH')
+      if(refresh&&(digest(local(root,pointer))!==digest(prior)||digest(local(root,join(folder,prior.version,'skill.json')))!==priorSkill))throw Error('STALE')
+    }
+    checkBase()
     preflightHostSkill(root,app,skill,priorPublished)
     const files={'project.json':json(project),'generated.json':json(generated),'skill.json':json(skill),'SKILL.md':renderSkill(skill)}
     const target=join(location,version)
@@ -164,10 +200,18 @@ export function generate(root,app,{refresh=false,write=false,paths=[]}={}){
     out.published=publishHostSkill(root,app,skill,priorPublished)
     const next={version,base:digest(generated),project:digest(project),skill:digest(skill)}
     if(digest(next)!==digest(prior)){
-      const tmp=join(location,'current-'+randomUUID())
-      writeFileSync(tmp,json(next),{flag:'wx'})
-      renameSync(tmp,join(root,pointer));out.written=true
-    }
+      try{
+        publishFile(join(location,'current.json'),json(next),()=>{
+          verifyHosts(root,app,skill)
+          checkBase()
+          return refresh?'replace':'missing'
+        })
+      }catch(error){
+        if(error instanceof IncompletePublication)throw error
+        throw new IncompletePublication(pointer,error)
+      }
+      out.written=true
+    }else verifyHosts(root,app,skill)
     out.folder=join(folder,version)
     out.deliverable=false
     return out

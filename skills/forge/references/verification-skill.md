@@ -6,11 +6,12 @@ empirical skill. Formal models use [formal verification](formal-verification.md)
 
 ## Locate
 
-Find `verify-*` skills under `.cursor/skills/`, `.claude/skills/`, `.agents/skills/`
+Find `verify` or `verify-*` skills under `.cursor/skills/`, `.claude/skills/`, `.agents/skills/`
 and `.github/skills/`. Keep a candidate when `SKILL.md` has Launch and Drive
 sections and a `features/` directory. If Playbooks wrote `.forge-pb/skills/<app>/`,
 treat that as a version store only. Publish the host skill; hosts do not
-auto-discover `.forge-pb/`.
+auto-discover `.forge-pb/`. Apply the [shared discovery rules](project-verification.md)
+before offering creation. Only create or launch when authorized.
 
 ## Create
 

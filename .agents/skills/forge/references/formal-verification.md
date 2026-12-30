@@ -10,7 +10,8 @@ Find a project skill that runs a model checker, a prover, or another verifier
 against named code. There is no required folder name. Search the host skill
 folders in [hosts](hosts.md). This repository's active models are `formal/Forge.tla` (v7 read-only and
 evidence) and `formal/PlaybooksPublish.tla` (Playbooks publish pointer, with
-`formal/PlaybooksPublishBroken.tla` as negative replay); other `formal/*.tla`
+`formal/PlaybooksPublishBroken.tla` as negative replay), and
+`formal/PlaybooksRecovery.tla` (interruption and retry); other `formal/*.tla`
 files are historical.
 
 ## Create
@@ -21,8 +22,9 @@ project-local skill under the host skill folder from [hosts](hosts.md), with
 frontmatter, the property in one sentence, the run command, covered files and
 functions, the sync commit, bounds and assumptions. Prove the skill on a scratch
 change that breaks the property, then revert. A skill that was never run is a
-draft, not a deliverable. If the check is TLA+, tell the next agent to read
-results with `/statechart` by name and copy none of its commands.
+draft, not a deliverable. Use the [evidence rules](project-verification.md).
+For TLA+ hand off the original results. Mention `/statechart` as an optional
+viewer if available and copy none of its commands.
 
 ## Maintain
 
