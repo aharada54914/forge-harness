@@ -1,5 +1,7 @@
 # Forge Harness — 構想書・技術仕様書・基本設計書パッケージ (v6.0 — Overdrive Autonomous Verification Factory)
 
+> **アーカイブ注記（v6.0 履歴資料）**: 本ディレクトリ配下の構想書・基本設計書・詳細仕様書は旧版 **v6.0**（固定コミット `5a94f7de4f27fbf7c6b6991d0697a34a3909eca2`）の記録です。現行の **v7.0.0** については [リポジトリ README](../../../README.md)・[ドキュメント一覧](../../README.md)・[v6 からの移行手順](../../migration.md) を参照してください。
+
 > **可逆な作業は人間を待たずに自走し、実行で証明された証拠だけを信じ、不可逆な一方通行ドアでのみ止まる。**
 > `cursor/plugins/pstack`（Lauren Tan — ランタイム翻訳）・`michael-denyer/pstack-claude`（`tools/forks.json` 宣言フォークによるコンパイル時翻訳）・Finatext「ハーネスは自作せよ」ほか 5 参照源（[00-concept.md](./00-concept.md) §2.0）の実践を批判的に統合し、決定論カーネル（5 スキル・状態レジャー・JSON Schema 10 本）の内側へ符号化した開発ハーネス。4 ホスト（Claude Code / OpenAI Codex / GitHub Copilot / Google Antigravity `agy`）× 3 OS（macOS / Linux / **Windows PowerShell 5.1 & 7 両対応**）対応。
 > **構想書（1 本）・基本設計書（3 本）・詳細技術仕様書（11 本）・JSON Schema Draft 2020-12 定義（10 本）・本 README ＝全 26 ファイル** の実装直結パッケージ。

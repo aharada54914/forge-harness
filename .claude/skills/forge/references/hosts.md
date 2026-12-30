@@ -6,7 +6,7 @@ Forge ships Markdown. Hosts differ by folder name, not by a runtime.
 | --- | --- | --- | --- | --- |
 | Project skills | `.cursor/skills/` | `.claude/skills/` | `.agents/skills/` | `.github/skills/` or `.agents/skills/` |
 | User skills | `~/.cursor/skills/` | `~/.claude/skills/` | `~/.agents/skills/` | host skill folder |
-| Plugin manifest | `.cursor-plugin/plugin.json` | `.claude-plugin/plugin.json` | `plugin.json` / `.codex-plugin/plugin.json` | Agent Plugins `plugin.json` |
+| Plugin manifest | `.cursor-plugin/plugin.json` | `.claude-plugin/plugin.json` | `plugin.json` / `.codex-plugin/plugin.json` / `.antigravity-plugin/plugin.json` | Agent Plugins `plugin.json` |
 | Always-on rules | `.cursor/rules/*.mdc` | `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` (or `AGENTS.md` when none exists); `.claude/rules/*.md` | `AGENTS.md` | `AGENTS.md`, `.github/copilot-instructions.md` |
 
 Install `skills/forge` with its `references/` into one project skill folder.
