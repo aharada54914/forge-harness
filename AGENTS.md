@@ -26,5 +26,8 @@ Never access secrets, infer approval or report an unobserved result.
 | This repository keeps `forge-playbooks` on host skill paths | `tests/gardening.test.mjs` |
 | Playbooks generation notes publish host skills | `tests/gardening.test.mjs` |
 | Active docs, Playbooks docs, and host skills do not present retired v6 CLI commands | `tests/gardening.test.mjs`, `tests/playbooks-retired-cli.test.mjs`, `tests/retired-cli-full-scan.test.mjs` |
+| Verification, ISO 26262, and language test-design reference sections stay structurally complete | `tests/test-design-structure.test.mjs`, `tests/test-design-major-langs.test.mjs`, `tests/test-design-other-langs.test.mjs`, `forge-iso26262-structure.test.mjs` (in `tests/`) |
+| Playbooks host-skill publication preflights ancestor symlinks before advancing the pointer | Playbooks `test/publish-symlink-preflight.test.mjs` |
+| Anti-tamper diff guard protects tests, workflows, formal models, and append-only retirements | `tests/guard.test.mjs` |
 | CI workflows share one Node pin and action SHAs, paginate reruns, and run `docs/assurance.md` checks | `tests/ci-node-lockstep.test.mjs`, `tests/ci-action-pin-lockstep.test.mjs`, `tests/ci-assurance-commands.test.mjs`, `tests/ci-tlc-playbooks-assurance.test.mjs`, `tests/rerun-unassigned-pagination.test.mjs` |
 | Shipped skill files stay Markdown | `tests/os-independence.test.mjs` |

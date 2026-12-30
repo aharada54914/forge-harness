@@ -1,13 +1,15 @@
 # Forge Harness v6.0 リファレンス
 
+> **アーカイブ注記（v6.0 履歴資料）**: 本書は旧版 v6.0（固定コミット `5a94f7de4f27fbf7c6b6991d0697a34a3909eca2`）の CLI リファレンスです。現行の v7.0.0 には旧 `bin/forge.mjs` CLI は存在しません。現行版は [リポジトリ README](../../README.md)・[v6 からの移行手順](../migration.md) を参照してください。
+
 このページは、Forge Harness v6.0 の終了コード、全 CLI コマンド・フラグ、同梱スキルと 10 の役割、12 個の JSON Schema、およびテスト・形式検証の実行手順をまとめた索引です。対象プロジェクトのルートディレクトリで `forge <command>` を実行してください。リポジトリのチェックアウトから直接実行する場合は、`forge` を `node /path/to/forge-harness/bin/forge.mjs` に読み替えます。表中の `ID` は `CHG-001` 形式の変更 ID、`SHA` は Git コミット、`FILE` は利用者が用意する入力ファイルです。
 
-[導入と実行例](../README.md) · [アーキテクチャ](architecture.md) · [CLI 本体](../src/cli.ts) · [ライフサイクル引数処理](../src/commands/lifecycle.ts)
+[現行 v7 README](../../README.md) · [v6 アーカイブ目次](README.md) · [アーキテクチャ](architecture.md) · [仕様の目次](spec/README.md)
 
 <a id="adaptive"></a>
 ## Forge Playbooks と検証計画の改訂
 
-[導入と使い方](../extensions/forge-playbooks/README.md) · [入力例と処理の順序](../extensions/forge-playbooks/qa/harness.mjs)
+[導入と使い方](../../extensions/forge-playbooks/README.md) · [入力例と処理の順序](../../extensions/forge-playbooks/qa/harness.mjs)
 
 次の各コマンドは対象プロジェクトのルートで実行します。`CHG-001`は`forge plan`が返した変更IDに、目標は登録した文面に置き換えてください。入力用のJSONはそれぞれの実行前に用意します。`forge-pb`はプロジェクトに導入したものを`npm exec`で呼び出します。
 

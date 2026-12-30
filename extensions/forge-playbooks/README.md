@@ -40,7 +40,7 @@ node extensions/forge-playbooks/qa/live.mjs /path/to/chrome
 
 ## 別のプロジェクトへの導入
 
-プラグインのフォルダで`npm pack`を実行してtgzアーカイブを作り、利用先のNode.jsプロジェクトにローカルファイルとして開発用に追加します。以下の例のパスは作成したtgzファイルの場所へ書き換えてください。npmレジストリへ公開する必要はなく、`/forge`と`forge-pb`は別の入口として扱います。`forge-pb`は`npm exec -- forge-pb`でも実行できます。
+[GitHub Release v7.0.0](https://github.com/aharada54914/forge-harness/releases/tag/v7.0.0) から配布済みの tgz アーカイブ（`SHA256SUMS.txt` で検証可能）を取得するか、プラグインのフォルダ（`extensions/forge-playbooks`）で `npm pack` を実行して tgz アーカイブを作成し、利用先の Node.js プロジェクトにローカルファイルとして開発用に追加します。配布パッケージ（45ファイル）にはランタイム・CLI・スキーマ・プレイブック・プロファイル・サンプル・スキル・4種マニフェスト（`plugin.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`）・`LICENSE`・`README.md` のみを同梱し、開発用の `qa/` や `test/` は含めません。以下の例のパスは取得または作成した tgz ファイルの場所へ書き換えてください。npmレジストリへ公開する必要はなく、`/forge` と `forge-pb` は別の入口として扱います。`forge-pb` は `npm exec -- forge-pb` でも実行できます。
 
 ```sh
 npm pack
@@ -53,11 +53,11 @@ npm install --save-dev --ignore-scripts /path/to/forge-playbooks-0.1.1.tgz
 npm exec -- forge-pb inspect
 ```
 
-## Codex / Claude Code
+## ホスト別プラグイン登録（Codex / Claude Code / Cursor）
 
 [Forge Harness](../../README.md) · [Codex](../../.agents/plugins/marketplace.json) · [Claude Code](../../.claude-plugin/marketplace.json)
 
-ホストのCLIにプラグインを登録します。`/path/to/forge-harness`はリポジトリの絶対パスに置き換えます。
+各ホスト向けのマニフェスト（`plugin.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`）を同梱しています。Codex / Claude Code の CLI にはリポジトリの絶対パス（`/path/to/forge-harness`）を指定して登録できます。
 
 ### Codex（Bash）
 
@@ -110,7 +110,7 @@ node bin/forge-pb.mjs components file-upload
 
 ## [案件別スキルの生成と保守](SKILL-GENERATION.md)
 
-`forge-pb skill draft --app orders`で下書きを確認し、保存する場合だけ`--write`を付けます。検出したファイル名やテスト名を手掛かりに作成した候補なので、実際の業務要件と照らし合わせてください。`--write` の結果は `DRAFT` かつ `deliverable: false` です。ホストのスキルフォルダへ pstack と同じ `verify-orders/`（Launch / Doctor / Drive / Evidence / Cleanup / Helpers と `features/`）を書きます。`.forge-pb/skills/orders/` は版管理用です。前回生成した内容のままのホストスキルは refresh で更新し、手で変えた `SKILL.md` は上書きしません。
+`forge-pb skill draft --app orders`で下書きを確認し、保存する場合だけ`--write`を付けます。検出したファイル名やテスト名を手掛かりに作成した候補なので、実際の業務要件と照らし合わせてください。`--write` の結果は `DRAFT` かつ `deliverable: false` です。ホストのスキルフォルダへ pstack と同じ `verify-orders/`（Launch / Doctor / Drive / Evidence / Cleanup / Helpers と `features/`）を書きます。`.forge-pb/skills/orders/` は版管理用です。`--write` は 4 ホストのスキル出力先および上位ディレクトリのシンボリックリンク・競合を事前に検査（preflight）し、いずれかで問題がある場合は `.forge-pb/skills/<app>/current.json` を更新せずに中止します。前回生成した内容のままのホストスキルは refresh で更新し、手で変えた `SKILL.md` は上書きしません。
 
 ```sh
 npm exec -- forge-pb skill draft --app orders
