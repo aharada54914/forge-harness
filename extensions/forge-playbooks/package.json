@@ -29,8 +29,7 @@
     ".claude-plugin",
     ".codex-plugin",
     ".cursor-plugin",
-    "ARENA.md",
-    "qa"
+    "ARENA.md"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
