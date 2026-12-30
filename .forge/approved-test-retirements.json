@@ -178,5 +178,14 @@
     "negative_parity_verified": true,
     "approved_by": "aharada54914",
     "expires_at": "2027-01-30T00:00:00Z"
+  },
+  {
+    "path": "extensions/forge-playbooks/package.json",
+    "git_blob_sha": "5b234f79c457c524e3bece363abe7ca46cbd8e15",
+    "reason": "Exclude development QA harness scripts (qa/) from npm pack files so the released tarball ships only files required to use Forge Playbooks.",
+    "replacement_ref": "extensions/forge-playbooks/package.json (files list without qa/) and tests/playbooks-pack-scope.test.mjs",
+    "negative_parity_verified": true,
+    "approved_by": "aharada54914",
+    "expires_at": "2027-01-30T00:00:00Z"
   }
 ]
