@@ -71,6 +71,21 @@ write caches or start services, and leave the workspace unchanged.
 For domain rules, SQL or infrastructure, consult [specialist notes](references/domains.md)
 only for the affected section.
 
+## Optional decision advice
+
+Only when an unresolved decision affects the work and the host already lists
+the relevant Decision Forge skill, briefly offer **one** by its displayed name
+and say what it would help decide:
+
+- `design-principles` for competing priorities with no agreed precedence.
+- `project-goals` for undefined success measures or acceptance thresholds.
+- `empirical-research` for a disputed claim needing evidence or a fair comparison.
+
+Skip this for routine fixes, settled questions, opt-outs, or missing or unknown
+availability. Never probe, install, load or invoke a skill to make this offer.
+Leave invocation to the user. Continue the normal workflow without waiting for
+a reply. Advice cannot change requirements, grant approval or replace verification.
+
 ## Verify changes
 
 Discover commands from project docs, CI and tests. Use [verification recipes](references/verification.md)
