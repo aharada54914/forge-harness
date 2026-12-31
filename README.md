@@ -42,6 +42,8 @@
 
 [入口の手順](skills/forge/SKILL.md)が既存テストと変更範囲を確認し、必要な場合だけ[検証レシピ](skills/forge/references/verification.md)、[DDD](skills/forge/references/domains.md)、言語別・SQL・IaC・CI の内部資料を参照します。失敗時は入力、期待値、実測値、終了状態を残し、修正後に同じ条件で確認します。未実行や権限不足は区別して報告します。
 
+優先順位、成功指標、改善の根拠が未確定で作業に影響するときは、ホストに表示済みの Decision Forge スキルを一つだけ提案します。例えば成功指標が未定なら `project-goals` が候補です。呼び出しは利用者が選びます。通常のバグ修正や未導入時は、追加の探索や確認なしで進みます。
+
 v7 はホスト上で読む Markdown です。権限の強制、隔離、常駐実行、承認発行、監査台帳の自動更新、外部モデルによる独立レビューは提供しません。権限はホストと利用先の規則に従います。[監査と検証範囲](docs/assurance.md)を参照してください。
 
 参考にした [pstack](https://github.com/cursor/plugins/tree/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack) は複数の公開スキルを持ち、既定の入口は poteto-mode です。依頼による手順選択と create-verification-skill の実動作確認の考え方を参考に、Forge では一つの公開スキルにまとめました。検証スキルと形式検証スキルの生成・保守、指示ファイルの読込は `/forge` の手順に含めています。
